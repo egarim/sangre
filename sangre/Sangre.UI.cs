@@ -13,8 +13,20 @@ namespace Sangre
     // 2 = remove line Number, 3 = nothing changed (the caret moved).
     public struct Value { public int Number; public string Text; public int Change; }
 
+    public enum Layout { Edge }
+
     public sealed class View
     {
+        // The pieces of a tool window in the style of Visual Studio.
+        public void Item<TMsg>(string label, bool selected, TMsg msg, int number, int indent) where TMsg : Enum { }   // a tree row, pushed in by `indent` levels
+        public void Tab<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one document tab; put several in a Row
+        public void Header(string text) { }                    // the caption strip of a docked panel
+        public void Property(string name, string value) { }    // one row of a property grid
+        public void Status(string text) { }                    // the blue strip at the bottom of the window
+        public void Dock(int width, Action<View> body) { }     // a docked side column, square and flush
+        public void Pane(Action<View> body) { }                // a flush column that takes the space that is left
+        public void Bar(Action<View> body) { }                 // a toolbar strip
+        public void Split(Layout layout, Action<View> body) { }   // Split without gaps between its panels
         public void Label(string text) { }
         public void Title(string text) { }   // a heading
         public void Hero(string text) { }    // one very large line, for the number that matters
@@ -67,5 +79,7 @@ namespace Sangre
             Action<TState, View> draw, Update<TState, TMsg> update) where TMsg : Enum { }
         public static void Run<TState, TMsg>(string title, int width, int height, TState state,
             Action<TState, View> draw, UpdateWith<TState, TMsg> update) where TMsg : Enum { }
+        public static void Run<TState, TMsg>(string title, int width, int height, TState state,
+            Action<TState, View> draw, UpdateWith<TState, TMsg> update, Layout layout) where TMsg : Enum { }
     }
 }
