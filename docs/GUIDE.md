@@ -91,6 +91,22 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Split(r => { ... })` | A row as tall as the window, for panels side by side |
 | `v.Panel(width, p => { ... })` | A side column of fixed width with its own background |
 | `v.Fill(c => { ... })` | A column that takes the space that is left |
+| `v.Item(label, selected, msg, number, indent)` | A tree row, pushed in by `indent` levels |
+| `v.Tab(label, selected, msg, number)` | One document tab; put several in a `Bar` |
+| `v.Bar(b => { ... })` | A toolbar strip |
+| `v.Header(text)`, `v.Status(text)` | The caption of a tool window; the blue strip at the bottom |
+| `v.Property(name, value)` | One row of a property grid |
+| `v.Cells(texts, widths)` | One row of a table. Add `true` for the header row, or `msg, number` for a row you can click |
+| `v.Dock(width, d => { ... })`, `v.Pane(p => { ... })` | A docked tool column; the column that takes the rest |
+| `v.Split(Layout.Edge, r => { ... })` | Panels side by side with no gap between them |
+| `v.Menu(titles, open, msg)` | The row of menu titles. A click sends the title's place, or -1 when it was open |
+| `v.Popup(open, left, top, width, close, number, p => { ... })` | A panel floating over the window: a menu's list, a dialog. A click outside it, or Escape, sends `close` |
+| `v.MenuItem(text, keys, msg)` | One row of a menu, with its keys shown at the right |
+| `v.Shortcut("Cmd+S", msg)` | A key that works wherever the caret is: `Cmd`, `Shift`, `Alt`, a letter, `F5`, `Enter` |
+| `v.Layers(l => { ... })` | Children lying over each other: the page first, then its `Popup`s |
+
+Pass `Layout.Edge` as the last argument of `App.Run` and the content reaches the window's edges, as a tool with docked
+panels wants. The state argument of `App.Run` can be a call, such as `Start()`, that loads what the window shows first.
 
 An `Editor` sends its message for every change, with `value.Number` as the line and `value.Change` saying what happened:
 0 means the line now reads `value.Text`, 1 means add an empty line after it, 2 means remove it, 3 means nothing changed.
@@ -123,9 +139,13 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - `Dictionary<K, V>`: `new Dictionary<K, V>()`, `d[key]`, `d[key] = value`, `d[key] += n`, `d[key]++`, `Add`, `ContainsKey`,
   `Remove`, `Clear`, `.Count`, `foreach` over the dictionary, its `.Keys` or its `.Values`. See [Words.cs](../sample/Words.cs).
 - Files: `File.ReadAllText`, `ReadAllLines`, `WriteAllText`, `AppendAllText`, `Exists`, `Delete`.
-- Folders and programs: `Directory.GetFiles(folder)` (sorted by name), `Shell.Run(program, args)` from `Sangre`, which
-  runs a program, waits, and gives back what it printed. `const` fields.
-- More text: `Split`, `Substring(start, length)`, `int.Parse`, `ToString()` on numbers.
+- Folders and programs: `Directory.GetFiles(folder)` and `GetDirectories(folder)` (sorted by name), `Directory.Exists`,
+  `CreateDirectory`, `GetCurrentDirectory`, and `Shell.Run(program, args)` from `Sangre`, which runs a program, waits,
+  and gives back what it printed. `const` fields.
+- Paths: `Path.GetFileName`, `GetExtension`, `GetFileNameWithoutExtension`, `Combine`.
+- The environment: `Environment.GetEnvironmentVariable(name) ?? fallback`.
+- More text: `Split`, `Substring(start)` and `Substring(start, length)`, `IndexOf`, `LastIndexOf`, `ToUpper`, `ToLower`,
+  `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
 - `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.

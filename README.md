@@ -127,10 +127,13 @@ static class Tiny
 That is the whole app. No project file, no XAML, no designer. A bigger one: [Counter.cs](sample/Counter.cs).
 
 A window can also have a text field, tabs, a list, scrolling text and side panels, and its code can read files.
-<p align="center"><img src="docs/media/studio.jpg" width="760" alt="Sangre Studio: a solution explorer on the left, the C# of Words.cs beside the Blood that Sangre wrote for it, a Build button and an output pane"></p>
+<p align="center"><img src="docs/media/studio.jpg" width="820" alt="Sangre Studio in the layout of Visual Studio: a menu bar, a toolbar with Build and Start, Hello.cs open in a tab with line numbers, the Output pane showing a build and the program's output, and the Solution Explorer and Properties docked at the right"></p>
 
-That is [Studio.cs](sample/Studio.cs), the start of Sangre Studio: pick a C# file, press Build, and read the Blood that
-Sangre wrote beside it. It is a hundred lines of C#, built by Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
+That is [Studio.cs](sample/Studio.cs): Sangre Studio, a small IDE in the layout of Visual Studio. Solution Explorer and
+Properties at the right, files in tabs, Error List and Output below, a menu bar with the usual keys. File > New Project
+makes a console app, a window app or a class library; Start builds it and runs it. Every project it makes has a
+`.csproj`, so Visual Studio and `dotnet build` open it as well. It is written in C# and built by
+Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
 
 <p align="center"><img src="docs/media/browser.jpg" width="640" alt="The Sangre browser sample: a file list with a filter field on the left, tabs and the source of Words.cs in a fixed-width font on the right"></p>
 
