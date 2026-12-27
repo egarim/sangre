@@ -67,3 +67,45 @@ priv fn sangre_remove<T: std.Eq>(mut v: Vec<T>, x: T) -> bool {
     sangre_remove_at(mut v, i.to_u64())
     return true
 }
+
+// Dictionary<K, V>: a missing key and a key added twice stop the program; C# throws.
+priv fn sangre_dict_get<K: std.Eq + std.Hash, V: std.Clone>(m: std.OrderedMap<K, V>, k: K) -> V {
+    if m.get_cloned(k) is .Some(v) {
+        return v
+    }
+    assert false
+    return sangre_dict_get(m, k) // never reached: the line above stops the program
+}
+
+priv fn sangre_dict_add<K: std.Eq + std.Hash, V>(mut m: std.OrderedMap<K, V>, move k: K, move v: V) {
+    assert !m.contains(k)
+    m.insert(k, v)
+}
+
+priv fn sangre_dict_remove<K: std.Eq + std.Hash, V>(mut m: std.OrderedMap<K, V>, k: K) -> bool {
+    return m.remove(k) is .Some(_)
+}
+
+// ponytail: a file that is not valid UTF-8 reads as empty text; C# would put replacement characters.
+priv fn sangre_read_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    return bytes.to_str() ?? ""
+}
+
+priv fn sangre_append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: str = if std.sys.Fs.exists(path)? { sangre_read_text(path)? } else { "" }
+    all.push(text)
+    std.sys.Fs.write(path, std.bytes.of_str(all))?
+}
+
+// ponytail: counts UTF-8 bytes where C# counts UTF-16 units; the same for ASCII.
+priv fn sangre_substring(s: str, start: i32, count: i32) -> str {
+    return s[start.to_u64()..(start + count).to_u64()].clone()
+}
+
+// Text that is not a whole number stops the program; C# throws.
+priv fn sangre_parse_i32(s: str) -> i32 {
+    let n: i64 = std.num.parse_i64(s.trim()) ?? 9223372036854775807
+    assert n >= -2147483648 && n <= 2147483647
+    return n.to_i32()
+}

@@ -19,6 +19,12 @@ dotnet run sample/Classes.cs > out/classes/dotnet.txt
 ./out/classes/classes > out/classes/native.txt
 diff out/classes/dotnet.txt out/classes/native.txt && echo "same output ($(wc -l < out/classes/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Words.cs (Dictionary, files), native output vs .NET output"
+./sangre.sh build sample/Words.cs
+dotnet run sample/Words.cs > out/words/dotnet.txt
+./out/words/words > out/words/native.txt
+diff out/words/dotnet.txt out/words/native.txt && echo "same output ($(wc -l < out/words/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
 ./sangre.sh build sample/Lists.cs
 dotnet run sample/Lists.cs > out/lists/dotnet.txt

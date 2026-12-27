@@ -22,6 +22,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 2 | Enums, plain structs, `switch`, `ref`. Native window apps through Blood's `ui` library. |
 | 4a | `List<T>`: `Add`, `Insert`, `RemoveAt`, `Remove`, `Contains`, `IndexOf`, `Sort`, `Reverse`, `Clear`, `Count`, indexing, `foreach`. Output compared with .NET. |
 | 9 | Classes with one owner: fields, properties, a constructor, methods, objects inside objects and in lists. Sangre refuses a second reference instead of guessing. Output compared with .NET. |
+| 4b, 6a | `Dictionary<K,V>`, reading and writing files, `Split`, `Substring`, `int.Parse`, `ToString()`. Output compared with .NET. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
 ## Next
@@ -29,9 +30,9 @@ can later replace it with something cheaper where it can prove that this is safe
 | Step | What | Why it's next | Difficulty |
 |---|---|---|---|
 | 3 | Several `.cs` files per build; `char`, `do/while`, `++` inside expressions, the rest of `Math`, `int.Parse`, `ToString()` | The gaps you hit first when writing a real small program. Mostly new lines in the bridge table. | Low |
-| 4 | `Dictionary<K,V>`, `StringBuilder`, a few `string` methods (`Split`, `Substring`, `Contains`) | Blood has direct equivalents (`Vec`, `Map`, `str`) | Low to medium |
+| 4 | `StringBuilder`, more `string` methods (`IndexOf`, `ToUpper`, `Join`), `TryGetValue` | Blood has direct equivalents (`Vec`, `Map`, `str`) | Low to medium |
 | 5 | More UI: text fields, lists, lists of rows built in a loop, styles, messages that carry a value | Needed for any window beyond buttons and switches | Medium |
-| 6 | Files, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |
+| 6 | Folders, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |
 | 7 | Exceptions: `throw`, `try/catch` | Maps onto Blood's `fails` / `catch` | Medium |
 | 8 | Strings and arrays across the library boundary | Lets a .NET app hand real data to a Sangre library | Medium |
 | 10 | Shared objects: two variables for the same object, object graphs, `null` | C# assumes a garbage collector and Blood has none. This is the biggest bridge piece: build C#'s idea of an object in the runtime, first with reference counting (`Shared<T>`), then let the generator drop the counting where one owner is enough | High |
