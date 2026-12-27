@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Jose Ojeda",
+  "classifications": [
+    "Sangre",
+    "Blood",
+    "Native"
+  ],
+  "identity": "Sangre.Templates.Library",
+  "name": "Sangre native library",
+  "shortName": "sangre-library",
+  "sourceName": "SangreApp",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  }
+}

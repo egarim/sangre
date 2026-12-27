@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- dotnet pack here makes the `dotnet new sangre-console|library|window` templates. -->
+  <PropertyGroup>
+    <PackageType>Template</PackageType>
+    <PackageId>Sangre.Templates</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Jose Ojeda</Authors>
+    <Description>Project templates for Sangre: C# that builds to native programs through Blood.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <TargetFramework>net10.0</TargetFramework>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <ContentTargetFolders>content</ContentTargetFolders>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <NoWarn>NU5128</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="console/**;library/**;window/**" Exclude="**/bin/**;**/obj/**;**/out/**" />
+    <Content Include="../sangre/Sangre.UI.cs" PackagePath="content/window/" />
+  </ItemGroup>
+</Project>

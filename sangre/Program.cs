@@ -12,19 +12,13 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-var Starters = new Dictionary<string, string>
-{
-    ["console"] = "static class NAME\n{\n    static int Square(int n) => n * n;\n\n    static void Main()\n    {\n        for (int i = 1; i <= 5; i++) Console.WriteLine($\"{i} squared is {Square(i)}\");\n    }\n}\n",
-    ["library"] = "// No Main: every public method becomes a native function, with C# bindings in Native.g.cs.\npublic static class NAME\n{\n    public static long Add(long a, long b) => a + b;\n}\n",
-    ["window"] = "using Sangre;\n\nstruct State { public int Count; }\nenum Msg { Up, Reset }\n\nstatic class NAME\n{\n    static void Draw(State s, View v)\n    {\n        v.Title(\"NAME\");\n        v.Card(\"\", \"\", c => { c.Hero($\"{s.Count}\"); });\n        v.Row(r =>\n        {\n            r.Button(\"+\", Msg.Up);\n            r.Button(\"Reset\", Msg.Reset, Kind.Danger);\n        });\n    }\n\n    static void On(ref State s, Msg msg)\n    {\n        if (msg == Msg.Up) s.Count++;\n        else s.Count = 0;\n    }\n\n    static void Main() => App.Run<State, Msg>(\"NAME\", 360, 300, new State(), Draw, On);\n}\n",
-};
 var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".blood", "bin", "blood");
 var blood = File.Exists(home) ? home : "blood";
 if (args is ["doctor"]) return Doctor();
-if (args is ["new", var kind, var name] && Starters.TryGetValue(kind, out var starter)) return New(name, starter);
+if (args is ["new", var kind and ("console" or "library" or "window"), var name]) return New(kind, name);
 if (args.Length < 2 || args[0] is not ("build" or "check"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs> [outdir]   translate and build\n       sangre check <file.cs>            translate only: is this file inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter file\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs> [outdir]   translate and build\n       sangre check <file.cs>            translate only: is this file inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 var pkg = new string(Path.GetFileNameWithoutExtension(args[1]).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
@@ -61,8 +55,9 @@ int Blood(params string[] bloodArgs)
     return proc.ExitCode;
 }
 if (t.IsUi && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui packages
-var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : Blood("build", pkg, "--emit", "cdylib", "-o", $"lib{pkg}.dylib");
-if (code == 0) Console.WriteLine($"sangre: {args[1]} -> {Path.Combine(outDir, t.IsExe ? pkg : $"lib{pkg}.dylib")}");
+var lib = OperatingSystem.IsWindows() ? $"{pkg}.dll" : OperatingSystem.IsMacOS() ? $"lib{pkg}.dylib" : $"lib{pkg}.so";
+var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
+if (code == 0) Console.WriteLine($"sangre: {args[1]} -> {Path.Combine(outDir, t.IsExe ? pkg : lib)}");
 return code;
 
 // First line of what a tool prints, or null when it is not there.
@@ -98,12 +93,16 @@ int Doctor()
     return missing == 0 ? 0 : 1;
 }
 
-int New(string name, string text)
+// The same files `dotnet new sangre-<kind>` writes: one source, in templates/.
+int New(string kind, string name)
 {
-    var file = name + ".cs";
-    if (File.Exists(file)) { Console.Error.WriteLine($"sangre: {file} exists already"); return 1; }
-    File.WriteAllText(file, text.Replace("NAME", name));
-    Console.WriteLine($"sangre: wrote {file}. Next: sangre build {file}");
+    if (Directory.Exists(name) || File.Exists(name)) { Console.Error.WriteLine($"sangre: {name} exists already"); return 1; }
+    var from = Path.Combine(AppContext.BaseDirectory, "templates", kind);
+    Directory.CreateDirectory(name);
+    foreach (var file in Directory.GetFiles(from))
+        File.WriteAllText(Path.Combine(name, Path.GetFileName(file).Replace("SangreApp", name)), File.ReadAllText(file).Replace("SangreApp", name));
+    if (kind == "window") File.Copy(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs"), Path.Combine(name, "Sangre.UI.cs"));
+    Console.WriteLine($"sangre: wrote {name}/. Next: cd {name} && dotnet build");
     return 0;
 }
 
