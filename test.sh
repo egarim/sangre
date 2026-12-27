@@ -13,6 +13,12 @@ dotnet run sample/Hello.cs > out/hello/dotnet.txt
 ./out/hello/hello > out/hello/native.txt
 diff out/hello/dotnet.txt out/hello/native.txt && echo "same output ($(wc -l < out/hello/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Classes.cs (classes), native output vs .NET output"
+./sangre.sh build sample/Classes.cs
+dotnet run sample/Classes.cs > out/classes/dotnet.txt
+./out/classes/classes > out/classes/native.txt
+diff out/classes/dotnet.txt out/classes/native.txt && echo "same output ($(wc -l < out/classes/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
 ./sangre.sh build sample/Lists.cs
 dotnet run sample/Lists.cs > out/lists/dotnet.txt
@@ -21,9 +27,9 @@ diff out/lists/dotnet.txt out/lists/native.txt && echo "same output ($(wc -l < o
 
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
-echo "== tools: doctor, and check accepts a sample and refuses a class"
+echo "== tools: doctor, and check accepts a sample and refuses two names for one object"
 ./sangre.sh doctor
 ./sangre.sh check sample/Hello.cs
-printf 'class Order { public int Id; }\n' > out/Bad.cs
-if ./sangre.sh check out/Bad.cs; then echo "check let a class through"; exit 1; fi
+printf 'class Item { public int Qty; }\nstatic class P { static void Main() { var a = new Item(); var b = a; b.Qty = 1; System.Console.WriteLine(a.Qty); } }\n' > out/Bad.cs
+if ./sangre.sh check out/Bad.cs; then echo "check let a shared object through"; exit 1; fi
 echo "ALL OK"

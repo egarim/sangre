@@ -21,6 +21,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 1 | Strings, arrays, `Console` output. Native executables; output compared with .NET line by line. |
 | 2 | Enums, plain structs, `switch`, `ref`. Native window apps through Blood's `ui` library. |
 | 4a | `List<T>`: `Add`, `Insert`, `RemoveAt`, `Remove`, `Contains`, `IndexOf`, `Sort`, `Reverse`, `Clear`, `Count`, indexing, `foreach`. Output compared with .NET. |
+| 9 | Classes with one owner: fields, properties, a constructor, methods, objects inside objects and in lists. Sangre refuses a second reference instead of guessing. Output compared with .NET. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
 ## Next
@@ -33,7 +34,6 @@ can later replace it with something cheaper where it can prove that this is safe
 | 6 | Files, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |
 | 7 | Exceptions: `throw`, `try/catch` | Maps onto Blood's `fails` / `catch` | Medium |
 | 8 | Strings and arrays across the library boundary | Lets a .NET app hand real data to a Sangre library | Medium |
-| 9 | Classes used as values: fields, methods, constructors, one clear owner | Covers most small-program classes without solving sharing | Medium to high |
 | 10 | Shared objects: two variables for the same object, object graphs, `null` | C# assumes a garbage collector and Blood has none. This is the biggest bridge piece: build C#'s idea of an object in the runtime, first with reference counting (`Shared<T>`), then let the generator drop the counting where one owner is enough | High |
 | 11 | Interfaces, generics, lambdas and LINQ | Blood has traits, generics and closures, but the rules differ | High |
 
