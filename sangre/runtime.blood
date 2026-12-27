@@ -1,0 +1,38 @@
+// Sangre runtime: the parts of C# that Blood has no direct word for, written once in Blood.
+// Copied into every build. Add a function here, then point to it from the Bridge table in Program.cs.
+
+// C# prints 100.0 as "100"; Blood prints "100.0". ponytail: exponent form (1E+20) still differs.
+priv fn sangre_num(s: str) -> str {
+    if s.ends_with(".0") {
+        return s[0..s.len() - 2].clone()
+    }
+    return s.clone()
+}
+
+priv fn sangre_abs_i32(x: i32) -> i32 {
+    if x < 0 {
+        return -x
+    }
+    return x
+}
+
+priv fn sangre_abs_i64(x: i64) -> i64 {
+    if x < 0 {
+        return -x
+    }
+    return x
+}
+
+priv fn sangre_abs_f32(x: f32) -> f32 {
+    if x < 0.0 {
+        return -x
+    }
+    return x
+}
+
+priv fn sangre_abs_f64(x: f64) -> f64 {
+    if x < 0.0 {
+        return -x
+    }
+    return x
+}

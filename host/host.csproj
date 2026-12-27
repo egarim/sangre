@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The same C# source, running on .NET, to compare against its Blood build. -->
+    <Compile Include="../sample/Logic.cs" />
+    <Compile Include="../out/logic/Native.g.cs" />
+    <None Include="../out/logic/liblogic.dylib" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

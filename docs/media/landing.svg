@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 800" width="1600" height="800" role="img" aria-labelledby="t d">
+  <title id="t">Write C#. Ship Blood.</title>
+  <desc id="d">On the left, a C# file called Counter.cs with a struct, an enum, a Draw method and an On method. On the right, a terminal: sangre build Counter.cs makes a native program of 1.5 megabytes that needs no .NET runtime.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16090b"/>
+      <stop offset="1" stop-color="#0b0b0f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="800" fill="url(#bg)"/>
+  <circle cx="1480" cy="90" r="260" fill="#c1121f" opacity="0.10"/>
+  <circle cx="1480" cy="90" r="140" fill="#c1121f" opacity="0.12"/>
+
+  <!-- the drop -->
+  <path d="M96 62 C96 62 70 96 70 114 a26 26 0 0 0 52 0 C122 96 96 62 96 62 Z" fill="#e5383b"/>
+  <text x="140" y="118" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="62" font-weight="800" fill="#ffffff">Write C#. Ship Blood.</text>
+  <text x="72" y="176" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" fill="#c9c2c3">The language you already know. A native program, with no runtime to install.</text>
+
+  <!-- left: the C# file -->
+  <rect x="72" y="222" width="780" height="510" rx="16" fill="#15151b" stroke="#2c2c36"/>
+  <rect x="72" y="222" width="780" height="46" rx="16" fill="#1d1d25"/>
+  <rect x="72" y="250" width="780" height="18" fill="#1d1d25"/>
+  <text x="100" y="252" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" fill="#9d9aa6">Counter.cs</text>
+  <text x="820" y="252" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" fill="#6e6b78">plain C#</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#e6e3ea" xml:space="preserve">
+    <text x="100" y="306"><tspan fill="#ff7b72">struct</tspan> <tspan fill="#79c0ff">State</tspan> { <tspan fill="#ff7b72">public int</tspan> Count; }</text>
+    <text x="100" y="336"><tspan fill="#ff7b72">enum</tspan> <tspan fill="#79c0ff">Msg</tspan> { Up, Reset }</text>
+    <text x="100" y="386"><tspan fill="#ff7b72">static void</tspan> <tspan fill="#d2a8ff">Draw</tspan>(<tspan fill="#79c0ff">State</tspan> s, <tspan fill="#79c0ff">View</tspan> v)</text>
+    <text x="100" y="416">{</text>
+    <text x="148" y="446">v.<tspan fill="#d2a8ff">Label</tspan>(<tspan fill="#a5d6ff">$"Count: {s.Count}"</tspan>);</text>
+    <text x="148" y="476">v.<tspan fill="#d2a8ff">Button</tspan>(<tspan fill="#a5d6ff">"+"</tspan>, <tspan fill="#79c0ff">Msg</tspan>.Up);</text>
+    <text x="148" y="506">v.<tspan fill="#d2a8ff">Button</tspan>(<tspan fill="#a5d6ff">"Reset"</tspan>, <tspan fill="#79c0ff">Msg</tspan>.Reset);</text>
+    <text x="100" y="536">}</text>
+    <text x="100" y="586"><tspan fill="#ff7b72">static void</tspan> <tspan fill="#d2a8ff">On</tspan>(<tspan fill="#ff7b72">ref</tspan> <tspan fill="#79c0ff">State</tspan> s, <tspan fill="#79c0ff">Msg</tspan> msg)</text>
+    <text x="100" y="616">{</text>
+    <text x="148" y="646"><tspan fill="#ff7b72">if</tspan> (msg == <tspan fill="#79c0ff">Msg</tspan>.Up) s.Count++;</text>
+    <text x="148" y="676"><tspan fill="#ff7b72">else</tspan> s.Count = <tspan fill="#79c0ff">0</tspan>;</text>
+    <text x="100" y="706">}</text>
+  </g>
+
+  <!-- arrow -->
+  <path d="M872 477 H924" stroke="#e5383b" stroke-width="5" stroke-linecap="round"/>
+  <path d="M912 461 L932 477 L912 493" fill="none" stroke="#e5383b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- right: the terminal -->
+  <rect x="952" y="222" width="576" height="300" rx="16" fill="#0a0a0d" stroke="#2c2c36"/>
+  <circle cx="982" cy="246" r="7" fill="#e5383b"/><circle cx="1006" cy="246" r="7" fill="#3a3a44"/><circle cx="1030" cy="246" r="7" fill="#3a3a44"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" xml:space="preserve">
+    <text x="980" y="306" fill="#e6e3ea"><tspan fill="#e5383b">$</tspan> sangre build Counter.cs</text>
+    <text x="980" y="338" fill="#8b8894">ok: built counter.main -&gt; counter</text>
+    <text x="980" y="402" fill="#e6e3ea"><tspan fill="#e5383b">$</tspan> ls -lh out/counter/counter</text>
+    <text x="980" y="434" fill="#8b8894">1.4M  counter</text>
+    <text x="980" y="498" fill="#e6e3ea"><tspan fill="#e5383b">$</tspan> ./out/counter/counter<tspan fill="#8b8894">   # a window opens</tspan></text>
+  </g>
+
+  <!-- right: three facts -->
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="952" y="546" width="180" height="186" rx="16" fill="#1a0c0e" stroke="#4a1a1e"/>
+    <text x="1042" y="626" text-anchor="middle" font-size="46" font-weight="800" fill="#ffffff">1.4 MB</text>
+    <text x="1042" y="668" text-anchor="middle" font-size="19" fill="#c9c2c3">a window app</text>
+    <rect x="1150" y="546" width="180" height="186" rx="16" fill="#1a0c0e" stroke="#4a1a1e"/>
+    <text x="1240" y="626" text-anchor="middle" font-size="46" font-weight="800" fill="#ffffff">0</text>
+    <text x="1240" y="668" text-anchor="middle" font-size="19" fill="#c9c2c3">runtimes to install</text>
+    <rect x="1348" y="546" width="180" height="186" rx="16" fill="#1a0c0e" stroke="#4a1a1e"/>
+    <text x="1438" y="626" text-anchor="middle" font-size="46" font-weight="800" fill="#ffffff">0</text>
+    <text x="1438" y="668" text-anchor="middle" font-size="19" fill="#c9c2c3">new languages</text>
+    <text x="1438" y="694" text-anchor="middle" font-size="19" fill="#c9c2c3">to learn</text>
+  </g>
+</svg>

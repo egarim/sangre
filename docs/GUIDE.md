@@ -1,0 +1,109 @@
+# Guide
+
+## Setup
+
+You need a Mac with Apple silicon, the .NET 10 SDK, the Xcode Command Line Tools and the
+[Blood compiler](https://github.com/anomalyco/blood#get-started) in `~/.blood`.
+
+```bash
+./test.sh        # builds the three samples and compares them with .NET
+```
+
+## Build a file
+
+```bash
+./sangre.sh build MyApp.cs      # the result is in out/myapp/
+```
+
+| The file has | You get | Sample |
+| --- | --- | --- |
+| a `static void Main()` | a native program, `out/<name>/<name>` | [Hello.cs](../sample/Hello.cs) |
+| a `Main` that calls `App.Run` | a native window app | [Counter.cs](../sample/Counter.cs) |
+| no `Main` | a native library and `Native.g.cs`, the C# code to call it from .NET | [Logic.cs](../sample/Logic.cs) |
+
+The Blood that Sangre wrote is in `out/<name>/lib.blood`. Read it when you want to know what happened.
+
+## A console program
+
+```csharp
+using System;
+
+static class Demo
+{
+    static int Sum(int[] xs)
+    {
+        var total = 0;
+        foreach (var x in xs) total += x;
+        return total;
+    }
+
+    static void Main()
+    {
+        int[] xs = { 1, 2, 3 };
+        Console.WriteLine($"sum = {Sum(xs)}");
+    }
+}
+```
+
+## A window
+
+A window app has four parts.
+
+| Part | In C# | What it is |
+| --- | --- | --- |
+| State | a `struct` | What the window shows |
+| Messages | an `enum` | What the user can do |
+| Draw | `static void Draw(State s, View v)` | Describes the window from the state |
+| Update | `static void On(ref State s, Msg msg)` | Changes the state for one message |
+
+`Main` is one line: `App.Run<State, Msg>("Title", 320, 160, new State(), Draw, On);`. Write the two types out; C# cannot
+find them by itself.
+
+The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
+
+| Call | What it draws |
+| --- | --- |
+| `v.Label(text)` | A line of text |
+| `v.Button(label, msg)` | A button that sends `msg` |
+| `v.Switch(label, on, msg)` | A switch that shows `on` and sends `msg` |
+| `v.Row(r => { ... })` | Its content side by side |
+| `v.Column(c => { ... })` | Its content one under the other |
+| `v.Space()` | Pushes what follows to the far end |
+
+A window app runs only as a native build. On .NET these calls do nothing.
+
+## A library for a .NET app
+
+Public static methods of a file without `Main` become native functions. Sangre also writes `Native.g.cs`, with a class of
+the same name in the namespace `BloodNative`. See [host/](../host/) for a project that uses it.
+
+Only numbers and `bool` can cross between .NET and the library for now.
+
+## The C# that works today
+
+- Static methods, recursion, calls between methods in the same file, `ref` parameters.
+- `sbyte` to `ulong`, `float`, `double`, `bool`, with C#'s own conversions, casts and overflow that wraps.
+- `string`: literals, `+`, `+=`, `$"..."`, `==`, `.Length`, `Contains`, `StartsWith`, `EndsWith`, `Trim`, `Replace`.
+- Arrays of one dimension: `new T[n]`, `{ a, b }`, `[a, b]`, an index, `.Length`, `foreach`.
+- `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
+- `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
+- `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`.
+
+Anything else stops the build with the file and the line.
+
+## Where it is not like .NET
+
+- `.Length` of a string counts UTF-8 bytes. .NET counts UTF-16 units. For plain English text it is the same number.
+- `new string[n]` is filled with `""`, not `null`. There is no `null`.
+- `b = a` for two arrays moves the array. In C# both names would share it. If you use `a` afterwards, Blood refuses the
+  program.
+- Very large and very small `double` values print as `1e20`. .NET prints `1E+20`.
+- A division by zero stops the program. Through the library bindings it arrives as an `InvalidOperationException`.
+
+## Teach it something new
+
+Most missing pieces are small. For a .NET call that Sangre does not know:
+
+1. Add a line to the `Bridge` table in [Program.cs](../sangre/Program.cs): the .NET name on the left, the Blood call on the right.
+2. If Blood has no such function, write it in [runtime.blood](../sangre/runtime.blood).
+3. Use it in [Hello.cs](../sample/Hello.cs) and run `./test.sh`. The test compares the native output with .NET.
