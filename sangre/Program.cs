@@ -118,7 +118,8 @@ class Translator(SemanticModel model, string pkg)
     int keys;
     readonly Stack<ForStatementSyntax?> loops = new(); // innermost loop; non-null when it is a `for`
     readonly HashSet<ISymbol> io = new(SymbolEqualityComparer.Default);        // methods that (transitively) write to the console
-    readonly HashSet<ISymbol> mutParams = new(SymbolEqualityComparer.Default); // array parameters whose elements get written
+    readonly HashSet<ISymbol> mutParams = new(SymbolEqualityComparer.Default); // parameters whose array, list or object gets changed
+    readonly HashSet<ISymbol> mutThis = new(SymbolEqualityComparer.Default);   // instance methods that change their own object
     int depth;
 
     static readonly HashSet<string> Keywords =
@@ -142,6 +143,7 @@ class Translator(SemanticModel model, string pkg)
 
     static string Id(string name) => Keywords.Contains(name) ? "r#" + name : name;
     static bool Same(ITypeSymbol? a, ITypeSymbol? b) => SymbolEqualityComparer.Default.Equals(a, b);
+    static bool Same2(ISymbol? a, ISymbol? b) => a != null && SymbolEqualityComparer.Default.Equals(a, b);
     static bool IsString(ITypeSymbol? t) => t?.SpecialType == SpecialType.System_String;
     static ExpressionSyntax Unparen(ExpressionSyntax e) => e is ParenthesizedExpressionSyntax p ? Unparen(p.Expression) : e;
 
@@ -149,6 +151,80 @@ class Translator(SemanticModel model, string pkg)
     static bool IsSeq(ITypeSymbol? t) => t is IArrayTypeSymbol || IsList(t); // both are a Blood Vec
     // List<T> methods that change the list: the receiver has to be writable.
     static readonly HashSet<string> ListWrites = ["Add", "Clear", "RemoveAt", "Insert", "Remove", "Reverse", "Sort"];
+
+    // A class with objects: it becomes a Blood struct with one owner. ponytail: no sharing, no null, no inheritance.
+    bool IsObj(ITypeSymbol? t) => t is INamedTypeSymbol { TypeKind: TypeKind.Class, IsStatic: false, SpecialType: SpecialType.None } && Mine(t);
+    static bool IsAuto(IPropertySymbol p) => p.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, p));
+    // A field or auto-property of an object: one Blood struct field.
+    bool IsData(ISymbol? s) => s is { IsStatic: false } and (IFieldSymbol or IPropertySymbol) && Mine(s) && (s is not IPropertySymbol p || IsAuto(p));
+    bool IsComputed(ISymbol? s) => s is IPropertySymbol { IsStatic: false } p && Mine(p) && !IsAuto(p);
+    IEnumerable<(string Name, ITypeSymbol Type, ExpressionSyntax? Init)> Data(INamedTypeSymbol t)
+    {
+        foreach (var m in t.GetMembers().Where(m => !m.IsImplicitlyDeclared && IsData(m)))
+            if (m is IFieldSymbol f) yield return (f.Name, f.Type, (f.DeclaringSyntaxReferences[0].GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.Value);
+            else yield return (m.Name, ((IPropertySymbol)m).Type, (m.DeclaringSyntaxReferences[0].GetSyntax() as PropertyDeclarationSyntax)?.Initializer?.Value);
+    }
+
+    // The variable, or the object itself, that an expression such as a.b[i].c hangs on.
+    (ISymbol? Var, bool This) Root(ExpressionSyntax e)
+    {
+        e = Unparen(e);
+        while (true)
+        {
+            if (e is MemberAccessExpressionSyntax ma && model.GetSymbolInfo(ma).Symbol is IFieldSymbol or IPropertySymbol) e = Unparen(ma.Expression);
+            else if (e is ElementAccessExpressionSyntax el) e = Unparen(el.Expression);
+            else break;
+        }
+        if (e is ThisExpressionSyntax) return (null, true);
+        var s = model.GetSymbolInfo(e).Symbol;
+        return s is ILocalSymbol or IParameterSymbol ? (s, false) : (null, IsData(s));
+    }
+
+    // What a node changes in place. Changing a foreach variable also changes the list it walks over.
+    IEnumerable<(ISymbol? Var, bool This)> Touched(SyntaxNode node)
+    {
+        foreach (var direct in TouchedDirect(node))
+        {
+            var r = direct;
+            yield return r;
+            while (r.Var is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is ForEachStatementSyntax loop)
+            {
+                r = Root(loop.Expression);
+                yield return r;
+            }
+        }
+    }
+
+    // The target of an assignment, the receiver of a changing call, an argument the callee changes.
+    IEnumerable<(ISymbol? Var, bool This)> TouchedDirect(SyntaxNode node)
+    {
+        ExpressionSyntax? written = node switch
+        {
+            AssignmentExpressionSyntax a => a.Left,
+            PostfixUnaryExpressionSyntax p => p.Operand,
+            PrefixUnaryExpressionSyntax p when p.OperatorToken.Text is "++" or "--" => p.Operand,
+            _ => null,
+        };
+        if (written != null && !(Unparen(written) is IdentifierNameSyntax w && model.GetSymbolInfo(w).Symbol is ILocalSymbol or IParameterSymbol)) yield return Root(written);
+        ArgumentListSyntax? args = null;
+        IMethodSymbol? callee = null;
+        if (node is InvocationExpressionSyntax inv)
+        {
+            var recv = (inv.Expression as MemberAccessExpressionSyntax)?.Expression;
+            if (recv != null && IsList(model.GetTypeInfo(recv).Type))
+            {
+                if (ListWrites.Contains(((MemberAccessExpressionSyntax)inv.Expression).Name.Identifier.Text)) yield return Root(recv);
+                yield break;
+            }
+            callee = model.GetSymbolInfo(inv).Symbol as IMethodSymbol;
+            args = inv.ArgumentList;
+            if (callee is { IsStatic: false } && mutThis.Contains(callee)) yield return recv != null ? Root(recv) : (null, true);
+        }
+        else if (node is BaseObjectCreationExpressionSyntax oc) { callee = model.GetSymbolInfo(oc).Symbol as IMethodSymbol; args = oc.ArgumentList; }
+        if (callee == null || args == null) yield break;
+        for (var i = 0; i < args.Arguments.Count && i < callee.Parameters.Length; i++)
+            if (mutParams.Contains(callee.Parameters[i])) yield return Root(args.Arguments[i].Expression);
+    }
 
     bool Mine(ISymbol? s) => s != null && s.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == model.SyntaxTree);
     static bool IsView(ITypeSymbol? t) => t is { Name: "View", ContainingNamespace.Name: "Sangre" };
@@ -159,7 +235,7 @@ class Translator(SemanticModel model, string pkg)
         IArrayTypeSymbol { Rank: 1 } a => $"Vec<{Ty(a.ElementType, at)}>",
         INamedTypeSymbol l when IsList(l) => $"Vec<{Ty(l.TypeArguments[0], at)}>",
         _ when IsView(t) && appRun != null => $"ui.View<{appRun.TypeArguments[1].Name}>",
-        INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Struct, SpecialType: SpecialType.None } n when Mine(n) => n.Name,
+        INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Struct or TypeKind.Class, IsStatic: false, SpecialType: SpecialType.None } n when Mine(n) => n.Name,
         _ => t?.SpecialType switch
         {
             SpecialType.System_SByte => "i8", SpecialType.System_Byte => "u8",
@@ -179,8 +255,8 @@ class Translator(SemanticModel model, string pkg)
 
     public void Run(CompilationUnitSyntax root)
     {
-        var methods = root.DescendantNodes().OfType<MethodDeclarationSyntax>().ToList();
-        IsExe = methods.Any(m => m.Identifier.Text == "Main");
+        var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m is MethodDeclarationSyntax or ConstructorDeclarationSyntax).ToList();
+        IsExe = methods.Any(m => m is MethodDeclarationSyntax { Identifier.Text: "Main" });
         appRun = root.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(IsAppRun).Select(i => (IMethodSymbol)model.GetSymbolInfo(i).Symbol!).FirstOrDefault();
         IsUi = appRun != null;
         Analyze(methods);
@@ -189,37 +265,67 @@ class Translator(SemanticModel model, string pkg)
         Bindings.AppendLine("// Generated by sangre. Do not edit.").AppendLine("using System.Runtime.InteropServices;").AppendLine("namespace BloodNative;");
         foreach (var en in root.DescendantNodes().OfType<EnumDeclarationSyntax>())
             Blood.AppendLine().AppendLine($"@derive(Copy, Eq) pub enum {en.Identifier.Text} {{ {string.Join(", ", en.Members.Select(x => x.Identifier.Text))} }}");
-        foreach (var st in root.DescendantNodes().OfType<StructDeclarationSyntax>())
+        foreach (var td in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
-            var fields = model.GetDeclaredSymbol(st)!.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).ToList();
-            if (st.Members.Any(x => x is not FieldDeclarationSyntax)) throw new Unsupported(st, "struct members other than fields");
-            Blood.AppendLine().AppendLine($"{(fields.Any(f => IsString(f.Type) || IsSeq(f.Type)) ? "" : "@derive(Copy) ")}pub struct {st.Identifier.Text} {{");
-            foreach (var f in fields) Blood.AppendLine($"    {Id(f.Name)}: {Ty(f.Type, st)} = {Zero(f.Type, st)}");
+            var type = model.GetDeclaredSymbol(td)!;
+            if (td is not (StructDeclarationSyntax or ClassDeclarationSyntax) || type.IsStatic) continue;
+            if (td is StructDeclarationSyntax && td.Members.Any(x => x is not FieldDeclarationSyntax)) throw new Unsupported(td, "struct members other than fields");
+            if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } || type.Interfaces.Length > 0) throw new Unsupported(td, "inheritance and interfaces");
+            if (Inside(type, type)) throw new Unsupported(td, $"'{type.Name}' holding a '{type.Name}' directly (put it in a List)");
+            var data = Data(type).ToList();
+            var copy = td is StructDeclarationSyntax && data.All(f => f.Type.IsValueType && f.Type.SpecialType != SpecialType.None || f.Type.TypeKind == TypeKind.Enum);
+            Blood.AppendLine().AppendLine($"{(copy ? "@derive(Copy) " : "")}pub struct {td.Identifier.Text} {{");
+            foreach (var f in data) Blood.AppendLine($"    {Id(f.Name)}: {Ty(f.Type, td)} = {(f.Init != null ? Owned(f.Init) : Zero(f.Type, td))}");
             Blood.AppendLine("}");
         }
         var seen = new HashSet<string>();
         foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
         {
-            Bindings.AppendLine($"public static class {cls.Identifier.Text}").AppendLine("{")
-                .AppendLine($"    const string Lib = \"{pkg}\";")
-                .AppendLine("    [DllImport(Lib)] static extern int blood_last_trap_code();")
-                .AppendLine("    [DllImport(Lib)] static extern IntPtr blood_last_trap_msg();")
-                // A trapped Blood call (overflow, divide by zero) returns 0; turn that into an exception.
-                .AppendLine("    static void Check() { var c = blood_last_trap_code(); if (c != 0) throw new InvalidOperationException($\"Blood trap {c}: {Marshal.PtrToStringUTF8(blood_last_trap_msg())}\"); }");
+            var type = model.GetDeclaredSymbol(cls)!;
+            if (type.IsStatic || !IsExe)
+                Bindings.AppendLine($"public static class {cls.Identifier.Text}").AppendLine("{")
+                    .AppendLine($"    const string Lib = \"{pkg}\";")
+                    .AppendLine("    [DllImport(Lib)] static extern int blood_last_trap_code();")
+                    .AppendLine("    [DllImport(Lib)] static extern IntPtr blood_last_trap_msg();")
+                    // A trapped Blood call (overflow, divide by zero) returns 0; turn that into an exception.
+                    .AppendLine("    static void Check() { var c = blood_last_trap_code(); if (c != 0) throw new InvalidOperationException($\"Blood trap {c}: {Marshal.PtrToStringUTF8(blood_last_trap_msg())}\"); }");
+            if (cls.Members.OfType<ConstructorDeclarationSyntax>().Count(c => !c.Modifiers.Any(SyntaxKind.StaticKeyword)) > 1) throw new Unsupported(cls, "more than one constructor");
             foreach (var member in cls.Members)
             {
-                if (member is not MethodDeclarationSyntax m) throw new Unsupported(member, "class members other than methods");
-                if (!seen.Add(m.Identifier.Text)) throw new Unsupported(m, "overloads or duplicate method names");
-                Method(m);
+                var sym = model.GetDeclaredSymbol(member is FieldDeclarationSyntax fd ? fd.Declaration.Variables[0] : member);
+                if (IsData(sym)) continue;
+                switch (member)
+                {
+                    case MethodDeclarationSyntax m:
+                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{type.Name}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
+                        Method(m);
+                        break;
+                    case ConstructorDeclarationSyntax c when !sym!.IsStatic:
+                        Method(c);
+                        break;
+                    case PropertyDeclarationSyntax { ExpressionBody: { } body } p when IsComputed(sym):
+                        Blood.AppendLine();
+                        Line($"priv fn {type.Name}.{Id(p.Identifier.Text)}(this: {type.Name}) -> {Ty(((IPropertySymbol)sym!).Type, p)} {{");
+                        depth++; Line($"return {Owned(body.Expression)}"); depth--;
+                        Line("}");
+                        break;
+                    default:
+                        throw new Unsupported(member, "this kind of class member");
+                }
             }
-            Bindings.AppendLine("}");
+            if (type.IsStatic || !IsExe) Bindings.AppendLine("}");
         }
     }
+
+    // Does `outer` hold a `target` inline, directly or through other objects? A list or array in between is fine.
+    bool Inside(INamedTypeSymbol outer, INamedTypeSymbol target, int level = 0) => level < 32 && Data(outer).Any(f =>
+        f.Type is INamedTypeSymbol n && Mine(n) && n.TypeKind is TypeKind.Class or TypeKind.Struct && (Same(n, target) || Inside(n, target, level + 1)));
 
     string Zero(ITypeSymbol t, SyntaxNode at) => t switch
     {
         INamedTypeSymbol { TypeKind: TypeKind.Enum } e when Mine(e) => $"{e.Name}.{e.GetMembers().OfType<IFieldSymbol>().First().Name}",
         _ when IsSeq(t) => "[]", // ponytail: an unset list or array field is empty where C# has null
+        INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, SpecialType: SpecialType.None } o when Mine(o) => $"{o.Name} {{}}", // and an unset object is an empty one
         _ => t.SpecialType switch
         {
             SpecialType.System_String => "\"\"", SpecialType.System_Boolean => "false",
@@ -229,10 +335,9 @@ class Translator(SemanticModel model, string pkg)
         },
     };
 
-    // Which methods print, and which array parameters are written through: both spread along calls.
-    void Analyze(List<MethodDeclarationSyntax> methods)
+    // Which methods print, which parameters are changed in place, and which methods change their own object: all spread along calls.
+    void Analyze(List<BaseMethodDeclarationSyntax> methods)
     {
-        IParameterSymbol? Param(ExpressionSyntax e) => model.GetSymbolInfo(Unparen(e)).Symbol as IParameterSymbol;
         // `ref` parameters and views are written through by definition.
         foreach (var m in methods)
             foreach (var p in model.GetDeclaredSymbol(m)!.Parameters)
@@ -245,45 +350,37 @@ class Translator(SemanticModel model, string pkg)
                 var self = model.GetDeclaredSymbol(m)!;
                 foreach (var node in m.DescendantNodes())
                 {
-                    ExpressionSyntax? written = node switch
+                    foreach (var (v, isThis) in Touched(node).ToList())
                     {
-                        AssignmentExpressionSyntax a => a.Left,
-                        PostfixUnaryExpressionSyntax p => p.Operand,
-                        PrefixUnaryExpressionSyntax p when p.OperatorToken.Text is "++" or "--" => p.Operand,
-                        _ => null,
-                    };
-                    if (written is ElementAccessExpressionSyntax el && Param(el.Expression) is { } wp) changed |= mutParams.Add(wp);
-                    if (node is not InvocationExpressionSyntax inv) continue;
-                    if (IsConsole(inv)) { changed |= io.Add(self); continue; }
-                    if (inv.Expression is MemberAccessExpressionSyntax lm && IsList(model.GetTypeInfo(lm.Expression).Type))
-                    {
-                        if (ListWrites.Contains(lm.Name.Identifier.Text) && Param(lm.Expression) is { } lp) changed |= mutParams.Add(lp);
-                        continue;
+                        // A struct parameter is a copy in C#; only arrays, lists and objects are changed for the caller too.
+                        if (v is IParameterSymbol p && (IsSeq(p.Type) || IsObj(p.Type))) changed |= mutParams.Add(p);
+                        if (isThis && self is { IsStatic: false, MethodKind: MethodKind.Ordinary }) changed |= mutThis.Add(self);
                     }
-                    if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol callee) continue;
-                    if (io.Contains(callee)) changed |= io.Add(self);
-                    for (var i = 0; i < inv.ArgumentList.Arguments.Count && i < callee.Parameters.Length; i++)
-                        if (mutParams.Contains(callee.Parameters[i]) && Param(inv.ArgumentList.Arguments[i].Expression) is { } pp) changed |= mutParams.Add(pp);
+                    if (node is InvocationExpressionSyntax inv && IsConsole(inv)) changed |= io.Add(self);
+                    else if (node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(node).Symbol is IMethodSymbol callee && io.Contains(callee)) changed |= io.Add(self);
                 }
             }
         }
     }
 
-    void Method(MethodDeclarationSyntax m)
+    void Method(BaseMethodDeclarationSyntax m)
     {
         var sym = model.GetDeclaredSymbol(m)!;
-        if (!sym.IsStatic) throw new Unsupported(m, "instance methods");
+        var ctor = m as ConstructorDeclarationSyntax;
+        var owner = sym.ContainingType.Name;
+        if (ctor is { Initializer: not null }) throw new Unsupported(m, "a constructor that calls another constructor");
+        if (ctor != null && m.DescendantNodes().OfType<ReturnStatementSyntax>().Any()) throw new Unsupported(m, "return inside a constructor");
         if (sym.IsGenericMethod) throw new Unsupported(m, "generic methods");
         foreach (var p in sym.Parameters) if (p.RefKind is not (RefKind.None or RefKind.Ref)) throw new Unsupported(m, "out/in parameters");
 
-        var name = m.Identifier.Text;
-        var isMain = name == "Main";
-        var exported = !IsExe && sym.DeclaredAccessibility == Accessibility.Public;
+        var name = ctor != null ? "create" : sym.Name;
+        var isMain = name == "Main" && sym.IsStatic;
+        var exported = !IsExe && sym.IsStatic && ctor == null && sym.DeclaredAccessibility == Accessibility.Public;
         if (isMain && !sym.ReturnsVoid) throw new Unsupported(m, "a Main that returns a value");
         if (exported && io.Contains(sym)) throw new Unsupported(m, "console output from a library function");
         if (exported && (sym.Parameters.Any(p => p.RefKind != RefKind.None) || sym.Parameters.Select(p => p.Type).Append(sym.ReturnType).Any(x => x.SpecialType is SpecialType.None or SpecialType.System_String)))
             throw new Unsupported(m, "anything but numbers and bool in the signature of a public library function");
-        if (isMain && IsUi) { UiMain(m); return; }
+        if (isMain && IsUi) { UiMain((MethodDeclarationSyntax)m); return; }
 
         Blood.AppendLine();
         Line("@overflow(wrap)"); // C# integer arithmetic wraps by default
@@ -298,20 +395,24 @@ class Translator(SemanticModel model, string pkg)
         else
         {
             var pars = string.Join(", ", sym.Parameters.Select(p => $"{(mutParams.Contains(p) ? "mut " : "")}{Id(p.Name)}: {Ty(p.Type, m)}"));
-            var ret = sym.ReturnsVoid ? "" : $" -> {Ty(sym.ReturnType, m)}";
+            if (!sym.IsStatic && ctor == null) pars = $"{(mutThis.Contains(sym) ? "mut " : "")}this: {owner}{(pars == "" ? "" : ", ")}{pars}";
+            if (!sym.IsStatic) name = $"{owner}.{Id(name)}";
+            var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {Ty(sym.ReturnType, m)}";
             var fx = io.Contains(sym) ? " needs { std.sys.Stdio } fails { std.sys.IoError }" : "";
-            Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {Id(name)}({pars}){ret}{fx} {{");
+            Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             // Blood parameters are read-only; C# ones are plain locals. Shadow the ones that get assigned.
             var flow = m.Body != null ? model.AnalyzeDataFlow(m.Body)! : model.AnalyzeDataFlow(m.ExpressionBody!.Expression)!;
             foreach (var p in sym.Parameters.Where(p => flow.WrittenInside.Contains(p) && !mutParams.Contains(p)))
             {
-                if (IsSeq(p.Type)) throw new Unsupported(m, $"assigning a new array or list to parameter '{p.Name}'");
+                if (IsSeq(p.Type) || IsObj(p.Type)) throw new Unsupported(m, $"assigning a new array, list or object to parameter '{p.Name}'");
                 Line($"let {Id(p.Name)}: {Ty(p.Type, m)} = {Id(p.Name)}{(IsString(p.Type) || p.Type.TypeKind == TypeKind.Struct && p.Type.SpecialType == SpecialType.None ? ".clone()" : "")}");
             }
         }
+        if (ctor != null) Line($"let this: {owner} = {owner} {{}}");
         if (m.Body != null) foreach (var s in m.Body.Statements) Stmt(s);
-        else Line(sym.ReturnsVoid ? Effect(m.ExpressionBody!.Expression) : $"return {Owned(m.ExpressionBody!.Expression)}");
+        else Line(sym.ReturnsVoid || ctor != null ? Effect(m.ExpressionBody!.Expression) : $"return {Owned(m.ExpressionBody!.Expression)}");
+        if (ctor != null) Line("return this");
         if (isMain) { depth--; Line("}"); }
         depth--;
         Line("}");
@@ -469,7 +570,9 @@ class Translator(SemanticModel model, string pkg)
                 break;
             case ForEachStatementSyntax fe:
                 if (!IsSeq(model.GetTypeInfo(fe.Expression).Type)) throw new Unsupported(fe, "foreach over anything but an array or a List");
-                Line($"for {Id(fe.Identifier.Text)} in {Expr(fe.Expression)} {{");
+                var item = model.GetDeclaredSymbol(fe);
+                var edits = fe.Statement.DescendantNodesAndSelf().SelectMany(Touched).Any(r => Same2(r.Var, item));
+                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{Expr(fe.Expression)} {{");
                 loops.Push(null); Body(fe.Statement); loops.Pop();
                 Line("}");
                 break;
@@ -511,14 +614,32 @@ class Translator(SemanticModel model, string pkg)
     string Owned(ExpressionSyntax e)
     {
         var s = Expr(e);
-        return IsString(model.GetTypeInfo(e).Type) && Unparen(e) is IdentifierNameSyntax or ElementAccessExpressionSyntax ? $"{s}.clone()" : s;
+        var t = model.GetTypeInfo(e).Type;
+        var u = Unparen(e);
+        if (u is not (IdentifierNameSyntax or ElementAccessExpressionSyntax or MemberAccessExpressionSyntax) || model.GetConstantValue(e).HasValue) return s;
+        if (IsString(t)) return $"{s}.clone()";
+        // A local object moves to its new place. Anything else would be a second reference to an object that stays where it is.
+        var movable = u is IdentifierNameSyntax && model.GetSymbolInfo(u).Symbol is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is not ForEachStatementSyntax;
+        // `b = a` between two variables is always a second reference, never a move.
+        if (movable && e.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax } or AssignmentExpressionSyntax { Left: IdentifierNameSyntax }) movable = false;
+        if (IsObj(t) && !movable || IsSeq(t) && u is MemberAccessExpressionSyntax)
+            throw new Unsupported(e, $"a second reference to '{e}' (an object or list has one owner for now; shared objects are a later step)");
+        if (IsObj(t))
+        {
+            // The object now lives in its new place. In C# the old name would still reach it; here it would not.
+            var moved = model.GetSymbolInfo(u).Symbol;
+            var later = e.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>()?.DescendantNodes().OfType<IdentifierNameSyntax>()
+                .FirstOrDefault(x => x.SpanStart > e.Span.End && Same2(model.GetSymbolInfo(x).Symbol, moved));
+            if (later != null) throw new Unsupported(later, $"using '{later}' after it was put into a list or another object (use the place it went to, or do this before)");
+        }
+        return s;
     }
 
     string Place(ExpressionSyntax e) => e switch
     {
         IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol => Id(id.Identifier.Text),
         ElementAccessExpressionSyntax => Core(e),
-        MemberAccessExpressionSyntax when model.GetSymbolInfo(e).Symbol is IFieldSymbol { IsStatic: false } => Core(e),
+        IdentifierNameSyntax or ThisExpressionSyntax or MemberAccessExpressionSyntax when e is ThisExpressionSyntax || IsData(model.GetSymbolInfo(e).Symbol) => Core(e),
         _ => throw new Unsupported(e, $"assigning to '{e}'"),
     };
 
@@ -622,6 +743,7 @@ class Translator(SemanticModel model, string pkg)
         {
             SpecialType.System_Boolean => $"${{if {value} {{ \"True\" }} else {{ \"False\" }}}}",
             SpecialType.System_Single or SpecialType.System_Double => Num(value),
+            SpecialType.None when type is { TypeKind: TypeKind.Class or TypeKind.Struct } || IsSeq(type) => throw new Unsupported(e, "an object or list in a string (print its fields)"),
             _ when Ty(type, e) is not null => $"${{{value}}}", // Ty rejects types we cannot print
             _ => throw new Unsupported(e, "this value in a string"),
         };
@@ -643,6 +765,14 @@ class Translator(SemanticModel model, string pkg)
                 return Expr(p.Expression);
             case IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol:
                 return Id(id.Identifier.Text);
+            case ThisExpressionSyntax:
+                return "this";
+            case IdentifierNameSyntax id when IsData(model.GetSymbolInfo(id).Symbol): // a field without `this.`
+                return $"this.{Id(id.Identifier.Text)}";
+            case IdentifierNameSyntax id when IsComputed(model.GetSymbolInfo(id).Symbol):
+                return $"this.{Id(id.Identifier.Text)}()";
+            case MemberAccessExpressionSyntax prop when IsComputed(model.GetSymbolInfo(prop).Symbol):
+                return $"{Atom(Expr(prop.Expression))}.{Id(prop.Name.Identifier.Text)}()";
             case InterpolatedStringExpressionSyntax:
             case BinaryExpressionSyntax { OperatorToken.Text: "+" } when IsString(model.GetTypeInfo(e).Type):
                 return $"\"{Parts(e)}\"";
@@ -665,9 +795,12 @@ class Translator(SemanticModel model, string pkg)
                 return Same(model.GetTypeInfo(c.Expression).ConvertedType, to) ? inner : $"{Atom(inner)}.to_{Ty(to, c)}()";
             case ConditionalExpressionSyntax c:
                 return $"if {Expr(c.Condition)} {{ {Owned(c.WhenTrue)} }} else {{ {Owned(c.WhenFalse)} }}";
-            case MemberAccessExpressionSyntax field when model.GetSymbolInfo(field).Symbol is IFieldSymbol { IsStatic: false } fs && Mine(fs):
+            case MemberAccessExpressionSyntax field when model.GetSymbolInfo(field).Symbol is { } fs && IsData(fs):
                 return $"{Atom(Expr(field.Expression))}.{Id(fs.Name)}";
-            case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct } made && Mine(made):
+            case BaseObjectCreationExpressionSyntax made0 when model.GetSymbolInfo(made0).Symbol is IMethodSymbol { IsImplicitlyDeclared: false } declared && Mine(declared):
+                if (made0.Initializer != null) throw new Unsupported(made0, "an initializer after a constructor call");
+                return $"{declared.ContainingType.Name}.create({Args(declared, made0.ArgumentList!)}){(io.Contains(declared) ? "?" : "")}";
+            case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct or TypeKind.Class } made && Mine(made):
                 var sets = (oc.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
                     ? $"{Id(f.Identifier.Text)}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"));
                 var inside = string.Join(", ", sets);
@@ -718,19 +851,18 @@ class Translator(SemanticModel model, string pkg)
                 if (!net.IsStatic) bridged.Insert(0, Atom(Expr(((MemberAccessExpressionSyntax)inv.Expression).Expression)));
                 return string.Format(template.Replace("{T}", Ty(net.ReturnType, inv)), bridged.ToArray());
             case InvocationExpressionSyntax inv:
-                if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol { IsStatic: true } callee || !Mine(callee))
+                if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol callee || !Mine(callee))
                     throw new Unsupported(inv, $"'{inv.Expression}': it is not in this file and not in the bridge table");
-                var callArgs = inv.ArgumentList.Arguments.Select((a, i) =>
-                {
-                    if (!mutParams.Contains(callee.Parameters[i])) return Expr(a.Expression);
-                    return Unparen(a.Expression) is IdentifierNameSyntax ? $"mut {Expr(a.Expression)}"
-                        : throw new Unsupported(a, "passing anything but a variable to a method that writes into the array");
-                });
-                return $"{Id(callee.Name)}({string.Join(", ", callArgs)}){(io.Contains(callee) ? "?" : "")}";
+                var on = callee.IsStatic ? "" : inv.Expression is MemberAccessExpressionSyntax target ? Atom(Expr(target.Expression)) + "." : "this.";
+                return $"{on}{Id(callee.Name)}({Args(callee, inv.ArgumentList)}){(io.Contains(callee) ? "?" : "")}";
             default:
                 throw new Unsupported(e, $"'{e.Kind()}'");
         }
     }
+
+    // Arguments of a call to a method in this file: `mut` where the method changes what it is given.
+    string Args(IMethodSymbol callee, ArgumentListSyntax list) => string.Join(", ", list.Arguments.Select((a, i) =>
+        mutParams.Contains(callee.Parameters[i]) ? $"mut {Place(a.Expression)}" : Expr(a.Expression)));
 
     string List(IEnumerable<ExpressionSyntax> items) => $"[{string.Join(", ", items.Select(Owned))}]";
 }
