@@ -170,6 +170,25 @@ class Translator(Models model, string pkg)
         ["File.Delete"] = "std.sys.Fs.remove({0})?",
         ["Directory.GetFiles"] = "sangre_list_files({0})?",
         ["Shell.Run"] = "sangre_run({0}, {1})?",
+        ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
+        ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
+        ["Directory.Exists"] = "std.sys.Fs.exists({0})?",
+        ["Directory.CreateDirectory"] = "std.sys.Fs.make_dir_all({0})?",
+        ["Path.GetFileName"] = "sangre_file_name({0})",
+        ["Path.GetExtension"] = "sangre_extension({0})",
+        ["Path.GetFileNameWithoutExtension"] = "sangre_file_stem({0})",
+        ["Path.Combine"] = "std.path.join({0}, {1})",
+        ["String.Substring/1"] = "sangre_substring({0}, {1}, {0}.len().to_i32() - ({1}))",
+        ["String.IndexOf"] = "sangre_find({0}, {1})",
+        ["String.LastIndexOf"] = "sangre_rfind({0}, {1})",
+        ["String.ToUpper"] = "std.text.upper({0})",
+        ["String.ToLower"] = "std.text.lower({0})",
+        ["String.TrimStart"] = "std.text.trim_start({0})",
+        ["String.TrimEnd"] = "std.text.trim_end({0})",
+        ["String.PadLeft"] = "sangre_pad({0}, {1}, true)",
+        ["String.PadRight"] = "sangre_pad({0}, {1}, false)",
+        ["String.Join"] = "std.text.join({1}, {0})",
+        ["String.IsNullOrEmpty"] = "({0}.len() == 0)",
         ["Math.Max"] = "std.num.max({0}, {1})",
         ["Math.Min"] = "std.num.min({0}, {1})",
         ["Math.Abs"] = "sangre_abs_{T}({0})",
@@ -601,21 +620,50 @@ class Translator(Models model, string pkg)
                 // ponytail: one single-line field per line, because Blood's own multi-line editor needs a hand-written
                 // window loop. Enter adds a line below (it cannot split at the caret); a selection stays in one line.
                 var (ed, at, id) = ($"sangre_ed{keys}", $"sangre_at{keys}", $"sangre_id{keys++}");
+                var lines = Expr(a[0]);
                 string Edit(string more) => Msg(a[1], $", number: {at}.to_i32(){more}");
+                string Line2(string offset) => $"{id}.child(\"r\").index({at} {offset}).child(\"f\").bits";
                 Line($"{v}.col({key}, ui.Box {{ gap: 0.0 }}) {{ mut {ed} =>");
                 depth++;
                 Line($"let {id} = {ed}.scope_id()");
-                Line($"for {at} in 0..{Expr(a[0])}.len() {{");
+                Line($"for {at} in 0..{lines}.len() {{");
                 depth++;
-                Line($"{ed}.field(\"l${{{at}}}\", \"line ${{{at} + 1}}\", {Expr(a[0])}[{at}], ui.FieldSpec {{ h: .Fixed {{ pt: 20.0 }}, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }}, |move typed| {Edit(", text: typed")})");
-                Line($"{ed}.on_key(.Enter, ui.Mods {{}}, {Edit($", change: 1, focus: {id}.child(\"l${{{at} + 1}}\").bits")})");
-                Line($"if {at} > 0 {{ {ed}.on_key(.Up, ui.Mods {{}}, {Edit($", change: 3, focus: {id}.child(\"l${{{at} - 1}}\").bits")}) }}");
-                Line($"if {at} + 1 < {Expr(a[0])}.len() {{ {ed}.on_key(.Down, ui.Mods {{}}, {Edit($", change: 3, focus: {id}.child(\"l${{{at} + 1}}\").bits")}) }}");
-                Line($"if {at} > 0 && {Expr(a[0])}[{at}].len() == 0 {{ {ed}.on_key(.Backspace, ui.Mods {{}}, {Edit($", change: 2, focus: {id}.child(\"l${{{at} - 1}}\").bits")}) }}");
+                Line($"{ed}.row_at(\"r\", {at}, ui.Box {{ gap: 8.0, align: .Center }}) {{ mut r =>");
+                depth++;
+                Line($"r.col(\"n\", ui.Box {{ w: .Fixed {{ pt: 34.0 }}, align: .End }}) {{ mut n => n.text(\"t\", \"${{{at} + 1}}\", n.style(ui.Style {{ opacity: 0.45, font: ui.Font.sized(12.0, ui.FACE_MONO) }})) }}");
+                Line($"r.field(\"f\", \" \", {lines}[{at}], ui.FieldSpec {{ h: .Fixed {{ pt: 20.0 }}, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }}, |move typed| {Edit(", text: typed")})");
+                Line($"r.on_key(.Enter, ui.Mods {{}}, {Edit($", change: 1, focus: {Line2("+ 1")}")})");
+                Line($"if {at} > 0 {{ r.on_key(.Up, ui.Mods {{}}, {Edit($", change: 3, focus: {Line2("- 1")}")}) }}");
+                Line($"if {at} + 1 < {lines}.len() {{ r.on_key(.Down, ui.Mods {{}}, {Edit($", change: 3, focus: {Line2("+ 1")}")}) }}");
+                Line($"if {at} > 0 && {lines}[{at}].len() == 0 {{ r.on_key(.Backspace, ui.Mods {{}}, {Edit($", change: 2, focus: {Line2("- 1")}")}) }}");
                 depth--;
                 Line("}");
                 depth--;
                 Line("}");
+                depth--;
+                Line("}");
+                break;
+            case "Cells":
+                // One row of a table: fixed-width cells, the last one takes the rest. The arrays are written out in place.
+                if (a[0] is not (ImplicitArrayCreationExpressionSyntax or ArrayCreationExpressionSyntax or CollectionExpressionSyntax) || a[1] is not (ImplicitArrayCreationExpressionSyntax or ArrayCreationExpressionSyntax or CollectionExpressionSyntax))
+                    throw new Unsupported(inv, "Cells without its texts and widths written in place, as new[] { ... }");
+                List<ExpressionSyntax> Items(ExpressionSyntax arr) => arr switch
+                {
+                    ImplicitArrayCreationExpressionSyntax im => im.Initializer.Expressions.ToList(),
+                    ArrayCreationExpressionSyntax ar => ar.Initializer!.Expressions.ToList(),
+                    _ => ((CollectionExpressionSyntax)arr).Elements.Select(x => ((ExpressionElementSyntax)x).Expression).ToList(),
+                };
+                var (texts, widths) = (Items(a[0]), Items(a[1]));
+                var (cellSt, cellV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
+                var head = a.Count == 3; // Cells(texts, widths, true) is a header row
+                Line($"let {cellSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 3.0), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3f3f46u32, 1.0)){(head ? ", bg: .Some(ui.Color.from_rgb(0x2d2d30u32, 1.0))" : a.Count > 3 ? ", hover_bg: .Some(ui.Color.from_rgb(0x3e3e42u32, 1.0))" : "")} }})");
+                Line($"{v}.row({key}, ui.Box {{ gap: 8.0, style: {cellSt} }}) {{ mut {cellV} =>");
+                for (var c = 0; c < texts.Count; c++)
+                    Line(c < widths.Count && c < texts.Count - 1
+                        ? $"    {cellV}.col(\"c{c}\", ui.Box {{ w: .Fixed {{ pt: {Pt(widths[c])} }} }}) {{ mut n => n.text(\"t\", {Str(texts[c])}, n.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(head ? "SEMIBOLD" : "REGULAR")})))) }}"
+                        : $"    {cellV}.text(\"c{c}\", {Str(texts[c])}, {cellV}.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(head ? "SEMIBOLD" : "REGULAR")}))))");
+                Line("}");
+                if (a.Count > 3) Line($"{v}.on_click({Msg(a[2], $", number: {Expr(a[3])}")})");
                 break;
             case "Code": Text("ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MONO))"); break;
             case "Scroll" when a.Count == 2: Group(1, $"{v}.scroll({key}, ui.Box {{ h: .Fixed {{ pt: {Pt(a[0])} }}, gap: 4.0 }})"); break;
@@ -1045,7 +1093,7 @@ class Translator(Models model, string pkg)
             case CollectionExpressionSyntax col when col.Elements.All(x => x is ExpressionElementSyntax):
                 return List(col.Elements.Select(x => ((ExpressionElementSyntax)x).Expression));
             case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol net && !Mine(net)
-                && Bridge.TryGetValue($"{net.ContainingType.Name}.{net.Name}", out var template):
+                && (Bridge.TryGetValue($"{net.ContainingType.Name}.{net.Name}/{net.Parameters.Length}", out var template) || Bridge.TryGetValue($"{net.ContainingType.Name}.{net.Name}", out template)):
                 // Blood's generic library functions cannot infer a type from bare literals, so constants carry a suffix (100i32).
                 var bridged = inv.ArgumentList.Arguments.Select(a => Expr(a.Expression) + (model.GetConstantValue(a.Expression) is { HasValue: true, Value: not (string or bool or char or null) }
                     ? Ty(model.GetTypeInfo(a.Expression).ConvertedType, a) : "")).ToList();
@@ -1055,7 +1103,7 @@ class Translator(Models model, string pkg)
                 if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol callee || !Mine(callee))
                     throw new Unsupported(inv, $"'{inv.Expression}': it is not in this file and not in the bridge table");
                 var on = callee.IsStatic ? "" : inv.Expression is MemberAccessExpressionSyntax target ? Atom(Expr(target.Expression)) + "." : "this.";
-                return $"{on}{Id(callee.Name)}({Args(callee, inv.ArgumentList)}){(io.Contains(callee) ? "?" : "")}";
+                return Call($"{on}{Id(callee.Name)}", callee, inv.ArgumentList, io.Contains(callee) ? "?" : "");
             default:
                 throw new Unsupported(e, $"'{e.Kind()}'");
         }
@@ -1064,6 +1112,34 @@ class Translator(Models model, string pkg)
     // Arguments of a call to a method in this file: `mut` where the method changes what it is given.
     string Args(IMethodSymbol callee, ArgumentListSyntax list) => string.Join(", ", list.Arguments.Select((a, i) =>
         mutParams.Contains(callee.Parameters[i]) ? $"mut {Place(a.Expression)}" : Expr(a.Expression)));
+
+    // A whole call. C# lets one argument be changed while another reads from the same variable, as in
+    // Load(s.Nodes, n, s.Nodes[n].Path); Blood does not, so those reads are taken into locals first.
+    int hoists;
+    string Call(string head, IMethodSymbol callee, ArgumentListSyntax list, string tail)
+    {
+        ISymbol? Base(ExpressionSyntax x) => x switch
+        {
+            MemberAccessExpressionSyntax m => Base(m.Expression),
+            ElementAccessExpressionSyntax el => Base(el.Expression),
+            ParenthesizedExpressionSyntax par => Base(par.Expression),
+            IdentifierNameSyntax name => model.GetSymbolInfo(name).Symbol,
+            _ => null,
+        };
+        var changed = list.Arguments.Where((a, i) => mutParams.Contains(callee.Parameters[i])).Select(a => Base(a.Expression)).Where(b => b != null).ToList();
+        var lets = new List<string>();
+        var args = list.Arguments.Select((a, i) =>
+        {
+            if (mutParams.Contains(callee.Parameters[i])) return $"mut {Place(a.Expression)}";
+            var reads = a.Expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(n => changed.Any(c => SymbolEqualityComparer.Default.Equals(c, model.GetSymbolInfo(n).Symbol)));
+            if (!reads || model.GetConstantValue(a.Expression).HasValue) return Expr(a.Expression);
+            var name = $"sangre_arg{hoists++}";
+            lets.Add($"let {name} = {Owned(a.Expression)}; ");
+            return name;
+        }).ToList();
+        var call = $"{head}({string.Join(", ", args)}){tail}";
+        return lets.Count == 0 ? call : $"{{ {string.Concat(lets)}{call} }}";
+    }
 
     string List(IEnumerable<ExpressionSyntax> items) => $"[{string.Join(", ", items.Select(Owned))}]";
 }

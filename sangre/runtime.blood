@@ -110,6 +110,52 @@ priv fn sangre_parse_i32(s: str) -> i32 {
     return n.to_i32()
 }
 
+priv fn sangre_list_dirs(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = Vec.new<str>()
+    for e in std.sys.Fs.list(dir)? {
+        if e.kind is .Dir { names.push("${dir}/${e.name}") }
+    }
+    names.sort()
+    return names
+}
+
+priv fn sangre_find(s: str, needle: str) -> i32 {
+    return (std.text.find(s, needle) ?? 4294967295u64).to_i32()
+}
+
+priv fn sangre_rfind(s: str, needle: str) -> i32 {
+    return (std.text.rfind(s, needle) ?? 4294967295u64).to_i32()
+}
+
+priv fn sangre_file_name(path: str) -> str {
+    let at = sangre_rfind(path, "/")
+    return sangre_substring(path, at + 1, path.len().to_i32() - at - 1)
+}
+
+// ".cs" for "a/b.cs", "" when the name has no dot, like C#'s Path.GetExtension.
+priv fn sangre_extension(path: str) -> str {
+    let name = sangre_file_name(path)
+    let at = sangre_rfind(name, ".")
+    if at < 0 { return "" }
+    return sangre_substring(name, at, name.len().to_i32() - at)
+}
+
+priv fn sangre_file_stem(path: str) -> str {
+    let name = sangre_file_name(path)
+    let at = sangre_rfind(name, ".")
+    if at < 0 { return name }
+    return sangre_substring(name, 0, at)
+}
+
+priv fn sangre_pad(s: str, width: i32, left: bool) -> str {
+    let out: str = ""
+    let gap: i32 = width - s.len().to_i32()
+    if !left { out.push(s) }
+    while gap > 0 { out.push(" "); gap -= 1 }
+    if left { out.push(s) }
+    return out
+}
+
 // Files only, sorted by name, each as "dir/name" like C#'s Directory.GetFiles.
 priv fn sangre_list_files(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = Vec.new<str>()

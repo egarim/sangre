@@ -20,6 +20,9 @@ namespace Sangre
         // The pieces of a tool window in the style of Visual Studio.
         public void Item<TMsg>(string label, bool selected, TMsg msg, int number, int indent) where TMsg : Enum { }   // a tree row, pushed in by `indent` levels
         public void Tab<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one document tab; put several in a Row
+        public void Cells(string[] texts, int[] widths) { }               // one row of a table; the last cell takes the rest
+        public void Cells(string[] texts, int[] widths, bool header) { }  // the table's header row
+        public void Cells<TMsg>(string[] texts, int[] widths, TMsg msg, int number) where TMsg : Enum { }   // a row you can click
         public void Header(string text) { }                    // the caption strip of a docked panel
         public void Property(string name, string value) { }    // one row of a property grid
         public void Status(string text) { }                    // the blue strip at the bottom of the window
