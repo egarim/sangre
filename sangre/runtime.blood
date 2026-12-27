@@ -36,3 +36,34 @@ priv fn sangre_abs_f64(x: f64) -> f64 {
     }
     return x
 }
+
+// List<T>: C# throws on a bad index; here it is a trap, like a bad array index.
+priv fn sangre_insert<T>(mut v: Vec<T>, i: u64, move x: T) {
+    assert i <= v.len()
+    try { v.insert(i, x)? } catch { std.NotFound { .. } => {} }
+}
+
+priv fn sangre_remove_at<T>(mut v: Vec<T>, i: u64) {
+    assert i < v.len()
+    try { let _ = v.remove(i)? } catch { std.NotFound { .. } => {} }
+}
+
+priv fn sangre_index_of<T: std.Eq>(v: Vec<T>, x: T) -> i32 {
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i] == x {
+            return i.to_i32()
+        }
+        i += 1
+    }
+    return -1
+}
+
+priv fn sangre_remove<T: std.Eq>(mut v: Vec<T>, x: T) -> bool {
+    let i = sangre_index_of(v, x)
+    if i < 0 {
+        return false
+    }
+    sangre_remove_at(mut v, i.to_u64())
+    return true
+}

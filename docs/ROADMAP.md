@@ -20,6 +20,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 0 | Numbers, `bool`, control flow, static methods. Native library called from C#, 10,260 results compared with .NET. |
 | 1 | Strings, arrays, `Console` output. Native executables; output compared with .NET line by line. |
 | 2 | Enums, plain structs, `switch`, `ref`. Native window apps through Blood's `ui` library. |
+| 4a | `List<T>`: `Add`, `Insert`, `RemoveAt`, `Remove`, `Contains`, `IndexOf`, `Sort`, `Reverse`, `Clear`, `Count`, indexing, `foreach`. Output compared with .NET. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
 ## Next
@@ -27,7 +28,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | Step | What | Why it's next | Difficulty |
 |---|---|---|---|
 | 3 | Several `.cs` files per build; `char`, `do/while`, `++` inside expressions, the rest of `Math`, `int.Parse`, `ToString()` | The gaps you hit first when writing a real small program. Mostly new lines in the bridge table. | Low |
-| 4 | `List<T>`, `Dictionary<K,V>`, `StringBuilder`, a few `string` methods (`Split`, `Substring`, `Contains`) | Blood has direct equivalents (`Vec`, `Map`, `str`) | Low to medium |
+| 4 | `Dictionary<K,V>`, `StringBuilder`, a few `string` methods (`Split`, `Substring`, `Contains`) | Blood has direct equivalents (`Vec`, `Map`, `str`) | Low to medium |
 | 5 | More UI: text fields, lists, lists of rows built in a loop, styles, messages that carry a value | Needed for any window beyond buttons and switches | Medium |
 | 6 | Files, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |
 | 7 | Exceptions: `throw`, `try/catch` | Maps onto Blood's `fails` / `catch` | Medium |

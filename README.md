@@ -30,6 +30,7 @@ Blood. Then we compare.
 | --- | --- | --- |
 | [Logic.cs](sample/Logic.cs) | 10,260 results: primes, overflow that wraps, casts that cut, square roots | all the same |
 | [Hello.cs](sample/Hello.cs) | Every line the program prints: text, arrays, numbers | all the same |
+| [Lists.cs](sample/Lists.cs) | Every line the program prints, using `List<T>` | all the same |
 
 One command does it again on your computer: `./test.sh`.
 
@@ -160,9 +161,9 @@ sangre check MyApp.cs                # is this file inside what Sangre supports?
 ## What it cannot do yet
 
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
-- **No classes yet.** Static methods, numbers, text, arrays, enums and simple structs work. Objects that are shared
+- **No classes yet.** Static methods, numbers, text, arrays, `List<T>`, enums and simple structs work. Objects that are shared
   between two variables are the hard part: C# has a garbage collector and Blood has none. It is [step 10 of the roadmap](docs/ROADMAP.md).
-- No `List`, no `Dictionary`, no files, no exceptions, and one `.cs` file per build.
+- No `Dictionary`, no files, no exceptions, and one `.cs` file per build.
 - The window has six things: label, button, switch, row, column and space. No text field yet.
 - A window app runs only as a native build. On .NET the window calls do nothing.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.
