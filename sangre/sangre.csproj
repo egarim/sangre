@@ -4,11 +4,19 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>sangre</ToolCommandName>
+    <PackageId>Sangre</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Jose Ojeda</Authors>
+    <Description>C# for Blood: translates C# to Blood and builds it natively.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Sangre.UI.cs" />
     <None Include="Sangre.UI.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="runtime.blood" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../templates/*/SangreApp.*" LinkBase="templates" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
   </ItemGroup>
 </Project>

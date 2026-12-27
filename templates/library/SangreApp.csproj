@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="out/**" />
+  </ItemGroup>
+  <!-- `dotnet build` also makes the native build, in out/. Needs the tool: dotnet tool install -g Sangre -->
+  <Target Name="Sangre" AfterTargets="Build">
+    <Exec Command="sangre build SangreApp.cs" />
+  </Target>
+</Project>
