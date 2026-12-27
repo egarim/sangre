@@ -15,4 +15,9 @@ diff out/hello/dotnet.txt out/hello/native.txt && echo "same output ($(wc -l < o
 
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
+echo "== tools: doctor, and check accepts a sample and refuses a class"
+./sangre.sh doctor
+./sangre.sh check sample/Hello.cs
+printf 'class Order { public int Id; }\n' > out/Bad.cs
+if ./sangre.sh check out/Bad.cs; then echo "check let a class through"; exit 1; fi
 echo "ALL OK"
