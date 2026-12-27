@@ -22,16 +22,27 @@ static class Counter
 
     static void Draw(State s, View v)
     {
-        v.Label($"Count: {s.Count}");
-        v.Label($"{Describe(s.Count)}, step {s.Step + 1}");
         v.Row(r =>
         {
-            r.Button("-", Msg.Down);
-            r.Button("+", Msg.Up);
-            r.Button("Step", Msg.BiggerStep);
+            r.Title("Counter");
             r.Space();
-            r.Button("Reset", Msg.Reset);
+            if (s.Locked) r.Badge("locked", Tone.Warn);
+            else r.Badge("step " + (s.Step + 1), Tone.Accent);
         });
+        v.Card("", "", c =>
+        {
+            c.Hero($"{s.Count}");
+            c.Muted(Describe(s.Count));
+        });
+        v.Row(r =>
+        {
+            r.Button("−", Msg.Down, Kind.Secondary);
+            r.Button("+", Msg.Up);
+            r.Button("Step", Msg.BiggerStep, Kind.Secondary);
+            r.Space();
+            r.Button("Reset", Msg.Reset, Kind.Danger);
+        });
+        v.Divider();
         v.Switch("Locked", s.Locked, Msg.ToggleLock);
     }
 
@@ -55,5 +66,5 @@ static class Counter
         }
     }
 
-    static void Main() => App.Run<State, Msg>("Sangre counter", 420, 220, new State(), Draw, On);
+    static void Main() => App.Run<State, Msg>("Sangre counter", 440, 360, new State(), Draw, On);
 }

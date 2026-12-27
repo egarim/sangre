@@ -5,10 +5,21 @@ using System;
 
 namespace Sangre
 {
+    public enum Kind { Primary, Secondary, Ghost, Danger }
+    public enum Tone { Neutral, Accent, Ok, Warn, Danger }
+
     public sealed class View
     {
         public void Label(string text) { }
+        public void Title(string text) { }   // a heading
+        public void Hero(string text) { }    // one very large line, for the number that matters
+        public void Muted(string text) { }   // small, quiet text
+        public void Badge(string text, Tone tone) { }
+        public void Progress(double value, int width) { }   // value from 0 to 1, width in points
+        public void Divider() { }
         public void Button<TMsg>(string label, TMsg msg) where TMsg : Enum { }
+        public void Button<TMsg>(string label, TMsg msg, Kind kind) where TMsg : Enum { }
+        public void Card(string title, string subtitle, Action<View> body) { }
         public void Switch<TMsg>(string label, bool on, TMsg msg) where TMsg : Enum { }
         public void Row(Action<View> body) { }
         public void Column(Action<View> body) { }
