@@ -11,6 +11,10 @@
     <Authors>Jose Ojeda</Authors>
     <Description>C# for Blood: translates C# to Blood and builds it natively.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/egarim/sangre</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/egarim/sangre</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>blood;native;csharp;transpiler</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Sangre.UI.cs" />
@@ -18,5 +22,6 @@
     <None Include="runtime.blood" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../templates/*/SangreApp.*" LinkBase="templates" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <None Include="../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
