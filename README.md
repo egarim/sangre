@@ -86,6 +86,10 @@ normal C# file that .NET can run.
 
 ## A window in C#
 
+<p align="center"><img src="docs/media/counter.gif" width="420" alt="The Sangre counter window: a real capture of sample/Counter.cs running as a native macOS program"></p>
+
+This is a real capture of [sample/Counter.cs](sample/Counter.cs) after `sangre build`, with the buttons pressed one by one.
+
 Blood can draw native windows. Sangre gives that a C# face. A window app has four parts: what the window shows, what the
 user can do, how to draw it, and what changes.
 
