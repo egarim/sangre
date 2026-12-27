@@ -23,13 +23,14 @@ can later replace it with something cheaper where it can prove that this is safe
 | 4a | `List<T>`: `Add`, `Insert`, `RemoveAt`, `Remove`, `Contains`, `IndexOf`, `Sort`, `Reverse`, `Clear`, `Count`, indexing, `foreach`. Output compared with .NET. |
 | 9 | Classes with one owner: fields, properties, a constructor, methods, objects inside objects and in lists. Sangre refuses a second reference instead of guessing. Output compared with .NET. |
 | 4b, 6a | `Dictionary<K,V>`, reading and writing files, `Split`, `Substring`, `int.Parse`, `ToString()`. Output compared with .NET. |
+| 3a | Several `.cs` files per build: `sangre build <folder>`. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
 ## Next
 
 | Step | What | Why it's next | Difficulty |
 |---|---|---|---|
-| 3 | Several `.cs` files per build; `char`, `do/while`, `++` inside expressions, the rest of `Math`, `int.Parse`, `ToString()` | The gaps you hit first when writing a real small program. Mostly new lines in the bridge table. | Low |
+| 3 | `char`, `do/while`, `++` inside expressions, the rest of `Math`, `int.Parse`, `ToString()` | The gaps you hit first when writing a real small program. Mostly new lines in the bridge table. | Low |
 | 4 | `StringBuilder`, more `string` methods (`IndexOf`, `ToUpper`, `Join`), `TryGetValue` | Blood has direct equivalents (`Vec`, `Map`, `str`) | Low to medium |
 | 5 | More UI: text fields, lists, lists of rows built in a loop, styles, messages that carry a value | Needed for any window beyond buttons and switches | Medium |
 | 6 | Folders, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |

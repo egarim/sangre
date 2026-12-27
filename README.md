@@ -32,6 +32,7 @@ Blood. Then we compare.
 | [Hello.cs](sample/Hello.cs) | Every line the program prints: text, arrays, numbers | all the same |
 | [Classes.cs](sample/Classes.cs) | Every line the program prints, using classes with fields, properties and methods | all the same |
 | [Words.cs](sample/Words.cs) | Every line the program prints, using `Dictionary` and files | all the same |
+| [shop/](sample/shop) | Every line the program prints; three `.cs` files built as one program | all the same |
 | [Lists.cs](sample/Lists.cs) | Every line the program prints, using `List<T>` | all the same |
 
 One command does it again on your computer: `./test.sh`.
@@ -165,7 +166,7 @@ sangre check MyApp.cs                # is this file inside what Sangre supports?
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
 - **Classes have one owner.** Fields, properties, one constructor, methods, objects inside objects and in lists work.
   Two variables for the same object, `null`, inheritance and interfaces do not: Sangre stops with the line.
-- No exceptions, and one `.cs` file per build.
+- No exceptions.
 - The window has six things: label, button, switch, row, column and space. No text field yet.
 - A window app runs only as a native build. On .NET the window calls do nothing.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.

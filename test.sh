@@ -25,6 +25,12 @@ dotnet run sample/Words.cs > out/words/dotnet.txt
 ./out/words/words > out/words/native.txt
 diff out/words/dotnet.txt out/words/native.txt && echo "same output ($(wc -l < out/words/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/shop (three files), native output vs .NET output"
+./sangre.sh build sample/shop
+dotnet run --project sample/shop > out/shop/dotnet.txt
+./out/shop/shop > out/shop/native.txt
+diff out/shop/dotnet.txt out/shop/native.txt && echo "same output ($(wc -l < out/shop/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
 ./sangre.sh build sample/Lists.cs
 dotnet run sample/Lists.cs > out/lists/dotnet.txt

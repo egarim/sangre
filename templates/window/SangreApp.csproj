@@ -9,6 +9,6 @@
   </ItemGroup>
   <!-- `dotnet build` also makes the native build, in out/. Needs the tool: dotnet tool install -g Sangre -->
   <Target Name="Sangre" AfterTargets="Build">
-    <Exec Command="sangre build SangreApp.cs" />
+    <Exec Command="sangre build ." />
   </Target>
 </Project>

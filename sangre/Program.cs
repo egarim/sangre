@@ -1,5 +1,5 @@
 // Sangre: C# for Blood. Translates a subset of C# to Blood and builds it natively.
-// Usage: sangre build <file.cs> [outdir]      (outdir defaults to out/<name>)
+// Usage: sangre build <file.cs | folder> [outdir]      (outdir defaults to out/<name>)
 //   file has a static Main  -> native executable  <outdir>/<name>   (a window, if Main calls Sangre.App.Run)
 //   otherwise               -> native library     <outdir>/lib<name>.dylib + Native.g.cs (C# bindings)
 // ponytail: static methods over numbers, bool, string, one-dimensional arrays, enums and plain structs.
@@ -18,13 +18,19 @@ if (args is ["doctor"]) return Doctor();
 if (args is ["new", var kind and ("console" or "library" or "window"), var name]) return New(kind, name);
 if (args.Length < 2 || args[0] is not ("build" or "check"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs> [outdir]   translate and build\n       sangre check <file.cs>            translate only: is this file inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
-var pkg = new string(Path.GetFileNameWithoutExtension(args[1]).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
+// One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
+var sources = Directory.Exists(args[1])
+    ? Directory.GetFiles(args[1], "*.cs", SearchOption.AllDirectories).Where(f => Path.GetFileName(f) != "Sangre.UI.cs"
+        && !Path.GetRelativePath(args[1], f).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "out")).Order().ToList()
+    : [args[1]];
+if (sources.Count == 0) { Console.Error.WriteLine($"sangre: no .cs files in {args[1]}"); return 1; }
+var pkg = new string(Path.GetFileNameWithoutExtension(Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", pkg);
-var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(args[1]), path: args[1]);
-var comp = CSharpCompilation.Create(pkg, [tree, CSharpSyntaxTree.ParseText("global using System;"),
+var trees = sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList();
+var comp = CSharpCompilation.Create(pkg, [.. trees, CSharpSyntaxTree.ParseText("global using System;"),
      CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs")), path: "Sangre.UI.cs")],
     ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p)),
     new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -32,7 +38,7 @@ var errors = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.E
 if (errors.Count > 0) { errors.ForEach(e => Console.Error.WriteLine(e)); return 1; }
 
 Translator t;
-try { t = new Translator(comp.GetSemanticModel(tree), pkg); t.Run(tree.GetCompilationUnitRoot()); }
+try { t = new Translator(new Models(comp, trees), pkg); t.Run(); }
 catch (Unsupported u) { Console.Error.WriteLine(u.Message); return 1; }
 
 if (args[0] == "check") { Console.WriteLine($"sangre: {args[1]} is ok: a {(t.IsUi ? "window" : t.IsExe ? "console program" : $"library with {t.Exports.Count} exported methods")}"); return 0; }
@@ -109,7 +115,23 @@ int New(string kind, string name)
 class Unsupported(SyntaxNode at, string what)
     : Exception($"{at.GetLocation().GetLineSpan().Path}({at.GetLocation().GetLineSpan().StartLinePosition.Line + 1}): sangre does not support {what} yet");
 
-class Translator(SemanticModel model, string pkg)
+// The semantic model of whichever source file a node is in, so the translator can ask about any node.
+class Models(CSharpCompilation comp, List<SyntaxTree> trees)
+{
+    readonly Dictionary<SyntaxTree, SemanticModel> models = trees.ToDictionary(t => t, t => comp.GetSemanticModel(t));
+    public IEnumerable<SyntaxNode> Nodes => trees.SelectMany(t => t.GetRoot().DescendantNodes());
+    public string Files => string.Join(", ", trees.Select(t => Path.GetFileName(t.FilePath)));
+    public bool Has(SyntaxTree t) => models.ContainsKey(t);
+    public SymbolInfo GetSymbolInfo(SyntaxNode n) => models[n.SyntaxTree].GetSymbolInfo(n);
+    public TypeInfo GetTypeInfo(SyntaxNode n) => models[n.SyntaxTree].GetTypeInfo(n);
+    public Optional<object?> GetConstantValue(SyntaxNode n) => models[n.SyntaxTree].GetConstantValue(n);
+    public ISymbol? GetDeclaredSymbol(SyntaxNode n) => models[n.SyntaxTree].GetDeclaredSymbol(n);
+    public IMethodSymbol? GetDeclaredSymbol(BaseMethodDeclarationSyntax n) => models[n.SyntaxTree].GetDeclaredSymbol(n);
+    public INamedTypeSymbol? GetDeclaredSymbol(BaseTypeDeclarationSyntax n) => models[n.SyntaxTree].GetDeclaredSymbol(n);
+    public DataFlowAnalysis? AnalyzeDataFlow(SyntaxNode n) => n is StatementSyntax st ? models[n.SyntaxTree].AnalyzeDataFlow(st) : models[n.SyntaxTree].AnalyzeDataFlow((ExpressionSyntax)n);
+}
+
+class Translator(Models model, string pkg)
 {
     public readonly StringBuilder Blood = new(), Bindings = new();
     public readonly List<string> Exports = [];
@@ -247,7 +269,7 @@ class Translator(SemanticModel model, string pkg)
             if (mutParams.Contains(callee.Parameters[i])) yield return Root(args.Arguments[i].Expression);
     }
 
-    bool Mine(ISymbol? s) => s != null && s.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == model.SyntaxTree);
+    bool Mine(ISymbol? s) => s != null && s.DeclaringSyntaxReferences.Any(r => model.Has(r.SyntaxTree));
     static bool IsView(ITypeSymbol? t) => t is { Name: "View", ContainingNamespace.Name: "Sangre" };
     bool IsAppRun(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { Name: "Run", ContainingType: { Name: "App", ContainingNamespace.Name: "Sangre" } };
 
@@ -276,19 +298,20 @@ class Translator(SemanticModel model, string pkg)
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
     bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File", ContainingNamespace.Name: "IO" } };
 
-    public void Run(CompilationUnitSyntax root)
+    public void Run()
     {
-        var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m is MethodDeclarationSyntax or ConstructorDeclarationSyntax).ToList();
+        var all = model.Nodes.ToList();
+        var methods = all.OfType<BaseMethodDeclarationSyntax>().Where(m => m is MethodDeclarationSyntax or ConstructorDeclarationSyntax).ToList();
         IsExe = methods.Any(m => m is MethodDeclarationSyntax { Identifier.Text: "Main" });
-        appRun = root.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(IsAppRun).Select(i => (IMethodSymbol)model.GetSymbolInfo(i).Symbol!).FirstOrDefault();
+        appRun = all.OfType<InvocationExpressionSyntax>().Where(IsAppRun).Select(i => (IMethodSymbol)model.GetSymbolInfo(i).Symbol!).FirstOrDefault();
         IsUi = appRun != null;
         Analyze(methods);
 
-        Blood.AppendLine($"// Generated by sangre from {Path.GetFileName(root.SyntaxTree.FilePath)}. Do not edit.").AppendLine($"namespace {pkg}");
+        Blood.AppendLine($"// Generated by sangre from {model.Files}. Do not edit.").AppendLine($"namespace {pkg}");
         Bindings.AppendLine("// Generated by sangre. Do not edit.").AppendLine("using System.Runtime.InteropServices;").AppendLine("namespace BloodNative;");
-        foreach (var en in root.DescendantNodes().OfType<EnumDeclarationSyntax>())
+        foreach (var en in all.OfType<EnumDeclarationSyntax>())
             Blood.AppendLine().AppendLine($"@derive(Copy, Eq) pub enum {en.Identifier.Text} {{ {string.Join(", ", en.Members.Select(x => x.Identifier.Text))} }}");
-        foreach (var td in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+        foreach (var td in all.OfType<TypeDeclarationSyntax>())
         {
             var type = model.GetDeclaredSymbol(td)!;
             if (td is not (StructDeclarationSyntax or ClassDeclarationSyntax) || type.IsStatic) continue;
@@ -302,7 +325,7 @@ class Translator(SemanticModel model, string pkg)
             Blood.AppendLine("}");
         }
         var seen = new HashSet<string>();
-        foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+        foreach (var cls in all.OfType<ClassDeclarationSyntax>())
         {
             var type = model.GetDeclaredSymbol(cls)!;
             if (type.IsStatic || !IsExe)

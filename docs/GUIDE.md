@@ -21,6 +21,9 @@ You need a Mac with Apple silicon, the .NET 10 SDK, the Xcode Command Line Tools
 | a `Main` that calls `App.Run` | a native window app | [Counter.cs](../sample/Counter.cs) |
 | no `Main` | a native library and `Native.g.cs`, the C# code to call it from .NET | [Logic.cs](../sample/Logic.cs) |
 
+Give `sangre build` a folder instead of a file and it builds every `.cs` file in it as one program, as in
+[sample/shop](../sample/shop). The templates build their folder, so a new file in the project is picked up by itself.
+
 The Blood that Sangre wrote is in `out/<name>/lib.blood`. Read it when you want to know what happened.
 
 ## A console program
