@@ -37,6 +37,12 @@ dotnet run sample/Lists.cs > out/lists/dotnet.txt
 ./out/lists/lists > out/lists/native.txt
 diff out/lists/dotnet.txt out/lists/native.txt && echo "same output ($(wc -l < out/lists/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Names.cs (two names for one object), native output vs .NET output"
+./sangre.sh build sample/Names.cs
+dotnet run sample/Names.cs > out/names/dotnet.txt
+./out/names/names > out/names/native.txt
+diff out/names/dotnet.txt out/names/native.txt && echo "same output ($(wc -l < out/names/native.txt | tr -d ' ') lines)"
+
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
 
@@ -45,9 +51,9 @@ echo "== window: sample/Browser.cs builds (run out/browser/browser from this fol
 
 echo "== window: sample/Studio.cs builds (run out/studio/studio from this folder to see it)"
 ./sangre.sh build sample/Studio.cs
-echo "== tools: doctor, and check accepts a sample and refuses two names for one object"
+echo "== tools: doctor, and check accepts a sample and refuses a second name whose list is restructured"
 ./sangre.sh doctor
 ./sangre.sh check sample/Hello.cs
-printf 'class Item { public int Qty; }\nstatic class P { static void Main() { var a = new Item(); var b = a; b.Qty = 1; System.Console.WriteLine(a.Qty); } }\n' > out/Bad.cs
-if ./sangre.sh check out/Bad.cs; then echo "check let a shared object through"; exit 1; fi
+printf 'using System.Collections.Generic;\nclass Item { public int Qty; }\nstatic class P { static void Main() { var all = new List<Item> { new Item(), new Item() }; var b = all[1]; all.RemoveAt(0); b.Qty = 1; System.Console.WriteLine(all[0].Qty); } }\n' > out/Bad.cs
+if ./sangre.sh check out/Bad.cs; then echo "check let a name through whose list was restructured"; exit 1; fi
 echo "ALL OK"

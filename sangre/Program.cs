@@ -251,9 +251,13 @@ class Translator(Models model, string pkg)
         {
             var r = direct;
             yield return r;
-            while (r.Var is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is ForEachStatementSyntax loop)
+            // A foreach variable, or a second name for an object (`var doc = s.Docs[i]`): what it names is changed too.
+            while (r.Var is ILocalSymbol l)
             {
-                r = Root(loop.Expression);
+                var decl = l.DeclaringSyntaxReferences[0].GetSyntax();
+                if (decl is ForEachStatementSyntax loop) r = Root(loop.Expression);
+                else if (decl is VariableDeclaratorSyntax { Initializer.Value: { } named } && IsAliasInit(l.Type, named)) r = Root(named);
+                else break;
                 yield return r;
             }
         }
@@ -911,10 +915,124 @@ class Translator(Models model, string pkg)
     void Tick(string? k) { if (k == null) return; depth++; Line($"{k} += 1"); depth--; loopKeys.Add(k); }
     void Untick(string? k) { if (k != null) loopKeys.Remove(k); }
 
+    // A second name for an object that lives somewhere else: `var doc = s.Docs[i];`. C# makes a reference; Blood has
+    // one owner per object, so the name stands for the place itself, with every index taken once, at this line.
+    // That is the same thing as long as the lists on the way are not restructured while the name is in use.
+    readonly Dictionary<ISymbol, string> aliases = new(SymbolEqualityComparer.Default);
+    readonly Dictionary<ISymbol, List<string>> aliasShapes = new(SymbolEqualityComparer.Default);
+    int aliasIds;
+
+    bool IsAliasInit(ITypeSymbol? type, ExpressionSyntax init)
+    {
+        var u = Unparen(init);
+        if (!(IsObj(type) || IsSeq(type) || IsDict(type)) || model.GetConstantValue(u).HasValue) return false;
+        return u switch
+        {
+            ElementAccessExpressionSyntax el => IsSeq(model.GetTypeInfo(el.Expression).Type),
+            MemberAccessExpressionSyntax m => IsData(model.GetSymbolInfo(m).Symbol),
+            IdentifierNameSyntax id => IsObj(type) && model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol,
+            _ => false,
+        };
+    }
+
+    // The root variable and the steps from it: ".Docs", "[]", ".Lines". Null when the expression is not a plain path.
+    List<string>? Shape(ExpressionSyntax e)
+    {
+        switch (Unparen(e))
+        {
+            case IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol:
+                var sym = model.GetSymbolInfo(id).Symbol!;
+                return aliasShapes.TryGetValue(sym, out var known) ? [.. known] : [$"{sym.Name}@{sym.Locations[0].SourceSpan.Start}"];
+            case IdentifierNameSyntax id when IsData(model.GetSymbolInfo(id).Symbol): return ["this", "." + id.Identifier.Text];
+            case ThisExpressionSyntax: return ["this"];
+            case MemberAccessExpressionSyntax m when IsData(model.GetSymbolInfo(m).Symbol):
+                var before = Shape(m.Expression);
+                before?.Add("." + m.Name.Identifier.Text);
+                return before;
+            case ElementAccessExpressionSyntax el:
+                var list = Shape(el.Expression);
+                list?.Add("[]");
+                return list;
+            default: return null;
+        }
+    }
+
+    string AliasPath(ExpressionSyntax e)
+    {
+        switch (Unparen(e))
+        {
+            case ElementAccessExpressionSyntax { ArgumentList.Arguments: [var at] } el when IsSeq(model.GetTypeInfo(el.Expression).Type):
+                var before = AliasPath(el.Expression);
+                var ix = $"sangre_ix{aliasIds++}";
+                Line($"let {ix}: u64 = {Index(at.Expression)}");
+                return $"{before}[{ix}]";
+            case MemberAccessExpressionSyntax m when IsData(model.GetSymbolInfo(m).Symbol) && Shape(m) != null:
+                return $"{AliasPath(m.Expression)}.{Id(m.Name.Identifier.Text)}";
+            case var plain when Shape(plain) != null: return Core(plain);
+            default: throw new Unsupported(e, $"a second reference to '{e}' (only a plain path such as a.b[i].c can get a second name)");
+        }
+    }
+
+    static readonly HashSet<string> Restructuring = ["Add", "Insert", "RemoveAt", "Remove", "Clear", "Sort", "Reverse"];
+    HashSet<ISymbol>? restructures; // methods that add to, remove from or reorder some list, themselves or through a call
+
+    bool Restructures(IMethodSymbol callee)
+    {
+        if (restructures == null)
+        {
+            restructures = new(SymbolEqualityComparer.Default);
+            var methods = model.Nodes.OfType<BaseMethodDeclarationSyntax>().ToList();
+            for (var changed = true; changed;)
+            {
+                changed = false;
+                foreach (var m in methods)
+                    if (m.DescendantNodes().Any(n => n is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax call } inv
+                            && (Restructuring.Contains(call.Name.Identifier.Text) && (IsList(model.GetTypeInfo(call.Expression).Type) || IsDict(model.GetTypeInfo(call.Expression).Type))
+                                || model.GetSymbolInfo(inv).Symbol is IMethodSymbol other && restructures.Contains(other))
+                            || n is InvocationExpressionSyntax plain && model.GetSymbolInfo(plain).Symbol is IMethodSymbol o2 && restructures.Contains(o2)
+                            || n is AssignmentExpressionSyntax { Left: var left } && Unparen(left) is not IdentifierNameSyntax && model.GetTypeInfo(left).Type is var lt && (IsObj(lt) || IsSeq(lt) || IsDict(lt))))
+                        changed |= restructures.Add(model.GetDeclaredSymbol(m)!);
+            }
+        }
+        return restructures.Contains(callee);
+    }
+
+    // Refuses the cases where the place could stop being the object the C# name still means.
+    void CheckAlias(VariableDeclaratorSyntax v, List<string> shape)
+    {
+        bool Prefix(List<string>? p, bool proper) => p != null && p.Count <= shape.Count - (proper ? 1 : 0) && p.SequenceEqual(shape.Take(p.Count));
+        var block = v.FirstAncestorOrSelf<BlockSyntax>() ?? (SyntaxNode)v.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>()!;
+        foreach (var node in block.DescendantNodes().Where(n => n.SpanStart > v.Span.End))
+        {
+            string? why = null;
+            if (node is AssignmentExpressionSyntax { OperatorToken.Text: "=" } set && Prefix(Shape(set.Left), false)) why = $"'{set.Left}' is given a new value";
+            else if (node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax call } inv)
+            {
+                var recv = Shape(call.Expression);
+                if (Restructuring.Contains(call.Name.Identifier.Text) && Prefix(recv, true) && shape[recv!.Count] == "[]") why = $"'{call.Expression}' is changed by {call.Name}";
+            }
+            if (why == null && node is InvocationExpressionSyntax any && model.GetSymbolInfo(any).Symbol is IMethodSymbol callee && Mine(callee) && Restructures(callee)
+                && (any.ArgumentList.Arguments.Any(x => Shape(x.Expression) is { } arg && arg[0] == shape[0] && Prefix(arg, false))
+                    || shape[0] == "this" && !callee.IsStatic))
+                why = $"{callee.Name} may add to or remove from the lists it lives in";
+            if (why != null)
+                throw new Unsupported(v, $"'{v.Identifier.Text}' as a second name for '{v.Initializer!.Value}' here: later {why} (line {node.GetLocation().GetLineSpan().StartLinePosition.Line + 1}), and Sangre could not keep the name on the same object");
+        }
+    }
+
     void Local(VariableDeclaratorSyntax v)
     {
         if (v.Initializer == null) throw new Unsupported(v, "locals without an initial value");
         var type = ((ILocalSymbol)model.GetDeclaredSymbol(v)!).Type;
+        if (IsAliasInit(type, v.Initializer.Value) && Shape(v.Initializer.Value) is { } shape)
+        {
+            CheckAlias(v, shape);
+            var local = model.GetDeclaredSymbol(v)!;
+            var place = AliasPath(v.Initializer.Value);
+            aliases[local] = place;
+            aliasShapes[local] = shape;
+            return;
+        }
         Line($"let {Id(v.Identifier.Text)}: {Ty(type, v)} = {Owned(v.Initializer.Value)}");
     }
 
@@ -928,7 +1046,7 @@ class Translator(Models model, string pkg)
         if (u is not (IdentifierNameSyntax or ElementAccessExpressionSyntax or MemberAccessExpressionSyntax) || model.GetConstantValue(e).HasValue) return s;
         if (IsString(t)) return $"{s}.clone()";
         // A local object moves to its new place. Anything else would be a second reference to an object that stays where it is.
-        var movable = u is IdentifierNameSyntax && model.GetSymbolInfo(u).Symbol is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is not ForEachStatementSyntax;
+        var movable = u is IdentifierNameSyntax && model.GetSymbolInfo(u).Symbol is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is not ForEachStatementSyntax && !aliases.ContainsKey(l);
         // `b = a` between two variables is always a second reference, never a move.
         if (movable && e.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax } or AssignmentExpressionSyntax { Left: IdentifierNameSyntax }) movable = false;
         if (IsObj(t) && !movable || (IsSeq(t) || IsDict(t)) && u is MemberAccessExpressionSyntax)
@@ -946,7 +1064,7 @@ class Translator(Models model, string pkg)
 
     string Place(ExpressionSyntax e) => e switch
     {
-        IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol => Id(id.Identifier.Text),
+        IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol => Core(e),
         ElementAccessExpressionSyntax => Core(e),
         IdentifierNameSyntax or ThisExpressionSyntax or MemberAccessExpressionSyntax when e is ThisExpressionSyntax || IsData(model.GetSymbolInfo(e).Symbol) => Core(e),
         _ => throw new Unsupported(e, $"assigning to '{e}'"),
@@ -1084,7 +1202,7 @@ class Translator(Models model, string pkg)
             case ParenthesizedExpressionSyntax p:
                 return Expr(p.Expression);
             case IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol:
-                return Id(id.Identifier.Text);
+                return aliases.TryGetValue(model.GetSymbolInfo(id).Symbol!, out var place) ? place : Id(id.Identifier.Text);
             case ThisExpressionSyntax:
                 return "this";
             case IdentifierNameSyntax id when IsData(model.GetSymbolInfo(id).Symbol): // a field without `this.`

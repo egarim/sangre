@@ -187,16 +187,16 @@ static class Studio
             dock.Muted(" ");
             return;
         }
-        var path = s.Docs[s.Active].Path;
-        dock.Muted($"   {Path.GetFileName(path)}  File Properties");
+        var doc = s.Docs[s.Active];
+        dock.Muted($"   {Path.GetFileName(doc.Path)}  File Properties");
         dock.Category("▾ Advanced");
-        dock.Property("Build Action", Language(path) == "C#" ? "Sangre → Blood" : "None");
-        dock.Property("Language", Language(path));
+        dock.Property("Build Action", Language(doc.Path) == "C#" ? "Sangre → Blood" : "None");
+        dock.Property("Language", Language(doc.Path));
         dock.Category("▾ Misc");
-        dock.Property("(Name)", Path.GetFileName(path));
-        dock.Property("Full Path", path);
-        dock.Property("Lines", $"{s.Docs[s.Active].Lines.Count}");
-        dock.Property("Modified", s.Docs[s.Active].Modified ? "Yes" : "No");
+        dock.Property("(Name)", Path.GetFileName(doc.Path));
+        dock.Property("Full Path", doc.Path);
+        dock.Property("Lines", $"{doc.Lines.Count}");
+        dock.Property("Modified", doc.Modified ? "Yes" : "No");
         dock.Muted(" ");
     }
 
@@ -337,13 +337,14 @@ static class Studio
         });
     }
 
-    static void Save(State s, int doc)
+    static void Save(State s, int tab)
     {
+        var doc = s.Docs[tab];
         var text = "";
-        foreach (var line in s.Docs[doc].Lines) text += line + "\n";
-        File.WriteAllText(s.Docs[doc].Path, text);
-        s.Docs[doc].Modified = false;
-        s.Status = "Saved " + s.Docs[doc].Path;
+        foreach (var line in doc.Lines) text += line + "\n";
+        File.WriteAllText(doc.Path, text);
+        doc.Modified = false;
+        s.Status = "Saved " + doc.Path;
     }
 
     static void SaveAll(State s)
@@ -450,12 +451,10 @@ static class Studio
         {
             if (value.Number < 0) return;
             if (!s.Nodes[value.Number].Folder) { Show(s, s.Nodes[value.Number].Path); return; }
-            if (!s.Nodes[value.Number].Loaded)
-            {
-                Load(s.Nodes, value.Number, s.Nodes[value.Number].Path, s.Nodes[value.Number].Depth + 1);
-                s.Nodes[value.Number].Loaded = true;
-            }
-            s.Nodes[value.Number].Open = !s.Nodes[value.Number].Open;
+            if (!s.Nodes[value.Number].Loaded) Load(s.Nodes, value.Number, s.Nodes[value.Number].Path, s.Nodes[value.Number].Depth + 1);
+            var folder = s.Nodes[value.Number];   // after Load: it adds rows below this one
+            folder.Loaded = true;
+            folder.Open = !folder.Open;
         }
         else if (msg == Msg.Filter) s.Filter = value.Text;
         else if (msg == Msg.Tab)
@@ -498,10 +497,11 @@ static class Studio
         }
         else if (msg == Msg.Edit)
         {
-            if (value.Change == 0) s.Docs[s.Active].Lines[value.Number] = value.Text;
-            else if (value.Change == 1) s.Docs[s.Active].Lines.Insert(value.Number + 1, "");
-            else if (value.Change == 2) s.Docs[s.Active].Lines.RemoveAt(value.Number);
-            if (value.Change < 3) s.Docs[s.Active].Modified = true;
+            var doc = s.Docs[s.Active];
+            if (value.Change == 0) doc.Lines[value.Number] = value.Text;
+            else if (value.Change == 1) doc.Lines.Insert(value.Number + 1, "");
+            else if (value.Change == 2) doc.Lines.RemoveAt(value.Number);
+            if (value.Change < 3) doc.Modified = true;
         }
         else if (msg == Msg.New)
         {

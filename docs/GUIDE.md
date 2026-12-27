@@ -150,6 +150,9 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
+- A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
+  The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later
+  restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).
 - `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
 - `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
 - `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`.
@@ -160,9 +163,10 @@ Anything else stops the build with the file and the line.
 
 - `.Length` of a string counts UTF-8 bytes. .NET counts UTF-16 units. For plain English text it is the same number.
 - `new string[n]` is filled with `""`, not `null`. There is no `null`.
-- An object has one owner: the variable, field or list that holds it. `var b = a`, `var x = list[0]` and keeping a
-  parameter in a field would make a second reference, and Sangre stops there with the line. Passing an object to a
-  method is fine, and so is changing it there or in a `foreach`.
+- An object has one owner: the variable, field or list that holds it. A local second name (`var x = list[0]`) is
+  fine, as described above. Keeping a parameter in a field, or putting one object in two lists, would make a second
+  owner, and Sangre stops there with the line. Passing an object to a method is fine, and so is changing it there
+  or in a `foreach`.
 - After `list.Add(item)` the object lives in the list. Use `list[i]` from then on, not `item`.
 - There is no `null`. An object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.

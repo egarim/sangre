@@ -176,9 +176,10 @@ sangre check MyApp.cs                # is this file inside what Sangre supports?
 
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
 - **Classes have one owner.** Fields, properties, one constructor, methods, objects inside objects and in lists work.
-  Two variables for the same object, `null`, inheritance and interfaces do not: Sangre stops with the line.
+  A local second name for an object works (`var doc = docs[i]`). One object in two lists or fields, `null`,
+  inheritance and interfaces do not: Sangre stops with the line.
 - No exceptions.
-- The window has six things: label, button, switch, row, column and space. No text field yet.
+- No debugger yet: Start runs the program, and a crash shows where it stopped in the output.
 - A window app runs only as a native build. On .NET the window calls do nothing.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.
 - **It is not faster than .NET so far.** In the one test we ran, counting primes up to 3 million, both took about 0.3

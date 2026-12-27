@@ -27,6 +27,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 9a | Window controls: text field, tabs, list rows, scrolling, side panel, code text. Messages that carry a number or text. State as a class; file access from the update method. |
 | 9b | Sangre Studio, first version ([Studio.cs](../sample/Studio.cs)): file list, C# beside the generated Blood, Build, output. Read-only. |
 | 9c | Editing in Sangre Studio: an `Editor` control, Save, and Build that saves first. |
+| 9e | A second name for an object (`var doc = s.Docs[i]`), with the unsafe cases refused. Output compared with .NET ([Names.cs](../sample/Names.cs)). |
 | 9d | Sangre Studio in the layout of Visual Studio: menu bar, toolbar, Solution Explorer tree, Properties, document tabs, line numbers, Error List, Output, New Project, Start. Controls for menus, popups, shortcuts, tables and docked panels; text, path, folder and environment calls in the bridge. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
