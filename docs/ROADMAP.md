@@ -24,6 +24,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 9 | Classes with one owner: fields, properties, a constructor, methods, objects inside objects and in lists. Sangre refuses a second reference instead of guessing. Output compared with .NET. |
 | 4b, 6a | `Dictionary<K,V>`, reading and writing files, `Split`, `Substring`, `int.Parse`, `ToString()`. Output compared with .NET. |
 | 3a | Several `.cs` files per build: `sangre build <folder>`. |
+| 8a | Window controls: text field, tabs, list rows, scrolling, side panel, code text. Messages that carry a number or text. State as a class; file access from the update method. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
 ## Next
