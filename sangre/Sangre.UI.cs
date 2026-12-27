@@ -47,6 +47,7 @@ namespace Sangre
         public void Button<TMsg>(string label, TMsg msg) where TMsg : Enum { }
         public void Button<TMsg>(string label, TMsg msg, Kind kind) where TMsg : Enum { }
         public void Button<TMsg>(string label, TMsg msg, int number) where TMsg : Enum { }   // the message carries `number`
+        public void Button<TMsg>(string label, TMsg msg, int number, Kind kind) where TMsg : Enum { }
         public void Item<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one row of a list
         public void Field<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }   // typing sends msg with value.Text
         public void Tabs<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }   // a click sends msg with value.Number

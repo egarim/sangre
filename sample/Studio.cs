@@ -16,6 +16,7 @@ class Node
     public bool Folder;
     public bool Open;      // a folder that shows its children
     public bool Loaded;    // its children are in the list already
+    public bool Project;   // a folder with a .csproj in it
 
     public Node(string path, int depth, bool folder)
     {
@@ -67,10 +68,13 @@ class State
     public int Bottom;                         // 0 = Error List, 1 = Output
     public int Created;
     public int Menu = -1;                      // the open menu: a place in the menu bar, or -1
+    public int Dialog;                         // 0 = none, 1 = New Project
+    public int Template;                       // 0 = Console App, 1 = Window App, 2 = Class Library
+    public string NewName = "MyApp";
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -92,6 +96,7 @@ static class Studio
 
     static string Icon(Node node)
     {
+        if (node.Project) return node.Open ? "▾ ▣ " : "▸ ▣ ";
         if (node.Folder) return node.Open ? "▾ " : "▸ ";
         var ext = Path.GetExtension(node.Path);
         if (ext == ".cs") return "C#  ";
@@ -113,7 +118,10 @@ static class Studio
         foreach (var dir in Directory.GetDirectories(folder))
         {
             if (Skipped(Path.GetFileName(dir))) continue;
-            nodes.Insert(next, new Node(Clean(dir), depth, true));
+            var node = new Node(Clean(dir), depth, true);
+            foreach (var file in Directory.GetFiles(dir))
+                if (file.EndsWith(".csproj")) node.Project = true;
+            nodes.Insert(next, node);
             next++;
         }
         foreach (var file in Directory.GetFiles(folder))
@@ -127,6 +135,12 @@ static class Studio
     static void SolutionExplorer(State s, View dock)
     {
         dock.Header("Solution Explorer");
+        dock.Bar(tools =>
+        {
+            tools.Button("New Project", Msg.Dialog, 1, Kind.Ghost);
+            tools.Button("Collapse", Msg.Collapse, Kind.Ghost);
+            tools.Button("Refresh", Msg.Refresh, Kind.Ghost);
+        });
         dock.Field("Search Solution Explorer", s.Filter, Msg.Filter);
         dock.Scroll(tree =>
         {
@@ -210,6 +224,7 @@ static class Studio
     {
         v.Popup(s.Menu == 0, 78, 27, 250, Msg.Menu, -1, m =>
         {
+            m.MenuItem("New Project…", "⇧⌘N", Msg.Dialog, 1);
             m.MenuItem("New File", "⌘N", Msg.New);
             m.Divider();
             m.MenuItem("Save", "⌘S", Msg.Save);
@@ -241,11 +256,28 @@ static class Studio
         {
             m.MenuItem("About Sangre Studio", "", Msg.About);
         });
+        v.Popup(s.Dialog == 1, 360, 170, 560, Msg.Dialog, 0, d =>
+        {
+            d.Header("Create a new project");
+            d.Muted("   Each project is a folder with a .csproj: Visual Studio and `dotnet build` open it too.");
+            d.Item("C#   Console App        a program that prints, reads and writes files", s.Template == 0, Msg.Template, 0);
+            d.Item("C#   Window App         a native window: state, messages and a drawing method", s.Template == 1, Msg.Template, 1);
+            d.Item("C#   Class Library      methods other programs call", s.Template == 2, Msg.Template, 2);
+            d.Field("Project name", s.NewName, Msg.NewName);
+            d.Muted($"   Location: {s.NewName}/{s.NewName}.csproj");
+            d.Bar(buttons =>
+            {
+                buttons.Space();
+                buttons.Button("Cancel", Msg.Dialog, 0, Kind.Ghost);
+                buttons.Button("Create", Msg.Create);
+            });
+        });
     }
 
     static void Draw(State s, View v)
     {
         v.Shortcut("Cmd+N", Msg.New);
+        v.Shortcut("Cmd+Shift+N", Msg.Dialog, 1);
         v.Shortcut("Cmd+S", Msg.Save);
         v.Shortcut("Cmd+Shift+S", Msg.SaveAll);
         v.Shortcut("Cmd+W", Msg.Close, -1);
@@ -258,7 +290,8 @@ static class Studio
                 page.Menu(new[] { "File", "Edit", "View", "Build", "Debug", "Help" }, s.Menu, Msg.Menu);
                 page.Bar(bar =>
                 {
-                    bar.Button("New", Msg.New, Kind.Ghost);
+                    bar.Button("New Project", Msg.Dialog, 1, Kind.Ghost);
+                    bar.Button("New File", Msg.New, Kind.Ghost);
                     bar.Button("Save", Msg.Save, Kind.Ghost);
                     bar.Button("Save All", Msg.SaveAll, Kind.Ghost);
                     bar.Muted("  ");
@@ -358,6 +391,38 @@ static class Studio
         s.Status = built ? "Build succeeded" : "Build failed";
     }
 
+    static void Refresh(State s)
+    {
+        s.Nodes.Clear();
+        Load(s.Nodes, -1, s.Root, 0);
+    }
+
+    // File > New Project: `sangre new` writes the folder, then it opens in the tree with its first file in front.
+    static void Create(State s)
+    {
+        var name = s.NewName.Trim();
+        if (name == "" || name.Contains("/") || name.Contains(" ")) { s.Status = "A project name is one word"; return; }
+        if (Directory.Exists(name)) { s.Status = $"The folder {name} is already there"; return; }
+        var kind = s.Template == 0 ? "console" : s.Template == 1 ? "window" : "library";
+        var printed = Shell.Run("./sangre.sh", new[] { "new", kind, name });
+        s.Output.Clear();
+        foreach (var line in printed.Split('\n'))
+            if (line != "") s.Output.Add(line);
+        s.Bottom = 1;
+        s.Dialog = 0;
+        if (!File.Exists($"{name}/{name}.cs")) { s.Status = "The project was not created"; return; }
+        Refresh(s);
+        for (int i = 0; i < s.Nodes.Count; i++)
+            if (s.Nodes[i].Path == name && !s.Nodes[i].Open)
+            {
+                Load(s.Nodes, i, name, 1);
+                s.Nodes[i].Loaded = true;
+                s.Nodes[i].Open = true;
+            }
+        Show(s, $"{name}/{name}.cs");
+        s.Status = $"Created project {name}";
+    }
+
     static void On(ref State s, Msg msg, Value value)
     {
         // Any choice closes the open menu; a click on a menu title opens that one.
@@ -401,6 +466,11 @@ static class Studio
         {
             foreach (var node in s.Nodes) node.Open = false;
         }
+        else if (msg == Msg.Dialog) s.Dialog = value.Number;
+        else if (msg == Msg.Template) s.Template = value.Number;
+        else if (msg == Msg.NewName) s.NewName = value.Text;
+        else if (msg == Msg.Refresh) Refresh(s);
+        else if (msg == Msg.Create) Create(s);
         else if (msg == Msg.About)
         {
             s.Output.Clear();
@@ -432,11 +502,22 @@ static class Studio
         {
             Build(s);
             if (s.Program == "") return;
-            // ponytail: Studio waits until the program ends; a window app holds it until its window closes.
             s.Output.Add($"> {s.Program}");
-            foreach (var line in Shell.Run(s.Program, new string[0]).Split('\n')) s.Output.Add(line);
             s.Bottom = 1;
             s.ShowBlood = false;
+            var window = false;
+            foreach (var line in s.Blood)
+                if (line.Contains("ui.app.run(")) window = true;
+            if (window)
+            {
+                // A window app runs beside Studio; what it prints goes to a log file.
+                Shell.Run("/bin/sh", new[] { "-c", $"{s.Program} > {BuildFolder}/run.log 2>&1 &" });
+                s.Output.Add("The window is open. Its output goes to " + BuildFolder + "/run.log");
+                s.Status = "Running";
+                return;
+            }
+            // ponytail: Studio waits until a console program ends; one that never ends holds it.
+            foreach (var line in Shell.Run(s.Program, new string[0]).Split('\n')) s.Output.Add(line);
             s.Status = "Program ended";
         }
         else if (msg == Msg.Bottom) s.Bottom = value.Number;
@@ -457,7 +538,9 @@ static class Studio
         foreach (var step in script.Split(';'))
         {
             var parts = step.Split('=');
-            var value = new Value { Number = parts.Length > 1 ? int.Parse(parts[1]) : 0 };
+            var text = parts.Length > 1 ? parts[1] : "";
+            var worded = parts[0] == "name" || parts[0] == "filter";
+            var value = new Value { Number = worded || text == "" ? 0 : int.Parse(text), Text = text };
             if (parts[0] == "node") On(ref s, Msg.Node, value);
             else if (parts[0] == "tab") On(ref s, Msg.Tab, value);
             else if (parts[0] == "close") On(ref s, Msg.Close, value);
@@ -465,7 +548,11 @@ static class Studio
             else if (parts[0] == "run") On(ref s, Msg.Run, value);
             else if (parts[0] == "bottom") On(ref s, Msg.Bottom, value);
             else if (parts[0] == "menu") On(ref s, Msg.Menu, value);
-            else if (parts[0] == "filter") On(ref s, Msg.Filter, new Value { Text = parts[1] });
+            else if (parts[0] == "dialog") On(ref s, Msg.Dialog, value);
+            else if (parts[0] == "template") On(ref s, Msg.Template, value);
+            else if (parts[0] == "name") On(ref s, Msg.NewName, value);
+            else if (parts[0] == "create") On(ref s, Msg.Create, value);
+            else if (parts[0] == "filter") On(ref s, Msg.Filter, value);
         }
         return s;
     }
