@@ -43,6 +43,9 @@ dotnet run sample/Names.cs > out/names/dotnet.txt
 ./out/names/names > out/names/native.txt
 diff out/names/dotnet.txt out/names/native.txt && echo "same output ($(wc -l < out/names/native.txt | tr -d ' ') lines)"
 
+echo "== tests: sample/calc ([Test] methods), run natively"
+./sangre.sh test sample/calc
+
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
 

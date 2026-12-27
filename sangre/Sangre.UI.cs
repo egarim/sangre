@@ -5,6 +5,15 @@ using System;
 
 namespace Sangre
 {
+    // Tests: `[Test] public static void Adds() { Assert.Equal(4, Calc.Add(2, 2)); }`, run with `sangre test`.
+    [AttributeUsage(AttributeTargets.Method)] public sealed class TestAttribute : Attribute { }
+    public static class Assert
+    {
+        public static void Equal<T>(T expected, T actual) { if (!Equals(expected, actual)) throw new Exception($"expected {expected}, got {actual}"); }
+        public static void True(bool condition) { if (!condition) throw new Exception("expected true, got false"); }
+        public static void False(bool condition) { if (condition) throw new Exception("expected false, got true"); }
+    }
+
     public enum Kind { Primary, Secondary, Ghost, Danger }
     public enum Tone { Neutral, Accent, Ok, Warn, Danger }
 

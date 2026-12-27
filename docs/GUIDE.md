@@ -150,6 +150,10 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
+- Tests: `[Test] public static void Name()` with `Assert.Equal(expected, actual)`, `Assert.True`, `Assert.False`
+  from `Sangre`. `sangre test <file.cs | folder>` builds them natively, runs each one and prints `ok` or
+  `FAILED file(line): expected 4, got 5`; the exit code is 1 when one fails. The first failed `Assert` ends the run.
+  See [sample/calc](../sample/calc).
 - A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
   The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later
   restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).

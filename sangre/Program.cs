@@ -16,9 +16,9 @@ var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.User
 var blood = File.Exists(home) ? home : "blood";
 if (args is ["doctor"]) return Doctor();
 if (args is ["new", var kind and ("console" or "library" or "window"), var name]) return New(kind, name);
-if (args.Length < 2 || args[0] is not ("build" or "check"))
+if (args.Length < 2 || args[0] is not ("build" or "check" or "test"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 // One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
@@ -28,8 +28,25 @@ var sources = Directory.Exists(args[1])
     : [args[1]];
 if (sources.Count == 0) { Console.Error.WriteLine($"sangre: no .cs files in {args[1]}"); return 1; }
 var pkg = new string(Path.GetFileNameWithoutExtension(Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
-var outDir = args.Length > 2 ? args[2] : Path.Combine("out", pkg);
+var testing = args[0] == "test";
+var outDir = args.Length > 2 ? args[2] : Path.Combine("out", testing ? pkg + "-tests" : pkg);
 var trees = sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList();
+if (testing)
+{
+    // `sangre test`: a Main that calls every [Test] method takes the place of the program's own Main.
+    // ponytail: the first failed Assert ends the run; all failures in one run once Sangre has exceptions.
+    var tests = trees.SelectMany(tr => tr.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
+        .Where(m => m.AttributeLists.SelectMany(l => l.Attributes).Any(a => a.Name.ToString() is "Test" or "Sangre.Test")).ToList();
+    if (tests.Count == 0) { Console.Error.WriteLine($"sangre: no [Test] methods in {args[1]}"); return 1; }
+    foreach (var m in tests)
+        if (!m.Modifiers.Any(x => x.Text == "static") || !m.Modifiers.Any(x => x.Text is "public" or "internal") || m.ParameterList.Parameters.Count > 0 || m.Parent is not ClassDeclarationSyntax)
+        {
+            Console.Error.WriteLine($"{m.SyntaxTree.FilePath}({m.GetLocation().GetLineSpan().StartLinePosition.Line + 1}): a [Test] method is `public static void Name()` in a class");
+            return 1;
+        }
+    var calls = string.Concat(tests.Select(m => $"        {((ClassDeclarationSyntax)m.Parent!).Identifier.Text}.{m.Identifier.Text}();\n        Console.WriteLine(\"  ok  {((ClassDeclarationSyntax)m.Parent!).Identifier.Text}.{m.Identifier.Text}\");\n"));
+    trees.Add(CSharpSyntaxTree.ParseText($"static class SangreTests\n{{\n    static void Main()\n    {{\n{calls}        Console.WriteLine(\"{tests.Count} of {tests.Count} tests passed\");\n    }}\n}}\n", path: "SangreTests.cs"));
+}
 var comp = CSharpCompilation.Create(pkg, [.. trees, CSharpSyntaxTree.ParseText("global using System;"),
      CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs")), path: "Sangre.UI.cs")],
     ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p)),
@@ -38,7 +55,7 @@ var errors = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.E
 if (errors.Count > 0) { errors.ForEach(e => Console.Error.WriteLine(e)); return 1; }
 
 Translator t;
-try { t = new Translator(new Models(comp, trees), pkg); t.Run(); }
+try { t = new Translator(new Models(comp, trees), pkg) { OnlyMain = testing ? "SangreTests" : null }; t.Run(); }
 catch (Unsupported u) { Console.Error.WriteLine(u.Message); return 1; }
 
 if (args[0] == "check") { Console.WriteLine($"sangre: {args[1]} is ok: a {(t.IsUi ? "window" : t.IsExe ? "console program" : $"library with {t.Exports.Count} exported methods")}"); return 0; }
@@ -64,6 +81,12 @@ int Blood(params string[] bloodArgs)
 if (t.IsUi && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui packages
 var lib = OperatingSystem.IsWindows() ? $"{pkg}.dll" : OperatingSystem.IsMacOS() ? $"lib{pkg}.dylib" : $"lib{pkg}.so";
 var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
+if (testing && code == 0)
+{
+    using var run = Process.Start(new ProcessStartInfo(Path.GetFullPath(Path.Combine(outDir, pkg))))!;
+    run.WaitForExit();
+    return run.ExitCode;
+}
 if (code == 0) Console.WriteLine($"sangre: {args[1]} -> {Path.Combine(outDir, t.IsExe ? pkg : lib)}");
 return code;
 
@@ -137,6 +160,7 @@ class Translator(Models model, string pkg)
     public readonly StringBuilder Blood = new(), Bindings = new();
     public readonly List<string> Exports = [];
     public bool IsExe, IsUi;
+    public string? OnlyMain; // `sangre test`: the class whose Main runs; any other Main is left out
     IMethodSymbol? appRun; // the Sangre.App.Run<State, Msg> call, when this is a UI program
     int keys;
     readonly Stack<ForStatementSyntax?> loops = new(); // innermost loop; non-null when it is a `for`
@@ -329,7 +353,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Assert", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } };
 
     public void Run()
     {
@@ -459,6 +483,7 @@ class Translator(Models model, string pkg)
         drawing = sym.Parameters.Any(p => IsView(p.Type));
         var name = ctor != null ? "create" : sym.Name;
         var isMain = name == "Main" && sym.IsStatic;
+        if (isMain && OnlyMain != null && sym.ContainingType.Name != OnlyMain) return;
         var exported = !IsExe && sym.IsStatic && ctor == null && sym.DeclaredAccessibility == Accessibility.Public;
         if (isMain && !sym.ReturnsVoid) throw new Unsupported(m, "a Main that returns a value");
         if (exported && io.Contains(sym)) throw new Unsupported(m, "console output from a library function");
@@ -1092,6 +1117,16 @@ class Translator(Models model, string pkg)
                 var counted = e is PostfixUnaryExpressionSyntax post ? post.Operand : ((PrefixUnaryExpressionSyntax)e).Operand;
                 var sign = e is PostfixUnaryExpressionSyntax post2 ? post2.OperatorToken.Text[0] : ((PrefixUnaryExpressionSyntax)e).OperatorToken.Text[0];
                 return DictSlot(counted) is { } slot ? $"let _ = {slot.Map}.replace({slot.Key}, {slot.Get} {sign} 1)" : $"{Place(counted)} {sign}= 1";
+            case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "Assert", ContainingNamespace.Name: "Sangre" } } check:
+                var where = $"{inv.SyntaxTree.FilePath}({inv.GetLocation().GetLineSpan().StartLinePosition.Line + 1})";
+                var given = inv.ArgumentList.Arguments.Select(x => Owned(x.Expression)).ToList();
+                return check.Name switch
+                {
+                    "Equal" => $"{{ let sangre_want = {given[0]}; let sangre_got = {given[1]}; if sangre_want != sangre_got {{ sangre_fail(\"{where}: expected ${{sangre_want}}, got ${{sangre_got}}\")? }} }}",
+                    "True" => $"if !({given[0]}) {{ sangre_fail(\"{where}: expected true, got false\")? }}",
+                    "False" => $"if {given[0]} {{ sangre_fail(\"{where}: expected false, got true\")? }}",
+                    _ => throw new Unsupported(inv, $"Assert.{check.Name}"),
+                };
             case InvocationExpressionSyntax inv when IsConsole(inv):
                 var arguments = inv.ArgumentList.Arguments;
                 if (arguments.Count > 1) throw new Unsupported(inv, "Console output with a format string and arguments");

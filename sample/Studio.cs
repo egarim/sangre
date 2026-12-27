@@ -76,7 +76,7 @@ class State
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Dialog, Template, NewName, Create, Refresh }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -275,6 +275,12 @@ static class Studio
         });
         v.Popup(s.Menu == 5, 348, 27, 250, Msg.Menu, -1, m =>
         {
+            m.MenuItem("Run All Tests", "⌘T", Msg.Test);
+            m.Divider();
+            m.Muted("      A test is `[Test] public static void Name()` with Assert.Equal.");
+        });
+        v.Popup(s.Menu == 6, 402, 27, 250, Msg.Menu, -1, m =>
+        {
             m.MenuItem("About Sangre Studio", "", Msg.About);
         });
         v.Popup(s.Dialog == 1, 360, 170, 560, Msg.Dialog, 0, d =>
@@ -304,12 +310,13 @@ static class Studio
         v.Shortcut("Cmd+W", Msg.Close, -1);
         v.Shortcut("Cmd+B", Msg.Build);
         v.Shortcut("F5", Msg.Run);
+        v.Shortcut("Cmd+T", Msg.Test);
         v.Shortcut("Shift+F5", Msg.Stop);
         v.Layers(all =>
         {
             all.Pane(page =>
             {
-                page.Menu(new[] { "File", "Edit", "View", "Build", "Debug", "Help" }, s.Menu, Msg.Menu);
+                page.Menu(new[] { "File", "Edit", "View", "Build", "Debug", "Test", "Help" }, s.Menu, Msg.Menu);
                 page.Bar(bar =>
                 {
                     bar.Tool("＋ New Project", Msg.Dialog, 1);
@@ -321,6 +328,8 @@ static class Studio
                     bar.Tool("⚒ Build", Msg.Build);
                     bar.Tool("▶ Start", Msg.Run, Tone.Ok);
                     if (s.Running != "") bar.Tool("■ Stop", Msg.Stop, Tone.Danger);
+                    bar.Muted(" │ ");
+                    bar.Tool("✓ Test", Msg.Test);
                     bar.Space();
                     bar.Muted(s.Solution);
                 });
@@ -383,18 +392,49 @@ static class Studio
             if (open <= 0 || close < open) continue;
             var place = line.Substring(open + 1, close - open - 1);
             if (place.IndexOf(",") > 0) place = place.Substring(0, place.IndexOf(","));
-            s.Problems.Add(new Problem(line.Substring(0, open), place, line.Substring(close + 3)));
+            var file = line.Substring(0, open).Trim();
+            if (file.StartsWith("FAILED")) file = file.Substring(6).Trim();
+            s.Problems.Add(new Problem(file, place, line.Substring(close + 3)));
         }
+    }
+
+    // What Build, Start and Test work on: the file in front, or its whole folder when it lives beside a project file
+    // or the folder holds several C# files.
+    static string Target(State s)
+    {
+        var path = s.Docs[s.Active].Path;
+        if (path.IndexOf("/") < 0) return path;
+        var sources = 0;
+        var project = false;
+        foreach (var file in Directory.GetFiles(Folder(path)))
+        {
+            if (file.EndsWith(".csproj")) project = true;
+            if (file.EndsWith(".cs")) sources++;
+        }
+        return project || sources > 1 && Folder(path) != "sample" ? Folder(path) : path;
+    }
+
+    // Test > Run All Tests: `sangre test` builds the [Test] methods natively and runs them.
+    static void Test(State s)
+    {
+        SaveAll(s);
+        var target = Target(s);
+        var printed = Shell.Run("./sangre.sh", new[] { "test", target, BuildFolder });
+        s.Output.Clear();
+        s.Output.Add($"Tests started: {target}");
+        foreach (var line in printed.Split('\n'))
+            if (line != "") s.Output.Add(line);
+        ReadProblems(s);
+        var passed = printed.Contains("tests passed");
+        s.Bottom = passed ? 1 : s.Problems.Count > 0 ? 0 : 1;
+        s.ShowBlood = false;
+        s.Status = passed ? "All tests passed" : "Tests failed";
     }
 
     static void Build(State s)
     {
         SaveAll(s);
-        var path = s.Docs[s.Active].Path;
-        // A file that lives beside a project file is built with its whole folder.
-        var target = path;
-        foreach (var file in Directory.GetFiles(Folder(path)))
-            if (file.EndsWith(".csproj") && Folder(path) != s.Root) target = Folder(path);
+        var target = Target(s);
         // ponytail: found by its place in the repo; the installed `sangre` tool once this leaves the samples.
         var printed = Shell.Run("./sangre.sh", new[] { "build", target, BuildFolder });
         s.Output.Clear();
@@ -522,6 +562,7 @@ static class Studio
         else if (msg == Msg.Save && s.Active >= 0) Save(s, s.Active);
         else if (msg == Msg.SaveAll) SaveAll(s);
         else if (msg == Msg.Build && s.Active >= 0) Build(s);
+        else if (msg == Msg.Test && s.Active >= 0) Test(s);
         else if (msg == Msg.Stop && s.Running != "")
         {
             Shell.Run("/usr/bin/pkill", new[] { "-f", s.Running });
@@ -588,6 +629,7 @@ static class Studio
             else if (parts[0] == "name") On(ref s, Msg.NewName, value);
             else if (parts[0] == "create") On(ref s, Msg.Create, value);
             else if (parts[0] == "stop") On(ref s, Msg.Stop, value);
+            else if (parts[0] == "test") On(ref s, Msg.Test, value);
             else if (parts[0] == "filter") On(ref s, Msg.Filter, value);
         }
         return s;

@@ -103,6 +103,12 @@ priv fn sangre_substring(s: str, start: i32, count: i32) -> str {
     return s[start.to_u64()..(start + count).to_u64()].clone()
 }
 
+// A failed Assert: says where and what, and ends the test run.
+priv fn sangre_fail(what: str) needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("  FAILED  ${what}\n")?
+    std.sys.Process.exit(1u8)
+}
+
 // Text that is not a whole number stops the program; C# throws.
 priv fn sangre_parse_i32(s: str) -> i32 {
     let n: i64 = std.num.parse_i64(s.trim()) ?? 9223372036854775807
