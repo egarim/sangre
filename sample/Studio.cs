@@ -64,6 +64,7 @@ class State
     public bool ShowBlood;                     // the generated .blood tab is in front
     public List<string> Blood = new List<string>();
     public string Program = "";                // what the last build made
+    public string Running = "";                // the window program Start left running
     public List<string> Output = new List<string>();
     public List<Problem> Problems = new List<Problem>();
     public int Bottom;                         // 0 = Error List, 1 = Output
@@ -75,7 +76,7 @@ class State
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Dialog, Template, NewName, Create, Refresh }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -268,6 +269,9 @@ static class Studio
         v.Popup(s.Menu == 4, 294, 27, 250, Msg.Menu, -1, m =>
         {
             m.MenuItem("Start", "F5", Msg.Run);
+            m.MenuItem("Stop", "⇧F5", Msg.Stop);
+            m.Divider();
+            m.Muted("      There is no debugger yet: a crash shows where it stopped in Output.");
         });
         v.Popup(s.Menu == 5, 348, 27, 250, Msg.Menu, -1, m =>
         {
@@ -300,6 +304,7 @@ static class Studio
         v.Shortcut("Cmd+W", Msg.Close, -1);
         v.Shortcut("Cmd+B", Msg.Build);
         v.Shortcut("F5", Msg.Run);
+        v.Shortcut("Shift+F5", Msg.Stop);
         v.Layers(all =>
         {
             all.Pane(page =>
@@ -315,6 +320,7 @@ static class Studio
                     bar.Muted(" │ ");
                     bar.Tool("⚒ Build", Msg.Build);
                     bar.Tool("▶ Start", Msg.Run, Tone.Ok);
+                    if (s.Running != "") bar.Tool("■ Stop", Msg.Stop, Tone.Danger);
                     bar.Space();
                     bar.Muted(s.Solution);
                 });
@@ -516,8 +522,17 @@ static class Studio
         else if (msg == Msg.Save && s.Active >= 0) Save(s, s.Active);
         else if (msg == Msg.SaveAll) SaveAll(s);
         else if (msg == Msg.Build && s.Active >= 0) Build(s);
+        else if (msg == Msg.Stop && s.Running != "")
+        {
+            Shell.Run("/usr/bin/pkill", new[] { "-f", s.Running });
+            s.Output.Add($"Stopped {s.Running}");
+            s.Running = "";
+            s.Status = "Ready";
+        }
         else if (msg == Msg.Run && s.Active >= 0)
         {
+            if (s.Running != "") Shell.Run("/usr/bin/pkill", new[] { "-f", s.Running });   // Start again restarts it
+            s.Running = "";
             Build(s);
             if (s.Program == "") return;
             s.Output.Add($"> {s.Program}");
@@ -531,6 +546,7 @@ static class Studio
                 // A window app runs beside Studio; what it prints goes to a log file.
                 Shell.Run("/bin/sh", new[] { "-c", $"{s.Program} > {BuildFolder}/run.log 2>&1 &" });
                 s.Output.Add("The window is open. Its output goes to " + BuildFolder + "/run.log");
+                s.Running = s.Program;
                 s.Status = "Running";
                 return;
             }
@@ -571,6 +587,7 @@ static class Studio
             else if (parts[0] == "template") On(ref s, Msg.Template, value);
             else if (parts[0] == "name") On(ref s, Msg.NewName, value);
             else if (parts[0] == "create") On(ref s, Msg.Create, value);
+            else if (parts[0] == "stop") On(ref s, Msg.Stop, value);
             else if (parts[0] == "filter") On(ref s, Msg.Filter, value);
         }
         return s;
