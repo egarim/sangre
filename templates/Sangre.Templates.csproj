@@ -7,6 +7,10 @@
     <Authors>Jose Ojeda</Authors>
     <Description>Project templates for Sangre: C# that builds to native programs through Blood.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/egarim/sangre</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/egarim/sangre</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>blood;native;csharp;transpiler</PackageTags>
     <TargetFramework>net10.0</TargetFramework>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <IncludeContentInPack>true</IncludeContentInPack>
@@ -18,5 +22,6 @@
   <ItemGroup>
     <Content Include="console/**;library/**;window/**" Exclude="**/bin/**;**/obj/**;**/out/**" />
     <Content Include="../sangre/Sangre.UI.cs" PackagePath="content/window/" />
+    <None Include="../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
