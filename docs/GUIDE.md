@@ -86,6 +86,7 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Tabs(labels, selected, msg)` | A strip of tabs; a click sends `msg` carrying the tab's number |
 | `v.Code(text)` | A line in a fixed-width font |
 | `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
+| `v.Scroll(height, s => { ... })` | Content that scrolls, in a fixed height |
 | `v.Split(r => { ... })` | A row as tall as the window, for panels side by side |
 | `v.Panel(width, p => { ... })` | A side column of fixed width with its own background |
 | `v.Fill(c => { ... })` | A column that takes the space that is left |
@@ -115,6 +116,8 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - `Dictionary<K, V>`: `new Dictionary<K, V>()`, `d[key]`, `d[key] = value`, `d[key] += n`, `d[key]++`, `Add`, `ContainsKey`,
   `Remove`, `Clear`, `.Count`, `foreach` over the dictionary, its `.Keys` or its `.Values`. See [Words.cs](../sample/Words.cs).
 - Files: `File.ReadAllText`, `ReadAllLines`, `WriteAllText`, `AppendAllText`, `Exists`, `Delete`.
+- Folders and programs: `Directory.GetFiles(folder)` (sorted by name), `Shell.Run(program, args)` from `Sangre`, which
+  runs a program, waits, and gives back what it printed. `const` fields.
 - More text: `Split`, `Substring(start, length)`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
