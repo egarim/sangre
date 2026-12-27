@@ -136,6 +136,16 @@ class Translator(SemanticModel model, string pkg)
         ["String.EndsWith"] = "{0}.ends_with({1})",
         ["String.Trim"] = "{0}.trim()",
         ["String.Replace"] = "{0}.replace({1}, {2})",
+        ["String.Split"] = "{0}.split({1})",
+        ["String.Substring"] = "sangre_substring({0}, {1}, {2})",
+        ["Int32.Parse"] = "sangre_parse_i32({0})",
+        // Files. A file that cannot be read or written ends the program with the system's message; C# would throw.
+        ["File.ReadAllText"] = "sangre_read_text({0})?",
+        ["File.ReadAllLines"] = "sangre_read_text({0})?.lines()",
+        ["File.WriteAllText"] = "std.sys.Fs.write({0}, std.bytes.of_str({1}))?",
+        ["File.AppendAllText"] = "sangre_append_text({0}, {1})?",
+        ["File.Exists"] = "std.sys.Fs.exists({0})?",
+        ["File.Delete"] = "std.sys.Fs.remove({0})?",
         ["Math.Max"] = "std.num.max({0}, {1})",
         ["Math.Min"] = "std.num.min({0}, {1})",
         ["Math.Abs"] = "sangre_abs_{T}({0})",
@@ -149,6 +159,11 @@ class Translator(SemanticModel model, string pkg)
 
     static bool IsList(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "List", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
     static bool IsSeq(ITypeSymbol? t) => t is IArrayTypeSymbol || IsList(t); // both are a Blood Vec
+    // Dictionary<K, V> is Blood's OrderedMap: it keeps the order in which keys were added, as .NET does in practice.
+    static bool IsDict(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "Dictionary", TypeArguments.Length: 2, ContainingNamespace.Name: "Generic" };
+    static bool IsDictPart(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "KeyCollection" or "ValueCollection" or "KeyValuePair", ContainingNamespace.Name: "Generic" } or { ContainingType.Name: "Dictionary" };
+    static readonly HashSet<string> DictWrites = ["Add", "Clear", "Remove"];
+    string DictArgs(ITypeSymbol t, SyntaxNode at) => $"<{Ty(((INamedTypeSymbol)t).TypeArguments[0], at)}, {Ty(((INamedTypeSymbol)t).TypeArguments[1], at)}>";
     // List<T> methods that change the list: the receiver has to be writable.
     static readonly HashSet<string> ListWrites = ["Add", "Clear", "RemoveAt", "Insert", "Remove", "Reverse", "Sort"];
 
@@ -172,7 +187,12 @@ class Translator(SemanticModel model, string pkg)
         while (true)
         {
             if (e is MemberAccessExpressionSyntax ma && model.GetSymbolInfo(ma).Symbol is IFieldSymbol or IPropertySymbol) e = Unparen(ma.Expression);
-            else if (e is ElementAccessExpressionSyntax el) e = Unparen(el.Expression);
+            else if (e is ElementAccessExpressionSyntax el)
+            {
+                // Reading from a Dictionary gives a copy, so a change through it would be lost without a word.
+                if (IsDict(model.GetTypeInfo(el.Expression).Type)) throw new Unsupported(el, "changing a value inside a Dictionary in place (assign it again: d[key] = value)");
+                e = Unparen(el.Expression);
+            }
             else break;
         }
         if (e is ThisExpressionSyntax) return (null, true);
@@ -205,15 +225,16 @@ class Translator(SemanticModel model, string pkg)
             PrefixUnaryExpressionSyntax p when p.OperatorToken.Text is "++" or "--" => p.Operand,
             _ => null,
         };
-        if (written != null && !(Unparen(written) is IdentifierNameSyntax w && model.GetSymbolInfo(w).Symbol is ILocalSymbol or IParameterSymbol)) yield return Root(written);
+        if (written != null && Unparen(written) is ElementAccessExpressionSyntax slot && IsDict(model.GetTypeInfo(slot.Expression).Type)) yield return Root(slot.Expression);
+        else if (written != null && !(Unparen(written) is IdentifierNameSyntax w && model.GetSymbolInfo(w).Symbol is ILocalSymbol or IParameterSymbol)) yield return Root(written);
         ArgumentListSyntax? args = null;
         IMethodSymbol? callee = null;
         if (node is InvocationExpressionSyntax inv)
         {
             var recv = (inv.Expression as MemberAccessExpressionSyntax)?.Expression;
-            if (recv != null && IsList(model.GetTypeInfo(recv).Type))
+            if (recv != null && model.GetTypeInfo(recv).Type is var rt && (IsList(rt) || IsDict(rt)))
             {
-                if (ListWrites.Contains(((MemberAccessExpressionSyntax)inv.Expression).Name.Identifier.Text)) yield return Root(recv);
+                if ((IsList(rt) ? ListWrites : DictWrites).Contains(((MemberAccessExpressionSyntax)inv.Expression).Name.Identifier.Text)) yield return Root(recv);
                 yield break;
             }
             callee = model.GetSymbolInfo(inv).Symbol as IMethodSymbol;
@@ -234,6 +255,7 @@ class Translator(SemanticModel model, string pkg)
     {
         IArrayTypeSymbol { Rank: 1 } a => $"Vec<{Ty(a.ElementType, at)}>",
         INamedTypeSymbol l when IsList(l) => $"Vec<{Ty(l.TypeArguments[0], at)}>",
+        INamedTypeSymbol d when IsDict(d) => $"std.OrderedMap{DictArgs(d, at)}",
         _ when IsView(t) && appRun != null => $"ui.View<{appRun.TypeArguments[1].Name}>",
         INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Struct or TypeKind.Class, IsStatic: false, SpecialType: SpecialType.None } n when Mine(n) => n.Name,
         _ => t?.SpecialType switch
@@ -252,6 +274,7 @@ class Translator(SemanticModel model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File", ContainingNamespace.Name: "IO" } };
 
     public void Run(CompilationUnitSyntax root)
     {
@@ -324,6 +347,7 @@ class Translator(SemanticModel model, string pkg)
     string Zero(ITypeSymbol t, SyntaxNode at) => t switch
     {
         INamedTypeSymbol { TypeKind: TypeKind.Enum } e when Mine(e) => $"{e.Name}.{e.GetMembers().OfType<IFieldSymbol>().First().Name}",
+        _ when IsDict(t) => $"std.OrderedMap.new{DictArgs(t, at)}()",
         _ when IsSeq(t) => "[]", // ponytail: an unset list or array field is empty where C# has null
         INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, SpecialType: SpecialType.None } o when Mine(o) => $"{o.Name} {{}}", // and an unset object is an empty one
         _ => t.SpecialType switch
@@ -353,10 +377,10 @@ class Translator(SemanticModel model, string pkg)
                     foreach (var (v, isThis) in Touched(node).ToList())
                     {
                         // A struct parameter is a copy in C#; only arrays, lists and objects are changed for the caller too.
-                        if (v is IParameterSymbol p && (IsSeq(p.Type) || IsObj(p.Type))) changed |= mutParams.Add(p);
+                        if (v is IParameterSymbol p && (IsSeq(p.Type) || IsObj(p.Type) || IsDict(p.Type))) changed |= mutParams.Add(p);
                         if (isThis && self is { IsStatic: false, MethodKind: MethodKind.Ordinary }) changed |= mutThis.Add(self);
                     }
-                    if (node is InvocationExpressionSyntax inv && IsConsole(inv)) changed |= io.Add(self);
+                    if (node is InvocationExpressionSyntax inv && (IsConsole(inv) || IsFile(inv))) changed |= io.Add(self);
                     else if (node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(node).Symbol is IMethodSymbol callee && io.Contains(callee)) changed |= io.Add(self);
                 }
             }
@@ -398,14 +422,14 @@ class Translator(SemanticModel model, string pkg)
             if (!sym.IsStatic && ctor == null) pars = $"{(mutThis.Contains(sym) ? "mut " : "")}this: {owner}{(pars == "" ? "" : ", ")}{pars}";
             if (!sym.IsStatic) name = $"{owner}.{Id(name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {Ty(sym.ReturnType, m)}";
-            var fx = io.Contains(sym) ? " needs { std.sys.Stdio } fails { std.sys.IoError }" : "";
+            var fx = io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError }" : "";
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             // Blood parameters are read-only; C# ones are plain locals. Shadow the ones that get assigned.
             var flow = m.Body != null ? model.AnalyzeDataFlow(m.Body)! : model.AnalyzeDataFlow(m.ExpressionBody!.Expression)!;
             foreach (var p in sym.Parameters.Where(p => flow.WrittenInside.Contains(p) && !mutParams.Contains(p)))
             {
-                if (IsSeq(p.Type) || IsObj(p.Type)) throw new Unsupported(m, $"assigning a new array, list or object to parameter '{p.Name}'");
+                if (IsSeq(p.Type) || IsObj(p.Type) || IsDict(p.Type)) throw new Unsupported(m, $"assigning a new array, list, dictionary or object to parameter '{p.Name}'");
                 Line($"let {Id(p.Name)}: {Ty(p.Type, m)} = {Id(p.Name)}{(IsString(p.Type) || p.Type.TypeKind == TypeKind.Struct && p.Type.SpecialType == SpecialType.None ? ".clone()" : "")}");
             }
         }
@@ -569,10 +593,10 @@ class Translator(SemanticModel model, string pkg)
                 Line("}");
                 break;
             case ForEachStatementSyntax fe:
-                if (!IsSeq(model.GetTypeInfo(fe.Expression).Type)) throw new Unsupported(fe, "foreach over anything but an array or a List");
+                if (model.GetTypeInfo(fe.Expression).Type is var over && !IsSeq(over) && !IsDict(over) && !IsDictPart(over)) throw new Unsupported(fe, "foreach over anything but an array, a List or a Dictionary");
                 var item = model.GetDeclaredSymbol(fe);
                 var edits = fe.Statement.DescendantNodesAndSelf().SelectMany(Touched).Any(r => Same2(r.Var, item));
-                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{Expr(fe.Expression)} {{");
+                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{Expr(fe.Expression)}{(IsDict(over) ? ".entries()" : "")} {{");
                 loops.Push(null); Body(fe.Statement); loops.Pop();
                 Line("}");
                 break;
@@ -622,7 +646,7 @@ class Translator(SemanticModel model, string pkg)
         var movable = u is IdentifierNameSyntax && model.GetSymbolInfo(u).Symbol is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is not ForEachStatementSyntax;
         // `b = a` between two variables is always a second reference, never a move.
         if (movable && e.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax } or AssignmentExpressionSyntax { Left: IdentifierNameSyntax }) movable = false;
-        if (IsObj(t) && !movable || IsSeq(t) && u is MemberAccessExpressionSyntax)
+        if (IsObj(t) && !movable || (IsSeq(t) || IsDict(t)) && u is MemberAccessExpressionSyntax)
             throw new Unsupported(e, $"a second reference to '{e}' (an object or list has one owner for now; shared objects are a later step)");
         if (IsObj(t))
         {
@@ -652,6 +676,8 @@ class Translator(SemanticModel model, string pkg)
                 var op = a.OperatorToken.Text;
                 if (op is ">>>=" or "??=") throw new Unsupported(a, $"'{op}'");
                 var tt = model.GetTypeInfo(a.Left).Type;
+                if (DictSlot(a.Left) is { } ds)
+                    return $"let _ = {ds.Map}.replace({ds.Key}, {(op == "=" ? Owned(a.Right) : $"{ds.Get} {op[..^1]} {Atom(Expr(a.Right))}")})";
                 if (op == "=") return $"{Place(a.Left)} = {Owned(a.Right)}";
                 if (IsString(tt)) return op == "+=" ? $"{Place(a.Left)}.push({Str(a.Right)})" : throw new Unsupported(a, $"'{op}' on strings");
                 var right = Expr(a.Right);
@@ -659,10 +685,10 @@ class Translator(SemanticModel model, string pkg)
                 if (!model.GetConstantValue(a.Right).HasValue && !Same(tt, model.GetTypeInfo(a.Right).ConvertedType))
                     right = $"({right}).to_{Ty(tt, a)}()";
                 return $"{Place(a.Left)} {op} {right}";
-            case PostfixUnaryExpressionSyntax p when p.OperatorToken.Text is "++" or "--":
-                return $"{Place(p.Operand)} {p.OperatorToken.Text[0]}= 1";
-            case PrefixUnaryExpressionSyntax p when p.OperatorToken.Text is "++" or "--":
-                return $"{Place(p.Operand)} {p.OperatorToken.Text[0]}= 1";
+            case PostfixUnaryExpressionSyntax or PrefixUnaryExpressionSyntax when (e as PostfixUnaryExpressionSyntax)?.OperatorToken.Text is "++" or "--" || (e as PrefixUnaryExpressionSyntax)?.OperatorToken.Text is "++" or "--":
+                var counted = e is PostfixUnaryExpressionSyntax post ? post.Operand : ((PrefixUnaryExpressionSyntax)e).Operand;
+                var sign = e is PostfixUnaryExpressionSyntax post2 ? post2.OperatorToken.Text[0] : ((PrefixUnaryExpressionSyntax)e).OperatorToken.Text[0];
+                return DictSlot(counted) is { } slot ? $"let _ = {slot.Map}.replace({slot.Key}, {slot.Get} {sign} 1)" : $"{Place(counted)} {sign}= 1";
             case InvocationExpressionSyntax inv when IsConsole(inv):
                 var arguments = inv.ArgumentList.Arguments;
                 if (arguments.Count > 1) throw new Unsupported(inv, "Console output with a format string and arguments");
@@ -674,6 +700,11 @@ class Translator(SemanticModel model, string pkg)
                 throw new Unsupported(e, $"'{e.Kind()}' as a statement");
         }
     }
+
+    // d[key] as the target of a write: the map, an owned key, and the read of the current value.
+    (string Map, string Key, string Get)? DictSlot(ExpressionSyntax e) =>
+        Unparen(e) is ElementAccessExpressionSyntax { ArgumentList.Arguments: [var k] } el && IsDict(model.GetTypeInfo(el.Expression).Type)
+            ? (Atom(Expr(el.Expression)), Owned(k.Expression), Core(el)) : null;
 
     // Wrap anything that is not obviously a single term, so C# and Blood precedence never have to agree.
     static string Atom(string s) => s.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '#') || IsCall(s) ? s : $"({s})";
@@ -711,6 +742,7 @@ class Translator(SemanticModel model, string pkg)
     static string Constant(object value, ITypeSymbol type, SyntaxNode at)
     {
         if (value is string str) return $"\"{Escape(str)}\"";
+        if (value is char ch) return $"\"{Escape(ch.ToString())}\""; // ponytail: a char is a one-letter string; only useful as an argument
         var s = value switch
         {
             bool b => b ? "true" : "false",
@@ -809,6 +841,30 @@ class Translator(SemanticModel model, string pkg)
                 when model.GetTypeInfo(len.Expression).Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_String }:
                 // ponytail: for strings this counts UTF-8 bytes, C# counts UTF-16 units; same for ASCII.
                 return $"{Atom(Expr(len.Expression))}.len().to_i32()";
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Count" } dn when IsDict(model.GetTypeInfo(dn.Expression).Type):
+                return $"{Atom(Expr(dn.Expression))}.len().to_i32()";
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Keys" or "Values" } kv when IsDict(model.GetTypeInfo(kv.Expression).Type):
+                return $"{Atom(Expr(kv.Expression))}.{kv.Name.Identifier.Text.ToLowerInvariant()}()";
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Key" or "Value" } pair when model.GetTypeInfo(pair.Expression).Type is { Name: "KeyValuePair" }:
+                return $"{Atom(Expr(pair.Expression))}.{(pair.Name.Identifier.Text == "Key" ? 0 : 1)}";
+            case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 }, Initializer: null } dc when IsDict(model.GetTypeInfo(dc).Type):
+                return $"std.OrderedMap.new{DictArgs(model.GetTypeInfo(dc).Type!, dc)}()";
+            case ElementAccessExpressionSyntax { ArgumentList.Arguments: [var dk] } de when IsDict(model.GetTypeInfo(de.Expression).Type):
+                return $"sangre_dict_get({Atom(Expr(de.Expression))}, {Expr(dk.Expression)})";
+            case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax dm } di when IsDict(model.GetTypeInfo(dm.Expression).Type):
+                var dict = Atom(Expr(dm.Expression));
+                var da = di.ArgumentList.Arguments.Select(x => x.Expression).ToList();
+                return dm.Name.Identifier.Text switch
+                {
+                    "Add" => $"sangre_dict_add(mut {dict}, {Owned(da[0])}, {Owned(da[1])})",
+                    "ContainsKey" => $"{dict}.contains({Expr(da[0])})",
+                    "Remove" when da.Count == 1 => $"sangre_dict_remove(mut {dict}, {Expr(da[0])})",
+                    "Clear" => $"{dict}.clear()",
+                    var other => throw new Unsupported(di, $"Dictionary.{other}"),
+                };
+            case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "ToString" } ts, ArgumentList.Arguments.Count: 0 }
+                when model.GetTypeInfo(ts.Expression).Type is { SpecialType: not SpecialType.None }:
+                return $"\"{Parts(ts.Expression)}\"";
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Count" } cnt when IsList(model.GetTypeInfo(cnt.Expression).Type):
                 return $"{Atom(Expr(cnt.Expression))}.len().to_i32()";
             case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } lc when IsList(model.GetTypeInfo(lc).Type):
@@ -846,10 +902,10 @@ class Translator(SemanticModel model, string pkg)
             case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol net && !Mine(net)
                 && Bridge.TryGetValue($"{net.ContainingType.Name}.{net.Name}", out var template):
                 // Blood's generic library functions cannot infer a type from bare literals, so constants carry a suffix (100i32).
-                var bridged = inv.ArgumentList.Arguments.Select(a => Expr(a.Expression) + (model.GetConstantValue(a.Expression) is { HasValue: true, Value: not (string or bool or null) }
+                var bridged = inv.ArgumentList.Arguments.Select(a => Expr(a.Expression) + (model.GetConstantValue(a.Expression) is { HasValue: true, Value: not (string or bool or char or null) }
                     ? Ty(model.GetTypeInfo(a.Expression).ConvertedType, a) : "")).ToList();
                 if (!net.IsStatic) bridged.Insert(0, Atom(Expr(((MemberAccessExpressionSyntax)inv.Expression).Expression)));
-                return string.Format(template.Replace("{T}", Ty(net.ReturnType, inv)), bridged.ToArray());
+                return string.Format(template.Contains("{T}") ? template.Replace("{T}", Ty(net.ReturnType, inv)) : template, bridged.ToArray());
             case InvocationExpressionSyntax inv:
                 if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol callee || !Mine(callee))
                     throw new Unsupported(inv, $"'{inv.Expression}': it is not in this file and not in the bridge table");

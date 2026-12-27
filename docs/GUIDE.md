@@ -95,6 +95,10 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - Arrays of one dimension: `new T[n]`, `{ a, b }`, `[a, b]`, an index, `.Length`, `foreach`.
 - `List<T>`: `new List<T>()`, `new List<T> { a, b }`, `Add`, `Insert`, `RemoveAt`, `Remove`, `Contains`, `IndexOf`, `Sort`,
   `Reverse`, `Clear`, `.Count`, an index, `foreach`. See [Lists.cs](../sample/Lists.cs).
+- `Dictionary<K, V>`: `new Dictionary<K, V>()`, `d[key]`, `d[key] = value`, `d[key] += n`, `d[key]++`, `Add`, `ContainsKey`,
+  `Remove`, `Clear`, `.Count`, `foreach` over the dictionary, its `.Keys` or its `.Values`. See [Words.cs](../sample/Words.cs).
+- Files: `File.ReadAllText`, `ReadAllLines`, `WriteAllText`, `AppendAllText`, `Exists`, `Delete`.
+- More text: `Split`, `Substring(start, length)`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
 - `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
@@ -113,6 +117,11 @@ Anything else stops the build with the file and the line.
 - After `list.Add(item)` the object lives in the list. Use `list[i]` from then on, not `item`.
 - There is no `null`. An object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.
+- A file that cannot be read or written ends the program with the system's message. .NET throws an exception.
+- A missing key in `d[key]`, a key added twice with `Add`, and `int.Parse` of text that is not a number stop the program.
+- A value read from a `Dictionary` is a copy. Changing it in place (`d[key].Count = 1`, `d[key].Add(x)`) is refused;
+  assign the whole value again.
+- A `Dictionary` lists its keys in the order they were added.
 - A bad index in `list.Insert` or `list.RemoveAt` stops the program. .NET throws an exception.
 - `b = a` for two lists moves the list, the same as for arrays below.
 - `b = a` for two arrays moves the array. In C# both names would share it. If you use `a` afterwards, Blood refuses the
