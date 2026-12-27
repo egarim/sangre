@@ -2,3 +2,5 @@ bin/
 obj/
 out/
 .DS_Store
+artifacts/
+node_modules/

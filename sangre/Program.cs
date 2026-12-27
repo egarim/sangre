@@ -297,11 +297,26 @@ class Translator(SemanticModel model, string pkg)
         var a = inv.ArgumentList.Arguments.Select(x => x.Expression).ToList();
         var key = $"\"k{keys++}\"";
         var name = ma.Name.Identifier.Text;
+        void Text(string style) => Line($"{v}.text({key}, {Str(a[0])}, {v}.style({style}))");
+        // A value of one of the face's own enums (Kind, Tone): only the member name crosses over.
+        string Member(ExpressionSyntax e) => model.GetSymbolInfo(e).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } f ? f.Name : throw new Unsupported(e, "anything but a named value here, such as Kind.Danger");
         switch (name)
         {
             case "Label": Line($"{v}.label({Str(a[0])})"); break;
+            case "Title": Text("ui.Style.plain().with_font(ui.Font.sized(22.0, ui.FACE_SEMIBOLD))"); break;
+            case "Hero": Text("ui.Style.plain().with_font(ui.Font.sized(56.0, ui.FACE_SEMIBOLD))"); break;
+            case "Muted": Text("ui.Style { opacity: 0.6, font: ui.Font.sized(12.0, ui.FACE_REGULAR) }"); break;
+            case "Badge": Line($"ui.kit.badge(mut {v}, {key}, {Str(a[0])}, .{Member(a[1])}, .Dark)"); break;
+            case "Progress": Line($"ui.kit.progress_bar(mut {v}, {key}, {Atom(Expr(a[0]))}.to_f32(), {Atom(Expr(a[1]))}.to_f32(), .Dark)"); break;
+            case "Divider": Line($"ui.kit.divider_h(mut {v}, {key}, .Dark)"); break;
             case "Space": Line($"{v}.space()"); break;
-            case "Button": Line($"ui.kit.button(mut {v}, {key}, {Str(a[0])}, ui.kit.ButtonStyle {{ kind: .Primary }}, .Dark, {Expr(a[1])})"); break;
+            case "Button": Line($"ui.kit.button(mut {v}, {key}, {Str(a[0])}, ui.kit.ButtonStyle {{ kind: .{(a.Count > 2 ? Member(a[2]) : "Primary")} }}, .Dark, {Expr(a[1])})"); break;
+            case "Card":
+                if (a[2] is not SimpleLambdaExpressionSyntax { Block: { } inside } card) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Card");
+                Line($"ui.kit.card_titled(mut {v}, {key}, {Str(a[0])}, {Str(a[1])}, .Elevated, .Dark) {{ mut {Id(card.Parameter.Identifier.Text)} =>");
+                Body(inside);
+                Line("}");
+                break;
             case "Switch": Line($"ui.kit.switch(mut {v}, {key}, {Str(a[0])}, {Expr(a[1])}, {Expr(a[2])}, .Dark)"); break;
             case "Row" or "Column":
                 if (a[0] is not SimpleLambdaExpressionSyntax { Block: { } body } lambda) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Row or Column");

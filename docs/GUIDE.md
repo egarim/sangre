@@ -64,6 +64,14 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | Call | What it draws |
 | --- | --- |
 | `v.Label(text)` | A line of text |
+| `v.Title(text)` | A heading |
+| `v.Hero(text)` | One very large line, for the number that matters |
+| `v.Muted(text)` | Small, quiet text |
+| `v.Badge(text, Tone.Ok)` | A small coloured chip: `Neutral`, `Accent`, `Ok`, `Warn`, `Danger` |
+| `v.Progress(value, width)` | A bar; `value` goes from 0 to 1 |
+| `v.Divider()` | A thin line |
+| `v.Card(title, subtitle, c => { ... })` | A rounded box around its content; empty strings leave the header out |
+| `v.Button(label, msg, Kind.Danger)` | A button in another style: `Primary`, `Secondary`, `Ghost`, `Danger` |
 | `v.Button(label, msg)` | A button that sends `msg` |
 | `v.Switch(label, on, msg)` | A switch that shows `on` and sends `msg` |
 | `v.Row(r => { ... })` | Its content side by side |
