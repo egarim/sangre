@@ -12,7 +12,21 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-if (args.Length < 2 || args[0] != "build") { Console.Error.WriteLine("usage: sangre build <file.cs> [outdir]"); return 2; }
+var Starters = new Dictionary<string, string>
+{
+    ["console"] = "static class NAME\n{\n    static int Square(int n) => n * n;\n\n    static void Main()\n    {\n        for (int i = 1; i <= 5; i++) Console.WriteLine($\"{i} squared is {Square(i)}\");\n    }\n}\n",
+    ["library"] = "// No Main: every public method becomes a native function, with C# bindings in Native.g.cs.\npublic static class NAME\n{\n    public static long Add(long a, long b) => a + b;\n}\n",
+    ["window"] = "using Sangre;\n\nstruct State { public int Count; }\nenum Msg { Up, Reset }\n\nstatic class NAME\n{\n    static void Draw(State s, View v)\n    {\n        v.Title(\"NAME\");\n        v.Card(\"\", \"\", c => { c.Hero($\"{s.Count}\"); });\n        v.Row(r =>\n        {\n            r.Button(\"+\", Msg.Up);\n            r.Button(\"Reset\", Msg.Reset, Kind.Danger);\n        });\n    }\n\n    static void On(ref State s, Msg msg)\n    {\n        if (msg == Msg.Up) s.Count++;\n        else s.Count = 0;\n    }\n\n    static void Main() => App.Run<State, Msg>(\"NAME\", 360, 300, new State(), Draw, On);\n}\n",
+};
+var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".blood", "bin", "blood");
+var blood = File.Exists(home) ? home : "blood";
+if (args is ["doctor"]) return Doctor();
+if (args is ["new", var kind, var name] && Starters.TryGetValue(kind, out var starter)) return New(name, starter);
+if (args.Length < 2 || args[0] is not ("build" or "check"))
+{
+    Console.Error.WriteLine("usage: sangre build <file.cs> [outdir]   translate and build\n       sangre check <file.cs>            translate only: is this file inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter file\n       sangre doctor                     is everything installed?");
+    return 2;
+}
 var pkg = new string(Path.GetFileNameWithoutExtension(args[1]).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", pkg);
 var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(args[1]), path: args[1]);
@@ -27,6 +41,8 @@ Translator t;
 try { t = new Translator(comp.GetSemanticModel(tree), pkg); t.Run(tree.GetCompilationUnitRoot()); }
 catch (Unsupported u) { Console.Error.WriteLine(u.Message); return 1; }
 
+if (args[0] == "check") { Console.WriteLine($"sangre: {args[1]} is ok: a {(t.IsUi ? "window" : t.IsExe ? "console program" : $"library with {t.Exports.Count} exported methods")}"); return 0; }
+
 Directory.CreateDirectory(outDir);
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), t.Blood.ToString());
 File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")));
@@ -36,10 +52,9 @@ File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
     : $"Package {{\n    name: \"{pkg}\"\n    ffi: Ffi {{ symbols: [{string.Join(", ", t.Exports.Select(e => $"\"{e}\""))}] }}\n}}\n");
 if (!t.IsExe) File.WriteAllText(Path.Combine(outDir, "Native.g.cs"), t.Bindings.ToString());
 
-var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".blood", "bin", "blood");
 int Blood(params string[] bloodArgs)
 {
-    var info = new ProcessStartInfo(File.Exists(home) ? home : "blood") { WorkingDirectory = outDir };
+    var info = new ProcessStartInfo(blood) { WorkingDirectory = outDir };
     foreach (var a in bloodArgs) info.ArgumentList.Add(a);
     using var proc = Process.Start(info)!;
     proc.WaitForExit();
@@ -49,6 +64,48 @@ if (t.IsUi && Blood("pkg", "lock") is var locked and not 0) return locked; // fe
 var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : Blood("build", pkg, "--emit", "cdylib", "-o", $"lib{pkg}.dylib");
 if (code == 0) Console.WriteLine($"sangre: {args[1]} -> {Path.Combine(outDir, t.IsExe ? pkg : $"lib{pkg}.dylib")}");
 return code;
+
+// First line of what a tool prints, or null when it is not there.
+static string? Ask(string tool, params string[] toolArgs)
+{
+    try
+    {
+        var info = new ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in toolArgs) info.ArgumentList.Add(a);
+        using var proc = Process.Start(info)!;
+        var text = proc.StandardOutput.ReadToEnd() + proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+        return proc.ExitCode == 0 ? text.Split('\n')[0].Trim() : null;
+    }
+    catch (Exception) { return null; }
+}
+
+int Doctor()
+{
+    var missing = 0;
+    void Row(string what, string? found, string fix, bool needed = true)
+    {
+        Console.WriteLine(found != null ? $"  ok       {what}: {found}" : $"  {(needed ? "MISSING" : "optional")}  {what}: {fix}");
+        if (found == null && needed) missing++;
+    }
+    Console.WriteLine("sangre doctor");
+    Row(".NET", Environment.Version.ToString(), "");
+    Row("Blood compiler", Ask(blood, "-V"), "install it from https://github.com/anomalyco/blood");
+    Row("C compiler (Blood links with it)", Ask("cc", "--version"), OperatingSystem.IsMacOS() ? "run: xcode-select --install" : "install Clang 16 or newer");
+    if (OperatingSystem.IsMacOS()) Row("Xcode Command Line Tools (windows need 16.3 or newer)", Ask("pkgutil", "--pkg-info=com.apple.pkg.CLTools_Executables") is { } p ? Ask("sh", "-c", "pkgutil --pkg-info=com.apple.pkg.CLTools_Executables | grep version") ?? p : null, "run: xcode-select --install");
+    Row("wasm-ld (only for WebAssembly, which Sangre does not build yet)", Ask("wasm-ld", "--version"), "not needed today", needed: false);
+    Console.WriteLine(missing == 0 ? "Everything Sangre needs is here." : $"{missing} missing.");
+    return missing == 0 ? 0 : 1;
+}
+
+int New(string name, string text)
+{
+    var file = name + ".cs";
+    if (File.Exists(file)) { Console.Error.WriteLine($"sangre: {file} exists already"); return 1; }
+    File.WriteAllText(file, text.Replace("NAME", name));
+    Console.WriteLine($"sangre: wrote {file}. Next: sangre build {file}");
+    return 0;
+}
 
 class Unsupported(SyntaxNode at, string what)
     : Exception($"{at.GetLocation().GetLineSpan().Path}({at.GetLocation().GetLineSpan().StartLinePosition.Line + 1}): sangre does not support {what} yet");

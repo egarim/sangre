@@ -136,6 +136,16 @@ git clone https://github.com/egarim/sangre && cd sangre
 
 Then change `sample/Hello.cs`, or write your own file. The [guide](docs/GUIDE.md) lists the C# that works today.
 
+## Doctor, check, new
+
+```bash
+./sangre.sh doctor                 # is everything installed? .NET, Blood, the C compiler
+./sangre.sh new window MyApp       # a starter file: console, library or window
+./sangre.sh check MyApp.cs         # is this file inside what Sangre supports? Builds nothing
+```
+
+`check` stops at the first thing it cannot translate and names the file and line.
+
 ## What it cannot do yet
 
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
