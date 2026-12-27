@@ -80,6 +80,20 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Row(r => { ... })` | Its content side by side |
 | `v.Column(c => { ... })` | Its content one under the other |
 | `v.Space()` | Pushes what follows to the far end |
+| `v.Button(label, msg, number)` | A button whose message carries a number |
+| `v.Item(label, selected, msg, number)` | One row of a list, as wide as its column; the message carries `number` |
+| `v.Field(label, text, msg)` | A text field; each change sends `msg` carrying the new text |
+| `v.Tabs(labels, selected, msg)` | A strip of tabs; a click sends `msg` carrying the tab's number |
+| `v.Code(text)` | A line in a fixed-width font |
+| `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
+| `v.Split(r => { ... })` | A row as tall as the window, for panels side by side |
+| `v.Panel(width, p => { ... })` | A side column of fixed width with its own background |
+| `v.Fill(c => { ... })` | A column that takes the space that is left |
+
+A message that carries something needs the longer update method: `static void On(ref State s, Msg msg, Value value)`.
+`value.Number` is the row or tab that was picked and `value.Text` is what was typed. The state can be a class, with
+lists and dictionaries in it, and the update method can read and write files. Controls drawn in a `for` or `foreach`
+loop work. See [Browser.cs](../sample/Browser.cs), a file browser in about ninety lines.
 
 A window app runs only as a native build. On .NET these calls do nothing.
 

@@ -39,6 +39,9 @@ diff out/lists/dotnet.txt out/lists/native.txt && echo "same output ($(wc -l < o
 
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
+
+echo "== window: sample/Browser.cs builds (run out/browser/browser from this folder to see it)"
+./sangre.sh build sample/Browser.cs
 echo "== tools: doctor, and check accepts a sample and refuses two names for one object"
 ./sangre.sh doctor
 ./sangre.sh check sample/Hello.cs

@@ -8,6 +8,9 @@ namespace Sangre
     public enum Kind { Primary, Secondary, Ghost, Danger }
     public enum Tone { Neutral, Accent, Ok, Warn, Danger }
 
+    // What a message brings with it: the number of the row or tab that was picked, or the text that was typed.
+    public struct Value { public int Number; public string Text; }
+
     public sealed class View
     {
         public void Label(string text) { }
@@ -19,6 +22,15 @@ namespace Sangre
         public void Divider() { }
         public void Button<TMsg>(string label, TMsg msg) where TMsg : Enum { }
         public void Button<TMsg>(string label, TMsg msg, Kind kind) where TMsg : Enum { }
+        public void Button<TMsg>(string label, TMsg msg, int number) where TMsg : Enum { }   // the message carries `number`
+        public void Item<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one row of a list
+        public void Field<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }   // typing sends msg with value.Text
+        public void Tabs<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }   // a click sends msg with value.Number
+        public void Code(string text) { }   // text in a fixed-width font
+        public void Scroll(Action<View> body) { }   // its content scrolls; takes the space that is left
+        public void Panel(int width, Action<View> body) { }   // a side column of fixed width
+        public void Split(Action<View> body) { }   // a row as tall as the window: panels and a Fill side by side
+        public void Fill(Action<View> body) { }    // a column that takes the space that is left
         public void Card(string title, string subtitle, Action<View> body) { }
         public void Switch<TMsg>(string label, bool on, TMsg msg) where TMsg : Enum { }
         public void Row(Action<View> body) { }
@@ -27,11 +39,14 @@ namespace Sangre
     }
 
     public delegate void Update<TState, TMsg>(ref TState state, TMsg msg);
+    public delegate void UpdateWith<TState, TMsg>(ref TState state, TMsg msg, Value value);
 
     public static class App
     {
         // Opens one window. `draw` describes the window from the state; `update` changes the state for a message.
         public static void Run<TState, TMsg>(string title, int width, int height, TState state,
-            Action<TState, View> draw, Update<TState, TMsg> update) where TState : struct where TMsg : Enum { }
+            Action<TState, View> draw, Update<TState, TMsg> update) where TMsg : Enum { }
+        public static void Run<TState, TMsg>(string title, int width, int height, TState state,
+            Action<TState, View> draw, UpdateWith<TState, TMsg> update) where TMsg : Enum { }
     }
 }
