@@ -1,0 +1,48 @@
+{
+ "fps": 30,
+ "total": 2113,
+ "scenes": [
+  {
+   "name": "n1",
+   "text": "A new language arrives. It is fast. Its programs are small, and they need no runtime. Everybody is talking about it. And to use it, you have to learn it. Or do you?",
+   "from": 0,
+   "frames": 331
+  },
+  {
+   "name": "n2",
+   "text": "This is Sangre. You write normal C sharp. Sangre translates it to Blood, and Blood makes the native program. C sharp is the language. Blood is the compile target.",
+   "from": 331,
+   "frames": 338
+  },
+  {
+   "name": "n3",
+   "text": "One command. Two and a half seconds later, there is a real program. It is two hundred thirty six kilobytes, and it does not need dot net to run.",
+   "from": 669,
+   "frames": 287
+  },
+  {
+   "name": "n4",
+   "text": "Is it really the same program? We run the same file two ways, on dot net and as Blood, and compare the answers. Ten thousand two hundred sixty checks. They agree.",
+   "from": 956,
+   "frames": 332
+  },
+  {
+   "name": "n5",
+   "text": "It can draw a window, too. This counter is one C sharp file. These are real presses, on the real program.",
+   "from": 1288,
+   "frames": 237
+  },
+  {
+   "name": "n6",
+   "text": "It is early. Classes and lists do not work yet, and it is not faster than dot net. Blood itself is a few days old. When Sangre cannot translate something, it tells you the line.",
+   "from": 1525,
+   "frames": 352
+  },
+  {
+   "name": "n7",
+   "text": "You do not learn Blood. Your C sharp does. Sangre. The code is public.",
+   "from": 1877,
+   "frames": 236
+  }
+ ]
+}
