@@ -1,0 +1,71 @@
+# Publish the `sangre` tool and the `dotnet new` templates to nuget.org. Started by hand only: Actions, "Publish to
+# NuGet", Run workflow.
+#
+# No API key is stored anywhere. nuget.org trusts this file (Trusted Publishing). Once, on nuget.org, under your name,
+# Trusted Publishing: owner egarim, repository sangre, workflow publish.yml, environment nuget, packages Sangre and
+# Sangre.Templates. Then, in this repository's settings, a variable NUGET_USER with your nuget.org user name.
+#
+# A version that is on nuget.org already is skipped, so raise <Version> in sangre/sangre.csproj and
+# templates/Sangre.Templates.csproj first.
+name: Publish to NuGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Publish for real (off = only build and test the packages)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet pack sangre -c Release -o pkg
+      - run: dotnet pack templates -c Release -o pkg
+      - name: Install both in an empty place and make a project each way
+        run: |
+          set -euo pipefail
+          dotnet tool install Sangre --prerelease --source "$PWD/pkg" --tool-path "$RUNNER_TEMP/tool"
+          cd "$RUNNER_TEMP"
+          tool/sangre new console FromTool
+          test -f FromTool/FromTool.cs
+          tool/sangre check FromTool/FromTool.cs
+          dotnet new install "$GITHUB_WORKSPACE"/pkg/Sangre.Templates.*.nupkg
+          dotnet new sangre-console -n FromTemplate
+          diff <(sed 's/FromTool/X/g' FromTool/FromTool.cs) <(sed 's/FromTemplate/X/g' FromTemplate/FromTemplate.cs)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: pkg/*.nupkg
+          if-no-files-found: error
+
+  push:
+    needs: pack
+    if: inputs.push && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - run: dotnet nuget push "*.nupkg" --api-key "$KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
