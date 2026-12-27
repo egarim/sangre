@@ -9,7 +9,9 @@ namespace Sangre
     public enum Tone { Neutral, Accent, Ok, Warn, Danger }
 
     // What a message brings with it: the number of the row or tab that was picked, or the text that was typed.
-    public struct Value { public int Number; public string Text; }
+    // Change is set by an Editor: 0 = line Number now reads Text, 1 = add an empty line after Number,
+    // 2 = remove line Number, 3 = nothing changed (the caret moved).
+    public struct Value { public int Number; public string Text; public int Change; }
 
     public sealed class View
     {
@@ -26,6 +28,7 @@ namespace Sangre
         public void Item<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one row of a list
         public void Field<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }   // typing sends msg with value.Text
         public void Tabs<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }   // a click sends msg with value.Number
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg) where TMsg : Enum { }   // lines you can type in
         public void Code(string text) { }   // text in a fixed-width font
         public void Scroll(Action<View> body) { }
         public void Scroll(int height, Action<View> body) { }   // the same, with a fixed height   // its content scrolls; takes the space that is left

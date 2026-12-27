@@ -85,11 +85,18 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Field(label, text, msg)` | A text field; each change sends `msg` carrying the new text |
 | `v.Tabs(labels, selected, msg)` | A strip of tabs; a click sends `msg` carrying the tab's number |
 | `v.Code(text)` | A line in a fixed-width font |
+| `v.Editor(lines, msg)` | A `List<string>` you can type in, one line each; see below |
 | `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
 | `v.Scroll(height, s => { ... })` | Content that scrolls, in a fixed height |
 | `v.Split(r => { ... })` | A row as tall as the window, for panels side by side |
 | `v.Panel(width, p => { ... })` | A side column of fixed width with its own background |
 | `v.Fill(c => { ... })` | A column that takes the space that is left |
+
+An `Editor` sends its message for every change, with `value.Number` as the line and `value.Change` saying what happened:
+0 means the line now reads `value.Text`, 1 means add an empty line after it, 2 means remove it, 3 means nothing changed.
+The update method applies that to its list, as [Studio.cs](../sample/Studio.cs) does. Enter adds a line below, Backspace
+on an empty line removes it, and the up and down arrows move between lines. It is built from one text field per line, so
+Enter cannot split a line at the caret and a selection cannot span lines.
 
 A message that carries something needs the longer update method: `static void On(ref State s, Msg msg, Value value)`.
 `value.Number` is the row or tab that was picked and `value.Text` is what was typed. The state can be a class, with

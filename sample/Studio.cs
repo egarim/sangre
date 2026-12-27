@@ -1,4 +1,4 @@
-// Sangre Studio, first version: pick a C# file, press Build, read the Blood that Sangre wrote beside it.
+// Sangre Studio: pick a C# file, change it, press Build, read the Blood that Sangre wrote beside it.
 // `sangre build sample/Studio.cs`, then run out/studio/studio from the repo folder. Written in C#, built by Sangre.
 using System;
 using System.Collections.Generic;
@@ -14,9 +14,10 @@ class State
     public List<string> Output = new List<string>();
     public bool Loaded;
     public bool Built;
+    public bool Modified;
 }
 
-enum Msg { Load, Open, Build }
+enum Msg { Load, Open, Edit, Save, Build }
 
 static class Studio
 {
@@ -36,8 +37,13 @@ static class Studio
         {
             panes.Fill(left =>
             {
-                left.Row(r => { r.Badge("C#", Tone.Accent); r.Muted(s.Files[s.Picked]); });
-                left.Scroll(code => { foreach (var line in s.Source) code.Code(line); });
+                left.Row(r =>
+                {
+                    r.Badge("C#", Tone.Accent);
+                    r.Muted(s.Files[s.Picked]);
+                    if (s.Modified) r.Badge("modified", Tone.Warn);
+                });
+                left.Scroll(code => { code.Editor(s.Source, Msg.Edit); });
             });
             panes.Fill(right =>
             {
@@ -53,6 +59,7 @@ static class Studio
         {
             bar.Title("Sangre Studio");
             bar.Space();
+            if (s.Modified) bar.Button("Save", Msg.Save, Kind.Secondary);
             if (s.Picked >= 0) bar.Button("▶ Build", Msg.Build);
         });
         v.Divider();
@@ -70,9 +77,25 @@ static class Studio
         });
     }
 
+    static void Save(State s)
+    {
+        var text = "";
+        foreach (var line in s.Source) text += line + "\n";
+        File.WriteAllText(s.Files[s.Picked], text);
+        s.Modified = false;
+    }
+
     static void On(ref State s, Msg msg, Value value)
     {
-        if (msg == Msg.Load)
+        if (msg == Msg.Edit)
+        {
+            if (value.Change == 0) s.Source[value.Number] = value.Text;
+            else if (value.Change == 1) s.Source.Insert(value.Number + 1, "");
+            else if (value.Change == 2) s.Source.RemoveAt(value.Number);
+            if (value.Change < 3) s.Modified = true;
+        }
+        else if (msg == Msg.Save) Save(s);
+        else if (msg == Msg.Load)
         {
             foreach (var file in Directory.GetFiles(Folder))
                 if (file.EndsWith(".cs")) s.Files.Add(file);
@@ -82,6 +105,7 @@ static class Studio
         {
             s.Picked = value.Number;
             s.Built = false;
+            s.Modified = false;
             s.Source.Clear();
             s.Blood.Clear();
             s.Output.Clear();
@@ -89,6 +113,7 @@ static class Studio
         }
         else if (msg == Msg.Build)
         {
+            if (s.Modified) Save(s);
             // ponytail: found by its place in the repo; the installed `sangre` tool once this leaves the samples.
             var printed = Shell.Run("./sangre.sh", new[] { "build", s.Files[s.Picked], BuildFolder });
             s.Output.Clear();
