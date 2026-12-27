@@ -66,10 +66,11 @@ class State
     public List<Problem> Problems = new List<Problem>();
     public int Bottom;                         // 0 = Error List, 1 = Output
     public int Created;
+    public int Menu = -1;                      // the open menu: a place in the menu bar, or -1
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About }
 
 static class Studio
 {
@@ -204,35 +205,85 @@ static class Studio
         else main.Scroll(154, o => { foreach (var line in s.Output) o.Code(line); });
     }
 
+    // The lists that drop from the menu bar. Each title of the bar is 54 wide and the first starts at 78.
+    static void Menus(State s, View v)
+    {
+        v.Popup(s.Menu == 0, 78, 27, 250, Msg.Menu, -1, m =>
+        {
+            m.MenuItem("New File", "⌘N", Msg.New);
+            m.Divider();
+            m.MenuItem("Save", "⌘S", Msg.Save);
+            m.MenuItem("Save All", "⇧⌘S", Msg.SaveAll);
+            m.Divider();
+            m.MenuItem("Close", "⌘W", Msg.Close, -1);
+            m.MenuItem("Close All Documents", "", Msg.CloseAll);
+        });
+        v.Popup(s.Menu == 1, 132, 27, 250, Msg.Menu, -1, m =>
+        {
+            m.Muted("      Undo, cut, copy and paste work in the line you are in.");
+        });
+        v.Popup(s.Menu == 2, 186, 27, 250, Msg.Menu, -1, m =>
+        {
+            m.MenuItem("Error List", "", Msg.Bottom, 0);
+            m.MenuItem("Output", "", Msg.Bottom, 1);
+            m.Divider();
+            m.MenuItem("Collapse All Folders", "", Msg.Collapse);
+        });
+        v.Popup(s.Menu == 3, 240, 27, 250, Msg.Menu, -1, m =>
+        {
+            m.MenuItem("Build", "⌘B", Msg.Build);
+        });
+        v.Popup(s.Menu == 4, 294, 27, 250, Msg.Menu, -1, m =>
+        {
+            m.MenuItem("Start", "F5", Msg.Run);
+        });
+        v.Popup(s.Menu == 5, 348, 27, 250, Msg.Menu, -1, m =>
+        {
+            m.MenuItem("About Sangre Studio", "", Msg.About);
+        });
+    }
+
     static void Draw(State s, View v)
     {
-        v.Bar(bar =>
+        v.Shortcut("Cmd+N", Msg.New);
+        v.Shortcut("Cmd+S", Msg.Save);
+        v.Shortcut("Cmd+Shift+S", Msg.SaveAll);
+        v.Shortcut("Cmd+W", Msg.Close, -1);
+        v.Shortcut("Cmd+B", Msg.Build);
+        v.Shortcut("F5", Msg.Run);
+        v.Layers(all =>
         {
-            bar.Label("Sangre Studio");
-            bar.Muted("    ");
-            bar.Button("New", Msg.New, Kind.Ghost);
-            bar.Button("Save", Msg.Save, Kind.Ghost);
-            bar.Button("Save All", Msg.SaveAll, Kind.Ghost);
-            bar.Muted("  ");
-            bar.Button("Build", Msg.Build, Kind.Secondary);
-            bar.Button("▶ Start", Msg.Run);
-            bar.Space();
-            bar.Muted(s.Solution);
-        });
-        v.Split(Layout.Edge, row =>
-        {
-            row.Pane(main =>
+            all.Pane(page =>
             {
-                Documents(s, main);
-                Bottom(s, main);
+                page.Menu(new[] { "File", "Edit", "View", "Build", "Debug", "Help" }, s.Menu, Msg.Menu);
+                page.Bar(bar =>
+                {
+                    bar.Button("New", Msg.New, Kind.Ghost);
+                    bar.Button("Save", Msg.Save, Kind.Ghost);
+                    bar.Button("Save All", Msg.SaveAll, Kind.Ghost);
+                    bar.Muted("  ");
+                    bar.Button("Build", Msg.Build, Kind.Secondary);
+                    bar.Button("▶ Start", Msg.Run);
+                    bar.Space();
+                    bar.Muted(s.Solution);
+                });
+                page.Split(Layout.Edge, row =>
+                {
+                    row.Pane(main =>
+                    {
+                        Documents(s, main);
+                        Bottom(s, main);
+                    });
+                    row.Dock(310, dock =>
+                    {
+                        SolutionExplorer(s, dock);
+                        Properties(s, dock);
+                    });
+                });
+                page.Status(s.Status);
             });
-            row.Dock(310, dock =>
-            {
-                SolutionExplorer(s, dock);
-                Properties(s, dock);
-            });
+            Menus(s, all);
         });
-        v.Status(s.Status);
     }
 
     static void Save(State s, int doc)
@@ -309,6 +360,9 @@ static class Studio
 
     static void On(ref State s, Msg msg, Value value)
     {
+        // Any choice closes the open menu; a click on a menu title opens that one.
+        s.Menu = msg == Msg.Menu ? value.Number : -1;
+        if (msg == Msg.Menu) return;
         if (msg == Msg.Node)
         {
             if (value.Number < 0) return;
@@ -328,10 +382,31 @@ static class Studio
         }
         else if (msg == Msg.Close)
         {
-            if (s.Docs[value.Number].Modified) Save(s, value.Number);
-            s.Docs.RemoveAt(value.Number);
-            if (s.Active >= value.Number) s.Active--;
+            // From the menu or Cmd+W the number is -1: the tab in front.
+            var tab = value.Number < 0 ? s.Active : value.Number;
+            if (tab < 0) return;
+            if (s.Docs[tab].Modified) Save(s, tab);
+            s.Docs.RemoveAt(tab);
+            if (s.Active >= tab) s.Active--;
             if (s.Active < 0 && s.Docs.Count > 0) s.Active = 0;
+        }
+        else if (msg == Msg.CloseAll)
+        {
+            SaveAll(s);
+            s.Docs.Clear();
+            s.Active = -1;
+            s.ShowBlood = false;
+        }
+        else if (msg == Msg.Collapse)
+        {
+            foreach (var node in s.Nodes) node.Open = false;
+        }
+        else if (msg == Msg.About)
+        {
+            s.Output.Clear();
+            s.Output.Add("Sangre Studio");
+            s.Output.Add("Written in C#, built by Sangre into a native program. No .NET runs here.");
+            s.Bottom = 1;
         }
         else if (msg == Msg.Edit)
         {
@@ -344,7 +419,7 @@ static class Studio
         {
             var folder = s.Active >= 0 ? Folder(s.Docs[s.Active].Path) : s.Root;
             s.Created++;
-            var path = $"{folder}/Program{s.Created}.cs";
+            var path = Clean($"{folder}/Program{s.Created}.cs");
             File.WriteAllText(path, "using System;\n\nstatic class Program" + $"{s.Created}" + "\n{\n    static void Main()\n    {\n        Console.WriteLine(\"Hello from Sangre\");\n    }\n}\n");
             s.Nodes.Add(new Node(path, 1, false));
             Show(s, path);
@@ -389,6 +464,7 @@ static class Studio
             else if (parts[0] == "build") On(ref s, Msg.Build, value);
             else if (parts[0] == "run") On(ref s, Msg.Run, value);
             else if (parts[0] == "bottom") On(ref s, Msg.Bottom, value);
+            else if (parts[0] == "menu") On(ref s, Msg.Menu, value);
             else if (parts[0] == "filter") On(ref s, Msg.Filter, new Value { Text = parts[1] });
         }
         return s;

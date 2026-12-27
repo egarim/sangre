@@ -588,6 +588,79 @@ class Translator(Models model, string pkg)
                 Line("}");
                 Line($"{v}.on_click({Msg(a[2], $", number: {Expr(a[3])}")})");
                 break;
+            case "Menu":
+                // The row of menu titles (File, Edit, ...). Each title is 54 wide, so the list under title i belongs at
+                // left 78 + 54 * i. ponytail: the 78 clears the window buttons of macOS, which sit on the content.
+                var menuSt = $"sangre_st{keys}"; var menuV = $"sangre_r{keys++}";
+                var titles = a[0] switch
+                {
+                    ImplicitArrayCreationExpressionSyntax im => im.Initializer.Expressions.ToList(),
+                    ArrayCreationExpressionSyntax { Initializer: { } init } => init.Expressions.ToList(),
+                    CollectionExpressionSyntax ce => ce.Elements.Select(x => ((ExpressionElementSyntax)x).Expression).ToList(),
+                    _ => throw new Unsupported(inv, "Menu without its titles written in place, as new[] { ... }"),
+                };
+                Line($"let {menuSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 78.0, top: 2.0, right: 8.0, bottom: 2.0 }}, bg: .Some(ui.Color.from_rgb(0x2d2d30u32, 1.0)) }})");
+                Line($"{v}.row({key}, ui.Box {{ gap: 0.0, align: .Center, style: {menuSt} }}) {{ mut {menuV} =>");
+                for (var t = 0; t < titles.Count; t++)
+                {
+                    Line($"    let st{t} = {menuV}.style(ui.Style {{ pad: ui.Insets.xy(0.0, 4.0), bg: .Some(ui.Color.from_rgb(if {Atom(Expr(a[1]))} == {t} {{ 0x1b1b1cu32 }} else {{ 0x2d2d30u32 }}, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x3e3e42u32, 1.0)) }})");
+                    Line($"    {menuV}.col(\"m{t}\", ui.Box {{ w: .Fixed {{ pt: 54.0 }}, align: .Center, style: st{t} }}) {{ mut m => m.text(\"t\", {Str(titles[t])}, m.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR)))) }}");
+                    Line($"    {menuV}.on_click({Msg(a[2], $", number: if {Atom(Expr(a[1]))} == {t} {{ -1 }} else {{ {t} }}")})");
+                }
+                Line("}");
+                break;
+            case "Popup":
+                // A panel that floats over the window at (left, top). A click outside it, or Escape, sends the message.
+                var (popSt, popV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
+                var shut = Msg(a[4], $", number: {Expr(a[5])}");
+                Line($"if {Expr(a[0])} {{");
+                depth++;
+                Line($"let {popSt} = {v}.style(ui.Style {{ overlay: true, blocks_input: true }})");
+                Line($"{v}.stack({key}, ui.Box {{ style: {popSt}, w: .Fill, h: .Fill }}) {{ mut {popV} =>");
+                depth++;
+                Line($"{popV}.key(.Escape, ui.Mods {{}}, {shut})");
+                Line($"{popV}.rect(\"backdrop\", ui.Box {{ style: {popV}.style(ui.Style {{ bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }}), w: .Fill, h: .Fill }})");
+                Line($"{popV}.on_click({shut})");
+                Line($"{popV}.decorative()");
+                Line($"let frame = {popV}.style(ui.Style {{ pad: ui.Insets {{ left: {Pt(a[1])}, top: {Pt(a[2])}, right: 0.0, bottom: 0.0 }} }})");
+                Line($"{popV}.col(\"frame\", ui.Box {{ w: .Fill, h: .Fill, style: frame }}) {{ mut f =>");
+                depth++;
+                Line("let panel = f.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(3.0), bg: .Some(ui.Color.from_rgb(0x1b1b1cu32, 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3f3f46u32, 1.0)), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.5 })");
+                Group(6, $"f.col(\"panel\", ui.Box {{ w: .Fixed {{ pt: {Pt(a[3])} }}, h: .Hug, gap: 0.0, style: panel }})");
+                depth--;
+                Line("}");
+                depth--;
+                Line("}");
+                depth--;
+                Line("}");
+                break;
+            case "MenuItem":
+                // One row of a menu: what it does at the left, its keys at the right.
+                var (miSt, miV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
+                Line($"let {miSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 24.0, top: 4.0, right: 12.0, bottom: 4.0 }}, hover_bg: .Some(ui.Color.from_rgb(0x3e3e42u32, 1.0)) }})");
+                Line($"{v}.row({key}, ui.Box {{ gap: 24.0, style: {miSt} }}) {{ mut {miV} =>");
+                Line($"    {miV}.text(\"t\", {Str(a[0])}, {miV}.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR))))");
+                Line($"    {miV}.space()");
+                Line($"    {miV}.text(\"k\", {Str(a[1])}, {miV}.style(ui.Style {{ opacity: 0.6, font: ui.Font.sized(12.0, ui.FACE_REGULAR) }}))");
+                Line("}");
+                Line($"{v}.on_click({Msg(a[2], a.Count > 3 ? $", number: {Expr(a[3])}" : "")})");
+                break;
+            case "Shortcut":
+                // "Cmd+S", "Cmd+Shift+B", "F5": works wherever the caret is. Cmd is Ctrl outside macOS.
+                if (model.GetConstantValue(a[0]) is not { HasValue: true, Value: string chord }) throw new Unsupported(inv, "a Shortcut whose keys are not a constant text");
+                var chordParts = chord.Split('+');
+                var last = chordParts[^1];
+                var mods = string.Join(", ", chordParts[..^1].Select(m => m.ToLowerInvariant() switch
+                {
+                    "cmd" or "ctrl" => "cmd: true", "shift" => "shift: true", "alt" or "opt" => "opt: true",
+                    _ => throw new Unsupported(inv, $"the modifier '{m}' in a Shortcut; use Cmd, Shift or Alt"),
+                }));
+                var keyIn = last.Length == 1 ? $".Char {{ ch: {(int)char.ToLowerInvariant(last[0])}u32 }}"
+                    : last[0] is 'F' or 'f' && int.TryParse(last[1..], out var fn) ? $".F {{ n: {fn}u8 }}"
+                    : last is "Enter" or "Escape" or "Tab" or "Space" or "Delete" or "Home" or "End" or "PageUp" or "PageDown" or "Up" or "Down" or "Left" or "Right" ? $".{last}"
+                    : throw new Unsupported(inv, $"the key '{last}' in a Shortcut");
+                Line($"{v}.key({keyIn}, ui.Mods {{ {mods} }}, {Msg(a[1], a.Count > 2 ? $", number: {Expr(a[2])}" : "")})");
+                break;
             case "Header" or "Status":
                 var (capSt, capV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
                 Line($"let {capSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.from_rgb({(name == "Status" ? "0x007accu32" : "0x2d2d30u32")}, 1.0)) }})");
@@ -609,6 +682,7 @@ class Translator(Models model, string pkg)
                 Group(1, $"{v}.col({key}, ui.Box {{ w: .Fixed {{ pt: {Pt(a[0])} }}, h: .Fill, style: {dockSt} }})");
                 break;
             case "Pane": Group(0, $"{v}.col({key}, ui.Box {{ h: .Fill }})"); break;
+            case "Layers": Group(0, $"{v}.stack({key}, ui.Box {{ w: .Fill, h: .Fill }})"); break; // children lie over each other: a page, then its Popups
             case "Bar":
                 var barSt = $"sangre_st{keys++}";
                 Line($"let {barSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.from_rgb(0x2d2d30u32, 1.0)) }})");
