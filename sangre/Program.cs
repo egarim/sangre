@@ -145,6 +145,11 @@ class Translator(SemanticModel model, string pkg)
     static bool IsString(ITypeSymbol? t) => t?.SpecialType == SpecialType.System_String;
     static ExpressionSyntax Unparen(ExpressionSyntax e) => e is ParenthesizedExpressionSyntax p ? Unparen(p.Expression) : e;
 
+    static bool IsList(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "List", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
+    static bool IsSeq(ITypeSymbol? t) => t is IArrayTypeSymbol || IsList(t); // both are a Blood Vec
+    // List<T> methods that change the list: the receiver has to be writable.
+    static readonly HashSet<string> ListWrites = ["Add", "Clear", "RemoveAt", "Insert", "Remove", "Reverse", "Sort"];
+
     bool Mine(ISymbol? s) => s != null && s.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == model.SyntaxTree);
     static bool IsView(ITypeSymbol? t) => t is { Name: "View", ContainingNamespace.Name: "Sangre" };
     bool IsAppRun(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { Name: "Run", ContainingType: { Name: "App", ContainingNamespace.Name: "Sangre" } };
@@ -152,6 +157,7 @@ class Translator(SemanticModel model, string pkg)
     string Ty(ITypeSymbol? t, SyntaxNode at) => t switch
     {
         IArrayTypeSymbol { Rank: 1 } a => $"Vec<{Ty(a.ElementType, at)}>",
+        INamedTypeSymbol l when IsList(l) => $"Vec<{Ty(l.TypeArguments[0], at)}>",
         _ when IsView(t) && appRun != null => $"ui.View<{appRun.TypeArguments[1].Name}>",
         INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Struct, SpecialType: SpecialType.None } n when Mine(n) => n.Name,
         _ => t?.SpecialType switch
@@ -187,7 +193,7 @@ class Translator(SemanticModel model, string pkg)
         {
             var fields = model.GetDeclaredSymbol(st)!.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).ToList();
             if (st.Members.Any(x => x is not FieldDeclarationSyntax)) throw new Unsupported(st, "struct members other than fields");
-            Blood.AppendLine().AppendLine($"{(fields.Any(f => IsString(f.Type)) ? "" : "@derive(Copy) ")}pub struct {st.Identifier.Text} {{");
+            Blood.AppendLine().AppendLine($"{(fields.Any(f => IsString(f.Type) || IsSeq(f.Type)) ? "" : "@derive(Copy) ")}pub struct {st.Identifier.Text} {{");
             foreach (var f in fields) Blood.AppendLine($"    {Id(f.Name)}: {Ty(f.Type, st)} = {Zero(f.Type, st)}");
             Blood.AppendLine("}");
         }
@@ -213,6 +219,7 @@ class Translator(SemanticModel model, string pkg)
     string Zero(ITypeSymbol t, SyntaxNode at) => t switch
     {
         INamedTypeSymbol { TypeKind: TypeKind.Enum } e when Mine(e) => $"{e.Name}.{e.GetMembers().OfType<IFieldSymbol>().First().Name}",
+        _ when IsSeq(t) => "[]", // ponytail: an unset list or array field is empty where C# has null
         _ => t.SpecialType switch
         {
             SpecialType.System_String => "\"\"", SpecialType.System_Boolean => "false",
@@ -248,6 +255,11 @@ class Translator(SemanticModel model, string pkg)
                     if (written is ElementAccessExpressionSyntax el && Param(el.Expression) is { } wp) changed |= mutParams.Add(wp);
                     if (node is not InvocationExpressionSyntax inv) continue;
                     if (IsConsole(inv)) { changed |= io.Add(self); continue; }
+                    if (inv.Expression is MemberAccessExpressionSyntax lm && IsList(model.GetTypeInfo(lm.Expression).Type))
+                    {
+                        if (ListWrites.Contains(lm.Name.Identifier.Text) && Param(lm.Expression) is { } lp) changed |= mutParams.Add(lp);
+                        continue;
+                    }
                     if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol callee) continue;
                     if (io.Contains(callee)) changed |= io.Add(self);
                     for (var i = 0; i < inv.ArgumentList.Arguments.Count && i < callee.Parameters.Length; i++)
@@ -294,7 +306,7 @@ class Translator(SemanticModel model, string pkg)
             var flow = m.Body != null ? model.AnalyzeDataFlow(m.Body)! : model.AnalyzeDataFlow(m.ExpressionBody!.Expression)!;
             foreach (var p in sym.Parameters.Where(p => flow.WrittenInside.Contains(p) && !mutParams.Contains(p)))
             {
-                if (p.Type is IArrayTypeSymbol) throw new Unsupported(m, $"assigning a new array to parameter '{p.Name}'");
+                if (IsSeq(p.Type)) throw new Unsupported(m, $"assigning a new array or list to parameter '{p.Name}'");
                 Line($"let {Id(p.Name)}: {Ty(p.Type, m)} = {Id(p.Name)}{(IsString(p.Type) || p.Type.TypeKind == TypeKind.Struct && p.Type.SpecialType == SpecialType.None ? ".clone()" : "")}");
             }
         }
@@ -456,7 +468,7 @@ class Translator(SemanticModel model, string pkg)
                 Line("}");
                 break;
             case ForEachStatementSyntax fe:
-                if (model.GetTypeInfo(fe.Expression).Type is not IArrayTypeSymbol) throw new Unsupported(fe, "foreach over anything but an array");
+                if (!IsSeq(model.GetTypeInfo(fe.Expression).Type)) throw new Unsupported(fe, "foreach over anything but an array or a List");
                 Line($"for {Id(fe.Identifier.Text)} in {Expr(fe.Expression)} {{");
                 loops.Push(null); Body(fe.Statement); loops.Pop();
                 Line("}");
@@ -562,7 +574,7 @@ class Translator(SemanticModel model, string pkg)
         if (constant is { HasValue: true, Value: not null }) return Constant(constant.Value, info.ConvertedType ?? info.Type!, e);
         var s = Core(e);
         // C# converts implicitly (int -> long, int -> double ...); Blood wants it spelled out.
-        if (info.Type != null && info.ConvertedType != null && !Same(info.Type, info.ConvertedType) && info.Type is not IArrayTypeSymbol)
+        if (info.Type != null && info.ConvertedType != null && !Same(info.Type, info.ConvertedType) && !IsSeq(info.Type))
             s = $"{Atom(s)}.to_{Ty(info.ConvertedType, e)}()";
         return s;
     }
@@ -664,7 +676,27 @@ class Translator(SemanticModel model, string pkg)
                 when model.GetTypeInfo(len.Expression).Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_String }:
                 // ponytail: for strings this counts UTF-8 bytes, C# counts UTF-16 units; same for ASCII.
                 return $"{Atom(Expr(len.Expression))}.len().to_i32()";
-            case ElementAccessExpressionSyntax { ArgumentList.Arguments.Count: 1 } el when model.GetTypeInfo(el.Expression).Type is IArrayTypeSymbol:
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Count" } cnt when IsList(model.GetTypeInfo(cnt.Expression).Type):
+                return $"{Atom(Expr(cnt.Expression))}.len().to_i32()";
+            case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } lc when IsList(model.GetTypeInfo(lc).Type):
+                return lc.Initializer != null ? List(lc.Initializer.Expressions) : $"Vec.new<{Ty(((INamedTypeSymbol)model.GetTypeInfo(lc).Type!).TypeArguments[0], lc)}>()";
+            case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax lm } li when IsList(model.GetTypeInfo(lm.Expression).Type):
+                var list = Atom(Expr(lm.Expression));
+                var la = li.ArgumentList.Arguments.Select(x => x.Expression).ToList();
+                return lm.Name.Identifier.Text switch
+                {
+                    "Add" => $"{list}.push({Owned(la[0])})",
+                    "Clear" => $"{list}.clear()",
+                    "Reverse" when la.Count == 0 => $"{list}.reverse()",
+                    "Sort" when la.Count == 0 => $"{list}.sort()",
+                    "Contains" => $"{list}.contains({Expr(la[0])})",
+                    "IndexOf" when la.Count == 1 => $"sangre_index_of({list}, {Expr(la[0])})",
+                    "Insert" => $"sangre_insert(mut {list}, {Index(la[0])}, {Owned(la[1])})",
+                    "RemoveAt" => $"sangre_remove_at(mut {list}, {Index(la[0])})",
+                    "Remove" => $"sangre_remove(mut {list}, {Expr(la[0])})",
+                    var other => throw new Unsupported(li, $"List.{other}"),
+                };
+            case ElementAccessExpressionSyntax { ArgumentList.Arguments.Count: 1 } el when IsSeq(model.GetTypeInfo(el.Expression).Type):
                 return $"{Atom(Expr(el.Expression))}[{Index(el.ArgumentList.Arguments[0].Expression)}]";
             case ArrayCreationExpressionSyntax { Initializer: null } ac when ac.Type.RankSpecifiers is [{ Sizes: [var size] }]:
                 var elem = ((IArrayTypeSymbol)model.GetTypeInfo(ac).Type!).ElementType;

@@ -93,6 +93,8 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - `sbyte` to `ulong`, `float`, `double`, `bool`, with C#'s own conversions, casts and overflow that wraps.
 - `string`: literals, `+`, `+=`, `$"..."`, `==`, `.Length`, `Contains`, `StartsWith`, `EndsWith`, `Trim`, `Replace`.
 - Arrays of one dimension: `new T[n]`, `{ a, b }`, `[a, b]`, an index, `.Length`, `foreach`.
+- `List<T>`: `new List<T>()`, `new List<T> { a, b }`, `Add`, `Insert`, `RemoveAt`, `Remove`, `Contains`, `IndexOf`, `Sort`,
+  `Reverse`, `Clear`, `.Count`, an index, `foreach`. See [Lists.cs](../sample/Lists.cs).
 - `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
 - `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
 - `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`.
@@ -103,6 +105,8 @@ Anything else stops the build with the file and the line.
 
 - `.Length` of a string counts UTF-8 bytes. .NET counts UTF-16 units. For plain English text it is the same number.
 - `new string[n]` is filled with `""`, not `null`. There is no `null`.
+- A bad index in `list.Insert` or `list.RemoveAt` stops the program. .NET throws an exception.
+- `b = a` for two lists moves the list, the same as for arrays below.
 - `b = a` for two arrays moves the array. In C# both names would share it. If you use `a` afterwards, Blood refuses the
   program.
 - Very large and very small `double` values print as `1e20`. .NET prints `1E+20`.

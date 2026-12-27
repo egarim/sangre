@@ -13,6 +13,12 @@ dotnet run sample/Hello.cs > out/hello/dotnet.txt
 ./out/hello/hello > out/hello/native.txt
 diff out/hello/dotnet.txt out/hello/native.txt && echo "same output ($(wc -l < out/hello/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
+./sangre.sh build sample/Lists.cs
+dotnet run sample/Lists.cs > out/lists/dotnet.txt
+./out/lists/lists > out/lists/native.txt
+diff out/lists/dotnet.txt out/lists/native.txt && echo "same output ($(wc -l < out/lists/native.txt | tr -d ' ') lines)"
+
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
 echo "== tools: doctor, and check accepts a sample and refuses a class"
