@@ -95,7 +95,9 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Tab(label, selected, msg, number)` | One document tab; put several in a `Bar` |
 | `v.Bar(b => { ... })` | A toolbar strip |
 | `v.Header(text)`, `v.Status(text)` | The caption of a tool window; the blue strip at the bottom |
-| `v.Property(name, value)` | One row of a property grid |
+| `v.Property(name, value)`, `v.Category(text)` | One row of a property grid; a group title inside it |
+| `v.Tool(label, msg)`, `v.Tool(label, msg, Tone.Ok)` | A flat toolbar button; in a colour |
+| `v.Item(Tone.Ok, icon, label, selected, msg, number, indent)` | A tree row whose icon has its own colour |
 | `v.Cells(texts, widths)` | One row of a table. Add `true` for the header row, or `msg, number` for a row you can click |
 | `v.Dock(width, d => { ... })`, `v.Pane(p => { ... })` | A docked tool column; the column that takes the rest |
 | `v.Split(Layout.Edge, r => { ... })` | Panels side by side with no gap between them |

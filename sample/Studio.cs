@@ -56,6 +56,7 @@ class State
 {
     public string Root = ".";
     public string Solution = "";
+    public string Folder = "";                 // the full path of the solution
     public List<Node> Nodes = new List<Node>();
     public string Filter = "";
     public List<Doc> Docs = new List<Doc>();
@@ -96,13 +97,23 @@ static class Studio
 
     static string Icon(Node node)
     {
-        if (node.Project) return node.Open ? "▾ ▣ " : "▸ ▣ ";
-        if (node.Folder) return node.Open ? "▾ " : "▸ ";
+        if (node.Project) return node.Open ? "▾ ▣" : "▸ ▣";
+        if (node.Folder) return node.Open ? "▾" : "▸";
         var ext = Path.GetExtension(node.Path);
-        if (ext == ".cs") return "C#  ";
-        if (ext == ".blood") return "B   ";
-        if (ext == ".md") return "M↓  ";
-        return "▫   ";
+        if (ext == ".cs") return "C#";
+        if (ext == ".blood") return "B";
+        if (ext == ".md") return "M↓";
+        if (ext == ".csproj") return "▣";
+        return "▫";
+    }
+
+    // The colour of a row's icon: projects blue, folders yellow, C# green.
+    static void Row(View tree, Node node, bool active, int at, int depth)
+    {
+        if (node.Project || Path.GetExtension(node.Path) == ".csproj") tree.Item(Tone.Accent, Icon(node), node.Name, active, Msg.Node, at, depth);
+        else if (node.Folder) tree.Item(Tone.Warn, Icon(node), node.Name, active, Msg.Node, at, depth);
+        else if (Path.GetExtension(node.Path) == ".cs") tree.Item(Tone.Ok, Icon(node), node.Name, active, Msg.Node, at, depth);
+        else tree.Item(Tone.Neutral, Icon(node), node.Name, active, Msg.Node, at, depth);
     }
 
     // Directory.GetFiles(".") gives "./name"; the tree and the tabs show it without the "./".
@@ -137,9 +148,9 @@ static class Studio
         dock.Header("Solution Explorer");
         dock.Bar(tools =>
         {
-            tools.Button("New Project", Msg.Dialog, 1, Kind.Ghost);
-            tools.Button("Collapse", Msg.Collapse, Kind.Ghost);
-            tools.Button("Refresh", Msg.Refresh, Kind.Ghost);
+            tools.Tool("＋ Project", Msg.Dialog, 1);
+            tools.Tool("⊟ Collapse", Msg.Collapse);
+            tools.Tool("↻ Refresh", Msg.Refresh);
         });
         dock.Field("Search Solution Explorer", s.Filter, Msg.Filter);
         dock.Scroll(tree =>
@@ -149,16 +160,16 @@ static class Studio
             {
                 for (int i = 0; i < s.Nodes.Count; i++)
                     if (!s.Nodes[i].Folder && s.Nodes[i].Name.ToLower().Contains(s.Filter.ToLower()))
-                        tree.Item(Icon(s.Nodes[i]) + s.Nodes[i].Name, s.Nodes[i].Path == active, Msg.Node, i, 0);
+                        Row(tree, s.Nodes[i], s.Nodes[i].Path == active, i, 0);
                 return;
             }
-            tree.Item($"▾ Solution '{s.Solution}'", false, Msg.Node, -1, 0);
+            tree.Item(Tone.Accent, "▾ ◆", $"Solution '{s.Solution}'", false, Msg.Node, -1, 0);
             var closed = -1;   // the depth of a closed folder whose children are being passed over
             for (int i = 0; i < s.Nodes.Count; i++)
             {
                 if (closed >= 0 && s.Nodes[i].Depth > closed) continue;
                 closed = s.Nodes[i].Folder && !s.Nodes[i].Open ? s.Nodes[i].Depth : -1;
-                tree.Item(Icon(s.Nodes[i]) + s.Nodes[i].Name, s.Nodes[i].Path == active, Msg.Node, i, s.Nodes[i].Depth);
+                Row(tree, s.Nodes[i], s.Nodes[i].Path == active, i, s.Nodes[i].Depth + 1);
             }
         });
     }
@@ -168,19 +179,25 @@ static class Studio
         dock.Header("Properties");
         if (s.Active < 0)
         {
-            dock.Muted($"  {s.Solution}  Solution Properties");
+            dock.Muted($"   {s.Solution}  Solution Properties");
+            dock.Category("▾ Misc");
             dock.Property("(Name)", s.Solution);
-            dock.Property("Path", s.Root);
+            dock.Property("Path", s.Folder);
             dock.Property("Open files", $"{s.Docs.Count}");
+            dock.Muted(" ");
             return;
         }
-        dock.Muted($"  {Path.GetFileName(s.Docs[s.Active].Path)}  File Properties");
-        dock.Property("(Name)", Path.GetFileName(s.Docs[s.Active].Path));
-        dock.Property("Full Path", s.Docs[s.Active].Path);
-        dock.Property("Language", Language(s.Docs[s.Active].Path));
-        dock.Property("Build Action", Language(s.Docs[s.Active].Path) == "C#" ? "Sangre → Blood" : "None");
+        var path = s.Docs[s.Active].Path;
+        dock.Muted($"   {Path.GetFileName(path)}  File Properties");
+        dock.Category("▾ Advanced");
+        dock.Property("Build Action", Language(path) == "C#" ? "Sangre → Blood" : "None");
+        dock.Property("Language", Language(path));
+        dock.Category("▾ Misc");
+        dock.Property("(Name)", Path.GetFileName(path));
+        dock.Property("Full Path", path);
         dock.Property("Lines", $"{s.Docs[s.Active].Lines.Count}");
         dock.Property("Modified", s.Docs[s.Active].Modified ? "Yes" : "No");
+        dock.Muted(" ");
     }
 
     static void Documents(State s, View main)
@@ -216,7 +233,7 @@ static class Studio
                     rows.Cells(new[] { "✖", s.Problems[i].Text, s.Problems[i].File, s.Problems[i].Line }, new[] { 14, 520, 220 }, Msg.Problem, i);
             });
         }
-        else main.Scroll(154, o => { foreach (var line in s.Output) o.Code(line); });
+        else main.Scroll(154, o => { foreach (var line in s.Output) o.Code("   " + line); });
     }
 
     // The lists that drop from the menu bar. Each title of the bar is 54 wide and the first starts at 78.
@@ -260,9 +277,9 @@ static class Studio
         {
             d.Header("Create a new project");
             d.Muted("   Each project is a folder with a .csproj: Visual Studio and `dotnet build` open it too.");
-            d.Item("C#   Console App        a program that prints, reads and writes files", s.Template == 0, Msg.Template, 0);
-            d.Item("C#   Window App         a native window: state, messages and a drawing method", s.Template == 1, Msg.Template, 1);
-            d.Item("C#   Class Library      methods other programs call", s.Template == 2, Msg.Template, 2);
+            d.Item(Tone.Ok, "C#", "Console App      a program that prints, reads and writes files", s.Template == 0, Msg.Template, 0, 0);
+            d.Item(Tone.Ok, "C#", "Window App       a native window: state, messages and a drawing method", s.Template == 1, Msg.Template, 1, 0);
+            d.Item(Tone.Ok, "C#", "Class Library     methods other programs call", s.Template == 2, Msg.Template, 2, 0);
             d.Field("Project name", s.NewName, Msg.NewName);
             d.Muted($"   Location: {s.NewName}/{s.NewName}.csproj");
             d.Bar(buttons =>
@@ -290,13 +307,14 @@ static class Studio
                 page.Menu(new[] { "File", "Edit", "View", "Build", "Debug", "Help" }, s.Menu, Msg.Menu);
                 page.Bar(bar =>
                 {
-                    bar.Button("New Project", Msg.Dialog, 1, Kind.Ghost);
-                    bar.Button("New File", Msg.New, Kind.Ghost);
-                    bar.Button("Save", Msg.Save, Kind.Ghost);
-                    bar.Button("Save All", Msg.SaveAll, Kind.Ghost);
-                    bar.Muted("  ");
-                    bar.Button("Build", Msg.Build, Kind.Secondary);
-                    bar.Button("▶ Start", Msg.Run);
+                    bar.Tool("＋ New Project", Msg.Dialog, 1);
+                    bar.Tool("New File", Msg.New);
+                    bar.Muted(" │ ");
+                    bar.Tool("Save", Msg.Save);
+                    bar.Tool("Save All", Msg.SaveAll);
+                    bar.Muted(" │ ");
+                    bar.Tool("⚒ Build", Msg.Build);
+                    bar.Tool("▶ Start", Msg.Run, Tone.Ok);
                     bar.Space();
                     bar.Muted(s.Solution);
                 });
@@ -532,7 +550,8 @@ static class Studio
     static State Start()
     {
         var s = new State();
-        s.Solution = Path.GetFileName(Directory.GetCurrentDirectory());
+        s.Folder = Directory.GetCurrentDirectory();
+        s.Solution = Path.GetFileName(s.Folder);
         Load(s.Nodes, -1, s.Root, 0);
         var script = Environment.GetEnvironmentVariable("STUDIO_SCRIPT") ?? "";
         foreach (var step in script.Split(';'))

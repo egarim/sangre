@@ -51,6 +51,7 @@ File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
     ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi ? UiDeps : "")}}}\n"
     : $"Package {{\n    name: \"{pkg}\"\n    ffi: Ffi {{ symbols: [{string.Join(", ", t.Exports.Select(e => $"\"{e}\""))}] }}\n}}\n");
 if (!t.IsExe) File.WriteAllText(Path.Combine(outDir, "Native.g.cs"), t.Bindings.ToString());
+if (!t.IsUi) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
 
 int Blood(params string[] bloodArgs)
 {
@@ -523,8 +524,9 @@ class Translator(Models model, string pkg)
         Blood.AppendLine();
         Line($"priv fn sangre_draw(s: {state}, mut v: ui.View<{msg}>) {{");
         // Layout.Edge: content reaches the window's edges, as a tool with docked panels wants.
+        if (io.Contains(model.GetSymbolInfo(a[4]).Symbol!)) throw new Unsupported(a[4], "a drawing method that reads files, folders or the environment; do that in the update method and keep the result in the state");
         var edge = a.Count > 6;
-        Line($"    let root = v.style(ui.Style {{ pad: ui.Insets.all({(edge ? "0.0" : "24.0")}){(edge ? ", bg: .Some(ui.Color.from_rgb(0x1e1e1eu32, 1.0))" : "")} }})");
+        Line($"    let root = v.style(ui.Style {{ pad: ui.Insets.all({(edge ? "0.0" : "24.0")}){(edge ? ", bg: .Some(ui.Color.from_rgb(0x161618u32, 1.0))" : "")} }})");
         Line($"    v.col(\"root\", ui.Box {{ h: .Fill, gap: {(edge ? "0.0" : "12.0")}, style: root }}) {{ mut v =>");
         Line($"        {Id(draw.Identifier.Text)}(s, mut v)");
         Line("    }");
@@ -564,6 +566,8 @@ class Translator(Models model, string pkg)
         void Text(string style) => Line($"{v}.text({key}, {Str(a[0])}, {v}.style({style}))");
         // A value of one of the face's own enums (Kind, Tone): only the member name crosses over.
         string Member(ExpressionSyntax e) => model.GetSymbolInfo(e).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } f ? f.Name : throw new Unsupported(e, "anything but a named value here, such as Kind.Danger");
+        string C(string hex) => $"ui.Color.from_rgb(0x{hex}u32, 1.0)";
+        string Tone(ExpressionSyntax e) => C(Member(e) switch { "Accent" => "5aa2ff", "Ok" => "4fd38a", "Warn" => "e2b55a", "Danger" => "f0626a", _ => "8d8d98" });
         switch (name)
         {
             case "Label": Line($"{v}.label({Str(a[0])})"); break;
@@ -578,15 +582,31 @@ class Translator(Models model, string pkg)
                 Line($"ui.kit.button(mut {v}, {key}, {Str(a[0])}, ui.kit.ButtonStyle {{ kind: .{Kind(IsInt(2) ? 3 : 2)} }}, .Dark, {Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")})");
                 break;
             case "Item" or "Tab":
-                // A clickable row drawn by hand: text at the left, Visual Studio's blue when selected.
+                // A clickable row drawn by hand. Item(tone, icon, label, ...) gives the icon its own colour.
                 var (rowSt, rowV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
-                var indent = a.Count > 4 ? $"8.0 + 16.0 * {Pt(a[4])}" : name == "Tab" ? "12.0" : "8.0";
-                var idle = name == "Tab" ? "0x2d2d30u32" : "0x252526u32";
-                Line($"let {rowSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: {indent}, top: 4.0, right: 12.0, bottom: 4.0 }}, bg: .Some(ui.Color.from_rgb(if {Expr(a[1])} {{ 0x094771u32 }} else {{ {idle} }}, 1.0)), hover_bg: .Some(ui.Color.from_rgb(if {Expr(a[1])} {{ 0x094771u32 }} else {{ 0x3e3e42u32 }}, 1.0)) }})");
-                Line($"{v}.row({key}, ui.Box {{ {(name == "Tab" ? "w: .Hug, " : "")}style: {rowSt} }}) {{ mut {rowV} =>");
-                Line($"    {rowV}.text(\"t\", {Str(a[0])}, {rowV}.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR))))");
+                var o = a.Count == 7 ? 2 : 0; // where the label sits
+                var picked = Expr(a[o + 1]);
+                var indent = a.Count > o + 4 ? $"10.0 + 14.0 * {Pt(a[o + 4])}" : "12.0";
+                if (name == "Tab")
+                    Line($"let {rowSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 12.0, top: 6.0, right: 12.0, bottom: 6.0 }}, radii: .Some(ui.CornerRadii {{ tl: 6.0, tr: 6.0, br: 0.0, bl: 0.0 }}), bg: if {picked} {{ .Some({C("161618")}) }} else {{ .None }}, hover_bg: .Some({C("2a2a30")}), color: .Some(if {picked} {{ {C("f2f2f5")} }} else {{ {C("9a9aa4")} }}) }})");
+                else
+                    Line($"let {rowSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: {indent}, top: 4.0, right: 12.0, bottom: 4.0 }}, radius: 5.0, bg: if {picked} {{ .Some({C("1f3b5c")}) }} else {{ .None }}, hover_bg: .Some(if {picked} {{ {C("1f3b5c")} }} else {{ {C("26262c")} }}) }})");
+                Line($"{v}.row({key}, ui.Box {{ {(name == "Tab" ? "w: .Hug, " : "")}gap: 7.0, align: .Center, style: {rowSt} }}) {{ mut {rowV} =>");
+                if (o == 2)
+                    Line($"    {rowV}.text(\"i\", {Str(a[1])}, {rowV}.style(ui.Style {{ color: .Some({Tone(a[0])}), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) }}))");
+                Line($"    {rowV}.text(\"t\", {Str(a[o])}, {rowV}.style(ui.Style {{ inherit_hover: true, font: ui.Font.sized(12.5, ui.FACE_REGULAR){(name == "Tab" ? $", color: .Some(if {picked} {{ {C("f2f2f5")} }} else {{ {C("9a9aa4")} }})" : "")} }}))");
                 Line("}");
-                Line($"{v}.on_click({Msg(a[2], $", number: {Expr(a[3])}")})");
+                Line($"{v}.on_click({Msg(a[o + 2], $", number: {Expr(a[o + 3])}")})");
+                break;
+            case "Tool":
+                // A flat toolbar button. Tool(label, msg, Tone.Ok) colours it, as the green of Start.
+                var (toolSt, toolV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
+                var toolTone = a.Count > 2 && !IsInt(2) ? Tone(a[2]) : C("d6d6dc");
+                Line($"let {toolSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(9.0, 5.0), radius: 5.0, hover_bg: .Some({C("2e2e35")}), pressed_bg: .Some({C("38383f")}) }})");
+                Line($"{v}.row({key}, ui.Box {{ w: .Hug, style: {toolSt} }}) {{ mut {toolV} =>");
+                Line($"    {toolV}.text(\"t\", {Str(a[0])}, {toolV}.style(ui.Style {{ color: .Some({toolTone}), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }}))");
+                Line("}");
+                Line($"{v}.on_click({Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")})");
                 break;
             case "Menu":
                 // The row of menu titles (File, Edit, ...). Each title is 54 wide, so the list under title i belongs at
@@ -599,12 +619,12 @@ class Translator(Models model, string pkg)
                     CollectionExpressionSyntax ce => ce.Elements.Select(x => ((ExpressionElementSyntax)x).Expression).ToList(),
                     _ => throw new Unsupported(inv, "Menu without its titles written in place, as new[] { ... }"),
                 };
-                Line($"let {menuSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 78.0, top: 2.0, right: 8.0, bottom: 2.0 }}, bg: .Some(ui.Color.from_rgb(0x2d2d30u32, 1.0)) }})");
+                Line($"let {menuSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 78.0, top: 3.0, right: 8.0, bottom: 1.0 }}, bg: .Some(ui.Color.from_rgb(0x202024u32, 1.0)) }})");
                 Line($"{v}.row({key}, ui.Box {{ gap: 0.0, align: .Center, style: {menuSt} }}) {{ mut {menuV} =>");
                 for (var t = 0; t < titles.Count; t++)
                 {
-                    Line($"    let st{t} = {menuV}.style(ui.Style {{ pad: ui.Insets.xy(0.0, 4.0), bg: .Some(ui.Color.from_rgb(if {Atom(Expr(a[1]))} == {t} {{ 0x1b1b1cu32 }} else {{ 0x2d2d30u32 }}, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x3e3e42u32, 1.0)) }})");
-                    Line($"    {menuV}.col(\"m{t}\", ui.Box {{ w: .Fixed {{ pt: 54.0 }}, align: .Center, style: st{t} }}) {{ mut m => m.text(\"t\", {Str(titles[t])}, m.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR)))) }}");
+                    Line($"    let st{t} = {menuV}.style(ui.Style {{ pad: ui.Insets.xy(0.0, 4.0), radius: 5.0, bg: .Some(ui.Color.from_rgb(if {Atom(Expr(a[1]))} == {t} {{ 0x34343cu32 }} else {{ 0x202024u32 }}, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x2e2e35u32, 1.0)) }})");
+                    Line($"    {menuV}.col(\"m{t}\", ui.Box {{ w: .Fixed {{ pt: 54.0 }}, align: .Center, style: st{t} }}) {{ mut m => m.text(\"t\", {Str(titles[t])}, m.style(ui.Style {{ color: .Some(ui.Color.from_rgb(0xd6d6dcu32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }})) }}");
                     Line($"    {menuV}.on_click({Msg(a[2], $", number: if {Atom(Expr(a[1]))} == {t} {{ -1 }} else {{ {t} }}")})");
                 }
                 Line("}");
@@ -625,7 +645,7 @@ class Translator(Models model, string pkg)
                 Line($"let frame = {popV}.style(ui.Style {{ pad: ui.Insets {{ left: {Pt(a[1])}, top: {Pt(a[2])}, right: 0.0, bottom: 0.0 }} }})");
                 Line($"{popV}.col(\"frame\", ui.Box {{ w: .Fill, h: .Fill, style: frame }}) {{ mut f =>");
                 depth++;
-                Line("let panel = f.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(3.0), bg: .Some(ui.Color.from_rgb(0x1b1b1cu32, 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3f3f46u32, 1.0)), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.5 })");
+                Line("let panel = f.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(5.0), radius: 9.0, bg: .Some(ui.Color.from_rgb(0x26262bu32, 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3a3a42u32, 1.0)), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.55 })");
                 Group(6, $"f.col(\"panel\", ui.Box {{ w: .Fixed {{ pt: {Pt(a[3])} }}, h: .Hug, gap: 0.0, style: panel }})");
                 depth--;
                 Line("}");
@@ -637,7 +657,7 @@ class Translator(Models model, string pkg)
             case "MenuItem":
                 // One row of a menu: what it does at the left, its keys at the right.
                 var (miSt, miV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
-                Line($"let {miSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 24.0, top: 4.0, right: 12.0, bottom: 4.0 }}, hover_bg: .Some(ui.Color.from_rgb(0x3e3e42u32, 1.0)) }})");
+                Line($"let {miSt} = {v}.style(ui.Style {{ pad: ui.Insets {{ left: 12.0, top: 5.0, right: 12.0, bottom: 5.0 }}, radius: 5.0, hover_bg: .Some(ui.Color.from_rgb(0x2563c9u32, 1.0)) }})");
                 Line($"{v}.row({key}, ui.Box {{ gap: 24.0, style: {miSt} }}) {{ mut {miV} =>");
                 Line($"    {miV}.text(\"t\", {Str(a[0])}, {miV}.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR))))");
                 Line($"    {miV}.space()");
@@ -661,32 +681,38 @@ class Translator(Models model, string pkg)
                     : throw new Unsupported(inv, $"the key '{last}' in a Shortcut");
                 Line($"{v}.key({keyIn}, ui.Mods {{ {mods} }}, {Msg(a[1], a.Count > 2 ? $", number: {Expr(a[2])}" : "")})");
                 break;
-            case "Header" or "Status":
+            case "Header" or "Status" or "Category":
                 var (capSt, capV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
-                Line($"let {capSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.from_rgb({(name == "Status" ? "0x007accu32" : "0x2d2d30u32")}, 1.0)) }})");
+                var (capBox, capText) = name switch
+                {
+                    "Status" => ($"pad: ui.Insets.xy(12.0, 4.0), bg: .Some({C("1b62b8")})", $"color: .Some({C("ffffff")}), font: ui.Font.sized(11.5, ui.FACE_REGULAR)"),
+                    "Category" => ($"pad: ui.Insets.xy(12.0, 4.0), bg: .Some({C("202024")})", $"color: .Some({C("c8c8d0")}), font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD)"),
+                    _ => ("pad: ui.Insets { left: 12.0, top: 9.0, right: 12.0, bottom: 5.0 }", $"color: .Some({C("8d8d98")}), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)"),
+                };
+                Line($"let {capSt} = {v}.style(ui.Style {{ {capBox} }})");
                 Line($"{v}.row({key}, ui.Box {{ style: {capSt} }}) {{ mut {capV} =>");
-                Line($"    {capV}.text(\"t\", {Str(a[0])}, {capV}.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(name == "Status" ? "REGULAR" : "SEMIBOLD")}))))");
+                Line($"    {capV}.text(\"t\", {Str(a[0])}, {capV}.style(ui.Style {{ {capText} }}))");
                 Line("}");
                 break;
             case "Property":
                 var (propSt, propV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
-                Line($"let {propSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 3.0), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3f3f46u32, 1.0)) }})");
-                Line($"{v}.row({key}, ui.Box {{ style: {propSt} }}) {{ mut {propV} =>");
-                Line($"    {propV}.col(\"n\", ui.Box {{ w: .Fixed {{ pt: 96.0 }} }}) {{ mut n => n.text(\"t\", {Str(a[0])}, n.style(ui.Style {{ opacity: 0.7, font: ui.Font.sized(12.0, ui.FACE_REGULAR) }})) }}");
-                Line($"    {propV}.text(\"v\", {Str(a[1])}, {propV}.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR))))");
+                Line($"let {propSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(12.0, 4.0), hover_bg: .Some({C("222227")}) }})");
+                Line($"{v}.row({key}, ui.Box {{ gap: 8.0, style: {propSt} }}) {{ mut {propV} =>");
+                Line($"    {propV}.col(\"n\", ui.Box {{ w: .Fixed {{ pt: 96.0 }} }}) {{ mut n => n.text(\"t\", {Str(a[0])}, n.style(ui.Style {{ color: .Some({C("8d8d98")}), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }})) }}");
+                Line($"    {propV}.text(\"v\", {Str(a[1])}, {propV}.style(ui.Style {{ color: .Some({C("e4e4ea")}), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }}))");
                 Line("}");
                 break;
             case "Dock":
                 var dockSt = $"sangre_st{keys++}";
-                Line($"let {dockSt} = {v}.style(ui.Style {{ bg: .Some(ui.Color.from_rgb(0x252526u32, 1.0)) }})");
+                Line($"let {dockSt} = {v}.style(ui.Style {{ bg: .Some(ui.Color.from_rgb(0x1a1a1du32, 1.0)) }})");
                 Group(1, $"{v}.col({key}, ui.Box {{ w: .Fixed {{ pt: {Pt(a[0])} }}, h: .Fill, style: {dockSt} }})");
                 break;
             case "Pane": Group(0, $"{v}.col({key}, ui.Box {{ h: .Fill }})"); break;
             case "Layers": Group(0, $"{v}.stack({key}, ui.Box {{ w: .Fill, h: .Fill }})"); break; // children lie over each other: a page, then its Popups
             case "Bar":
                 var barSt = $"sangre_st{keys++}";
-                Line($"let {barSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.from_rgb(0x2d2d30u32, 1.0)) }})");
-                Group(0, $"{v}.row({key}, ui.Box {{ gap: 8.0, align: .Center, style: {barSt} }})");
+                Line($"let {barSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.from_rgb(0x202024u32, 1.0)) }})");
+                Group(0, $"{v}.row({key}, ui.Box {{ gap: 2.0, align: .Center, style: {barSt} }})");
                 break;
             case "Field": Line($"{v}.field({key}, {Str(a[0])}, {Str(a[1])}, ui.FieldSpec {{}}, |move typed| {Msg(a[2], ", text: typed")})"); break;
             case "Tabs": Line($"ui.kit.tabs(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), .Underline, .Dark, |picked| {Msg(a[2], ", number: picked.to_i32()")})"); break;
@@ -730,7 +756,7 @@ class Translator(Models model, string pkg)
                 var (texts, widths) = (Items(a[0]), Items(a[1]));
                 var (cellSt, cellV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
                 var head = a.Count == 3; // Cells(texts, widths, true) is a header row
-                Line($"let {cellSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 3.0), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3f3f46u32, 1.0)){(head ? ", bg: .Some(ui.Color.from_rgb(0x2d2d30u32, 1.0))" : a.Count > 3 ? ", hover_bg: .Some(ui.Color.from_rgb(0x3e3e42u32, 1.0))" : "")} }})");
+                Line($"let {cellSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(12.0, 4.0){(head ? ", bg: .Some(ui.Color.from_rgb(0x202024u32, 1.0)), color: .Some(ui.Color.from_rgb(0x8d8d98u32, 1.0))" : a.Count > 3 ? ", hover_bg: .Some(ui.Color.from_rgb(0x26262cu32, 1.0))" : "")} }})");
                 Line($"{v}.row({key}, ui.Box {{ gap: 8.0, style: {cellSt} }}) {{ mut {cellV} =>");
                 for (var c = 0; c < texts.Count; c++)
                     Line(c < widths.Count && c < texts.Count - 1

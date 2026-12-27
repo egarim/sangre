@@ -29,6 +29,11 @@ namespace Sangre
         public void Dock(int width, Action<View> body) { }     // a docked side column, square and flush
         public void Pane(Action<View> body) { }                // a flush column that takes the space that is left
         public void Bar(Action<View> body) { }                 // a toolbar strip
+        public void Tool<TMsg>(string label, TMsg msg) where TMsg : Enum { }                 // a flat toolbar button
+        public void Tool<TMsg>(string label, TMsg msg, int number) where TMsg : Enum { }
+        public void Tool<TMsg>(string label, TMsg msg, Tone tone) where TMsg : Enum { }      // in a colour, as the green of Start
+        public void Category(string text) { }                  // a group title inside a property grid
+        public void Item<TMsg>(Tone tone, string icon, string label, bool selected, TMsg msg, int number, int indent) where TMsg : Enum { }   // a tree row with a coloured icon
         public void Layers(Action<View> body) { }              // children lie over each other: the page first, then its Popups
         public void Menu<TMsg>(string[] titles, int open, TMsg msg) where TMsg : Enum { }   // the row of menu titles; a click sends the title's place, or -1 to close
         public void Popup<TMsg>(bool open, int left, int top, int width, TMsg close, int number, Action<View> body) where TMsg : Enum { }   // a panel floating over the window
