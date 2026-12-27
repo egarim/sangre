@@ -127,7 +127,10 @@ static class Tiny
 That is the whole app. No project file, no XAML, no designer. A bigger one: [Counter.cs](sample/Counter.cs).
 
 A window can also have a text field, tabs, a list, scrolling text and side panels, and its code can read files.
-[Browser.cs](sample/Browser.cs) is a file browser in about ninety lines of C#:
+<p align="center"><img src="docs/media/studio.jpg" width="760" alt="Sangre Studio: a solution explorer on the left, the C# of Words.cs beside the Blood that Sangre wrote for it, a Build button and an output pane"></p>
+
+That is [Studio.cs](sample/Studio.cs), the start of Sangre Studio: pick a C# file, press Build, and read the Blood that
+Sangre wrote beside it. It is a hundred lines of C#, built by Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
 
 <p align="center"><img src="docs/media/browser.jpg" width="640" alt="The Sangre browser sample: a file list with a filter field on the left, tabs and the source of Words.cs in a fixed-width font on the right"></p>
 

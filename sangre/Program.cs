@@ -168,6 +168,8 @@ class Translator(Models model, string pkg)
         ["File.AppendAllText"] = "sangre_append_text({0}, {1})?",
         ["File.Exists"] = "std.sys.Fs.exists({0})?",
         ["File.Delete"] = "std.sys.Fs.remove({0})?",
+        ["Directory.GetFiles"] = "sangre_list_files({0})?",
+        ["Shell.Run"] = "sangre_run({0}, {1})?",
         ["Math.Max"] = "std.num.max({0}, {1})",
         ["Math.Min"] = "std.num.min({0}, {1})",
         ["Math.Abs"] = "sangre_abs_{T}({0})",
@@ -303,7 +305,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File", ContainingNamespace.Name: "IO" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } };
 
     public void Run()
     {
@@ -363,6 +365,8 @@ class Translator(Models model, string pkg)
                         depth++; Line($"return {Owned(body.Expression)}"); depth--;
                         Line("}");
                         break;
+                    case FieldDeclarationSyntax constants when constants.Modifiers.Any(SyntaxKind.ConstKeyword):
+                        break; // a const has no place of its own: its value is written wherever it is used
                     default:
                         throw new Unsupported(member, "this kind of class member");
                 }
@@ -454,7 +458,7 @@ class Translator(Models model, string pkg)
             if (!sym.IsStatic && ctor == null) pars = $"{(mutThis.Contains(sym) ? "mut " : "")}this: {owner}{(pars == "" ? "" : ", ")}{pars}";
             if (!sym.IsStatic) name = $"{owner}.{Id(name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {Ty(sym.ReturnType, m)}";
-            var fx = io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError }" : "";
+            var fx = io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError }" : "";
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             // Blood parameters are read-only; C# ones are plain locals. Shadow the ones that get assigned.
@@ -505,7 +509,7 @@ class Translator(Models model, string pkg)
         Line("    }");
         Line("}");
         Blood.AppendLine();
-        Line($"priv fn sangre_on(mut s: {state}, move msg: {msg}, mut _cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs }" : "")} {{");
+        Line($"priv fn sangre_on(mut s: {state}, move msg: {msg}, mut _cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process }" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
         Line(io.Contains(handler) ? $"    try {{ {handle}? }} catch {{ std.sys.IoError {{ .. }} => {{}} }}" : $"    {handle}");
         Line("}");
@@ -532,6 +536,7 @@ class Translator(Models model, string pkg)
             Body(block);
             Line("}");
         }
+        string Pt(ExpressionSyntax size) => model.GetConstantValue(size) is { HasValue: true, Value: int n } ? $"{n}.0" : $"{Atom(Expr(size))}.to_f32()";
         string Kind(int at) => a.Count > at ? Member(a[at]) : "Primary";
         bool IsInt(int at) => a.Count > at && model.GetTypeInfo(a[at]).ConvertedType?.SpecialType == SpecialType.System_Int32;
         void Text(string style) => Line($"{v}.text({key}, {Str(a[0])}, {v}.style({style}))");
@@ -556,13 +561,14 @@ class Translator(Models model, string pkg)
             case "Field": Line($"{v}.field({key}, {Str(a[0])}, {Str(a[1])}, ui.FieldSpec {{}}, |move typed| {Msg(a[2], ", text: typed")})"); break;
             case "Tabs": Line($"ui.kit.tabs(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), .Underline, .Dark, |picked| {Msg(a[2], ", number: picked.to_i32()")})"); break;
             case "Code": Text("ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MONO))"); break;
+            case "Scroll" when a.Count == 2: Group(1, $"{v}.scroll({key}, ui.Box {{ h: .Fixed {{ pt: {Pt(a[0])} }}, gap: 4.0 }})"); break;
             case "Scroll": Group(0, $"{v}.scroll({key}, ui.Box {{ h: .Fill, gap: 4.0 }})"); break;
             case "Split": Group(0, $"{v}.row({key}, ui.Box {{ h: .Fill, gap: 12.0 }})"); break;
             case "Fill": Group(0, $"{v}.col({key}, ui.Box {{ h: .Fill, gap: 8.0 }})"); break;
             case "Panel":
                 var st = $"sangre_st{keys++}";
                 Line($"let {st} = {v}.style(ui.Style {{ bg: .Some(ui.Color.from_rgb(0x1e1e22u32, 1.0)), radius: 8.0, pad: ui.Insets.all(10.0) }})");
-                Group(1, $"{v}.col({key}, ui.Box {{ w: .Fixed {{ pt: {(model.GetConstantValue(a[0]) is { HasValue: true, Value: int w } ? $"{w}.0" : $"{Atom(Expr(a[0]))}.to_f32()")} }}, h: .Fill, gap: 4.0, style: {st} }})");
+                Group(1, $"{v}.col({key}, ui.Box {{ w: .Fixed {{ pt: {Pt(a[0])} }}, h: .Fill, gap: 4.0, style: {st} }})");
                 break;
             case "Card":
                 if (a[2] is not SimpleLambdaExpressionSyntax { Block: { } inside } card) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Card");

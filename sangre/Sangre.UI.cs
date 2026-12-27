@@ -27,7 +27,8 @@ namespace Sangre
         public void Field<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }   // typing sends msg with value.Text
         public void Tabs<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }   // a click sends msg with value.Number
         public void Code(string text) { }   // text in a fixed-width font
-        public void Scroll(Action<View> body) { }   // its content scrolls; takes the space that is left
+        public void Scroll(Action<View> body) { }
+        public void Scroll(int height, Action<View> body) { }   // the same, with a fixed height   // its content scrolls; takes the space that is left
         public void Panel(int width, Action<View> body) { }   // a side column of fixed width
         public void Split(Action<View> body) { }   // a row as tall as the window: panels and a Fill side by side
         public void Fill(Action<View> body) { }    // a column that takes the space that is left
@@ -36,6 +37,21 @@ namespace Sangre
         public void Row(Action<View> body) { }
         public void Column(Action<View> body) { }
         public void Space() { }
+    }
+
+    // Runs a program and waits for it. The answer is everything it printed.
+    public static class Shell
+    {
+        public static string Run(string program, string[] args)
+        {
+            var info = new System.Diagnostics.ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in args) info.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(info)!;
+            var err = p.StandardError.ReadToEndAsync();
+            var text = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            return text + err.Result;
+        }
     }
 
     public delegate void Update<TState, TMsg>(ref TState state, TMsg msg);
