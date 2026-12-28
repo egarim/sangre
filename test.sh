@@ -49,6 +49,12 @@ dotnet run sample/Shapes.cs > out/shapes/dotnet.txt
 ./out/shapes/shapes > out/shapes/native.txt
 diff out/shapes/dotnet.txt out/shapes/native.txt && echo "same output ($(wc -l < out/shapes/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Queries.cs (LINQ), native output vs .NET output"
+./sangre.sh build sample/Queries.cs
+dotnet run sample/Queries.cs > out/queries/dotnet.txt
+./out/queries/queries > out/queries/native.txt
+diff out/queries/dotnet.txt out/queries/native.txt && echo "same output ($(wc -l < out/queries/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

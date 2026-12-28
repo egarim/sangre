@@ -331,7 +331,7 @@ class Translator(Models model, string pkg)
     static readonly string[] KnownExceptions = ["System.Exception", "System.InvalidOperationException", "System.ArgumentException", "System.ArgumentNullException",
         "System.ArgumentOutOfRangeException", "System.FormatException", "System.OverflowException", "System.NotSupportedException", "System.NotImplementedException",
         "System.IndexOutOfRangeException", "System.DivideByZeroException", "System.IO.IOException", "System.IO.FileNotFoundException", "System.Collections.Generic.KeyNotFoundException"];
-    static readonly HashSet<string> ThrowingBridge = ["Int32.Parse"];
+    static readonly HashSet<string> ThrowingBridge = ["Int32.Parse", "Enumerable.First", "Enumerable.Max", "Enumerable.Min"];
     readonly Dictionary<ISymbol, (string Kind, string Message)> caught = new(SymbolEqualityComparer.Default);
     readonly Stack<(string Kind, string Message)> catching = new();
     int tryIds;
@@ -601,7 +601,7 @@ class Translator(Models model, string pkg)
                     case PropertyDeclarationSyntax { ExpressionBody: { } body } p when IsComputed(sym):
                         Blood.AppendLine();
                         Line($"priv fn {TypeName(type)}.{Fn(sym!)}(this: {TypeName(type)}) -> {Ty(((IPropertySymbol)sym!).Type, p)} {{");
-                        depth++; Line($"return {Owned(body.Expression)}"); depth--;
+                        depth++; Queries(body.Expression); Line($"return {Owned(body.Expression)}"); depth--;
                         Line("}");
                         break;
                     case FieldDeclarationSyntax constants when constants.Modifiers.Any(SyntaxKind.ConstKeyword):
@@ -885,7 +885,11 @@ class Translator(Models model, string pkg)
             else Line($"let this: {owner} = {Literal(sym.ContainingType, [])}");
         }
         if (m.Body != null) foreach (var s in m.Body.Statements) Stmt(s);
-        else Line(sym.ReturnsVoid || ctor != null ? Effect(m.ExpressionBody!.Expression) : $"return {Stored(m.ExpressionBody!.Expression, returnsOpt)}");
+        else
+        {
+            Queries(m.ExpressionBody!.Expression);
+            Line(sym.ReturnsVoid || ctor != null ? Effect(m.ExpressionBody!.Expression) : $"return {Stored(m.ExpressionBody!.Expression, returnsOpt)}");
+        }
         if (ctor != null) Line("return this");
         if (isMain && throws.Contains(sym))
         {
@@ -1233,6 +1237,15 @@ class Translator(Models model, string pkg)
 
     void Stmt(StatementSyntax s)
     {
+        switch (s) // the queries this statement is sure to run, as loops in front of it
+        {
+            case ExpressionStatementSyntax x: Queries(x.Expression); break;
+            case LocalDeclarationStatementSyntax d0: foreach (var v in d0.Declaration.Variables) Queries(v.Initializer?.Value); break;
+            case ReturnStatementSyntax r0: Queries(r0.Expression); break;
+            case ThrowStatementSyntax t0: Queries(t0.Expression); break;
+            case IfStatementSyntax { Parent: not ElseClauseSyntax } i0: Queries(i0.Condition); break;
+            case ForEachStatementSyntax f0: Queries(f0.Expression); break;
+        }
         switch (s)
         {
             case BlockSyntax b:
@@ -1286,10 +1299,12 @@ class Translator(Models model, string pkg)
                 Line("}");
                 break;
             case ForEachStatementSyntax fe:
-                if (model.GetTypeInfo(fe.Expression).Type is var over && !IsSeq(over) && !IsDict(over) && !IsDictPart(over)) throw new Unsupported(fe, "foreach over anything but an array, a List or a Dictionary");
+                var queried = hoisted.ContainsKey(Unparen(fe.Expression));
+                if (model.GetTypeInfo(fe.Expression).Type is var over && !queried && !IsSeq(over) && !IsDict(over) && !IsDictPart(over)) throw new Unsupported(fe, "foreach over anything but an array, a List or a Dictionary");
                 var fk = LoopKey();
                 var item = model.GetDeclaredSymbol(fe);
                 var edits = fe.Statement.DescendantNodesAndSelf().SelectMany(Touched).Any(r => Same2(r.Var, item));
+                if (edits && queried && IsObj(((ILocalSymbol)item!).Type)) throw new Unsupported(fe, "changing the objects a query gives (loop over the list itself and test inside)");
                 Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{Expr(fe.Expression)}{(IsDict(over) ? ".entries()" : "")} {{");
                 Tick(fk); loops.Push(null); Body(fe.Statement); loops.Pop(); Untick(fk);
                 Line("}");
@@ -1491,7 +1506,7 @@ class Translator(Models model, string pkg)
     bool IsOpt(ExpressionSyntax e)
     {
         var u = Unparen(e);
-        if (hoisted.ContainsKey(u)) return false;
+        if (hoisted.ContainsKey(u)) return hoistedOpt.Contains(u);
         return u switch
         {
             LiteralExpressionSyntax => IsNull(u),
@@ -1508,6 +1523,7 @@ class Translator(Models model, string pkg)
     string OptOf(ExpressionSyntax e)
     {
         var u = Unparen(e);
+        if (hoistedOpt.Contains(u)) return hoisted[u];
         switch (u)
         {
             case LiteralExpressionSyntax when IsNull(u): return ".None";
@@ -1528,6 +1544,194 @@ class Translator(Models model, string pkg)
 
     string Unwrap(string option, ITypeSymbol type, SyntaxNode at) =>
         $"(match {option} {{ .Some(sangre_v) => sangre_v, .None => {{ assert false; {Zero(Bare(type), at)}{(Bare(type).SpecialType is >= SpecialType.System_SByte and <= SpecialType.System_Double ? Ty(Bare(type), at) : "")} }} }})";
+
+    // ---- LINQ. Blood has no lambdas to hand to a library, so a query becomes a loop written just before the
+    // statement that uses it; the statement then reads the loop's result. C# runs a query when it is read, this
+    // runs it where it is written: the same thing unless the list changes in between.
+    static readonly HashSet<string> LinqOps = ["Where", "Select", "ToList", "ToArray", "Any", "All", "Count", "First", "FirstOrDefault",
+        "Sum", "Max", "Min", "OrderBy", "OrderByDescending", "Take", "Skip", "Distinct"];
+    readonly HashSet<SyntaxNode> hoistedOpt = [];
+    bool IsLinq(SyntaxNode n) => n is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax } inv
+        && model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType.Name: "Enumerable" } m && LinqOps.Contains(m.Name);
+    static string OpName(InvocationExpressionSyntax stage) => ((MemberAccessExpressionSyntax)stage.Expression).Name.Identifier.Text;
+    static ITypeSymbol SeqElem(ITypeSymbol t) => t is IArrayTypeSymbol a ? a.ElementType : ((INamedTypeSymbol)t).TypeArguments[0];
+
+    // Writes the loops for every query in `root` that is sure to run. One behind `&&`, `||`, `??` or `?:` is left
+    // alone, and Expr then stops with the line: running it early could fail where C# would never have run it.
+    void Queries(ExpressionSyntax? root)
+    {
+        if (root == null) return;
+        foreach (var q in root.DescendantNodesAndSelf(n => n is not AnonymousFunctionExpressionSyntax && !IsLinq(n)).Where(IsLinq).ToList())
+        {
+            var sure = true;
+            for (SyntaxNode at = q; at != root && sure; at = at.Parent!)
+                sure = at.Parent switch
+                {
+                    BinaryExpressionSyntax { OperatorToken.Text: "&&" or "||" or "??" } b => b.Left == at,
+                    ConditionalExpressionSyntax c => c.Condition == at,
+                    _ => true,
+                };
+            if (sure) Query((InvocationExpressionSyntax)q);
+        }
+    }
+
+    void Query(InvocationExpressionSyntax top)
+    {
+        var stages = new List<InvocationExpressionSyntax>();
+        ExpressionSyntax src = top;
+        while (IsLinq(src)) { stages.Insert(0, (InvocationExpressionSyntax)src); src = ((MemberAccessExpressionSyntax)((InvocationExpressionSyntax)src).Expression).Expression; }
+        Queries(src);
+        if (!IsSeq(model.GetTypeInfo(src).Type)) throw new Unsupported(src, "a query over anything but an array or a List");
+        var source = Expr(src);
+        var type = SeqElem(model.GetTypeInfo(src).Type!);
+
+        ExpressionSyntax Bind(InvocationExpressionSyntax stage, string cur)
+        {
+            var arg = stage.ArgumentList.Arguments[0].Expression;
+            var (par, body) = arg switch
+            {
+                SimpleLambdaExpressionSyntax { ExpressionBody: { } b } l => (l.Parameter, b),
+                ParenthesizedLambdaExpressionSyntax { ExpressionBody: { } b, ParameterList.Parameters: [var one] } => (one, b),
+                _ => throw new Unsupported(arg, "anything but `x => expression` in a query"),
+            };
+            aliases[model.GetDeclaredSymbol(par)!] = cur;
+            Queries(body);
+            return body;
+        }
+        // An element on its way into a result. A string is copied; an object would be a second reference.
+        string Copy(string cur, ITypeSymbol t, bool looped) =>
+            IsString(t) ? $"{cur}.clone()"
+            : IsObj(t) || IsSeq(t) || IsDict(t)
+                ? looped ? $"{cur}.clone()" : throw new Unsupported(top, "a query that keeps objects that also stay in their list (an object has one owner for now; loop over the query with foreach, or select values)")
+                : cur;
+        string Noun(ITypeSymbol t) => TyDecl(t, top);
+
+        for (var at = 0; at < stages.Count;)
+        {
+            var sort = stages.FindIndex(at, x => OpName(x) is "OrderBy" or "OrderByDescending");
+            var last = sort < 0 ? stages.Count - 1 : sort;
+            var id = hoists++;
+            var acc = $"sangre_q{id}";
+            var cur = $"sangre_e{id}";
+            var before = new List<string>();
+            var after = new List<string>();
+            var mark = Blood.Length;
+            var indent = new string(' ', depth * 4);
+            // Only a foreach reads objects out of a query without keeping them.
+            var looped = top.Parent is ForEachStatementSyntax
+                // ...and `list.First(...).Name` only reads one member of what it found.
+                || top.Parent is MemberAccessExpressionSyntax read && model.GetSymbolInfo(read).Symbol is IFieldSymbol or IPropertySymbol
+                    && read.Parent is not (AssignmentExpressionSyntax or PostfixUnaryExpressionSyntax or PrefixUnaryExpressionSyntax);
+            Line($"for {cur} in {source} {{");
+            depth++;
+            for (var k = at; k <= last; k++)
+            {
+                var stage = stages[k];
+                var op = OpName(stage);
+                var args = stage.ArgumentList.Arguments;
+                var result = ((IMethodSymbol)model.GetSymbolInfo(stage).Symbol!).ReturnType;
+                var filtered = args.Count > 0 && op is "Any" or "Count" or "First" or "FirstOrDefault";
+                if (op is "Where" || filtered) Line($"if !({Expr(Bind(stage, cur))}) {{ continue }}");
+                switch (op)
+                {
+                    case "Where":
+                        break;
+                    case "Select":
+                        var made = Bind(stage, cur);
+                        type = SeqElem(result);
+                        Line($"let sangre_s{id}_{k}: {Noun(type)} = {Owned(made)}");
+                        cur = $"sangre_s{id}_{k}";
+                        break;
+                    case "Take":
+                        before.Add($"let sangre_n{id}_{k}: i32 = 0");
+                        Line($"if sangre_n{id}_{k} >= {Atom(Expr(args[0].Expression))} {{ break }}");
+                        Line($"sangre_n{id}_{k} += 1");
+                        break;
+                    case "Skip":
+                        before.Add($"let sangre_n{id}_{k}: i32 = 0");
+                        Line($"if sangre_n{id}_{k} < {Atom(Expr(args[0].Expression))} {{ sangre_n{id}_{k} += 1; continue }}");
+                        break;
+                    case "Distinct":
+                        if (IsObj(type) || IsSeq(type) || IsDict(type)) throw new Unsupported(stage, "Distinct over objects");
+                        before.Add($"let sangre_d{id}_{k}: Vec<{Noun(type)}> = []");
+                        Line($"if sangre_d{id}_{k}.contains({cur}) {{ continue }}");
+                        Line($"sangre_d{id}_{k}.push({Copy(cur, type, false)})");
+                        break;
+                    case "Any":
+                        before.Add($"let {acc}: bool = false");
+                        Line($"{acc} = true");
+                        Line("break");
+                        break;
+                    case "All":
+                        before.Add($"let {acc}: bool = true");
+                        Line($"if !({Expr(Bind(stage, cur))}) {{ {acc} = false; break }}");
+                        break;
+                    case "Count":
+                        before.Add($"let {acc}: i32 = 0");
+                        Line($"{acc} += 1");
+                        break;
+                    case "First":
+                    case "FirstOrDefault":
+                        var maybe = op == "FirstOrDefault" && IsNullableType(result);
+                        before.Add(maybe ? $"let {acc}: Option<{Noun(type)}> = .None" : $"let {acc}: {Noun(type)} = {Zero(type, top)}");
+                        if (maybe) hoistedOpt.Add(top);
+                        Line($"{acc} = {(maybe ? $".Some({Copy(cur, type, false)})" : Copy(cur, type, looped))}");
+                        if (op == "First")
+                        {
+                            before.Add($"let sangre_f{id}: bool = false");
+                            Line($"sangre_f{id} = true");
+                            after.Add($"if !sangre_f{id} {{ fail SangreError {{ kind: \"InvalidOperationException\", message: \"{(args.Count > 0 ? "Sequence contains no matching element" : "Sequence contains no elements")}\" }} }}");
+                        }
+                        Line("break");
+                        break;
+                    case "Sum":
+                    case "Max":
+                    case "Min":
+                        if (result.SpecialType is not (>= SpecialType.System_SByte and <= SpecialType.System_Double)) throw new Unsupported(stage, $"{op} over anything but numbers");
+                        var value = args.Count > 0 ? Atom(Expr(Bind(stage, cur))) : cur;
+                        before.Add($"let {acc}: {Noun(result)} = {Zero(result, top)}");
+                        if (op == "Sum") { Line($"{acc} += {value}"); break; }
+                        before.Add($"let sangre_f{id}: bool = false");
+                        Line($"if !sangre_f{id} || {value} {(op == "Max" ? ">" : "<")} {acc} {{ {acc} = {value} }}");
+                        Line($"sangre_f{id} = true");
+                        after.Add($"if !sangre_f{id} {{ fail SangreError {{ kind: \"InvalidOperationException\", message: \"Sequence contains no elements\" }} }}");
+                        break;
+                    case "OrderBy":
+                    case "OrderByDescending":
+                        // ponytail: sorted by putting each element in its place, n*n/4 steps; a merge sort when lists get long.
+                        var key = Bind(stage, cur);
+                        var keyType = model.GetTypeInfo(key).Type!;
+                        if (!IsString(keyType) && keyType.SpecialType is not (>= SpecialType.System_Char and <= SpecialType.System_Double)) throw new Unsupported(stage, "ordering by anything but a number or a string");
+                        before.Add($"let {acc}: Vec<{Noun(type)}> = []");
+                        before.Add($"let sangre_k{id}: Vec<{Noun(keyType)}> = []");
+                        Line($"let sangre_key: {Noun(keyType)} = {Owned(key)}");
+                        Line($"let sangre_p: u64 = sangre_k{id}.len()");
+                        Line($"while sangre_p > 0 {{");
+                        Line($"    if !(sangre_k{id}[sangre_p - 1] {(op == "OrderBy" ? ">" : "<")} sangre_key) {{ break }}");
+                        Line($"    sangre_p -= 1");
+                        Line("}");
+                        Line($"sangre_insert(mut sangre_k{id}, sangre_p, {(IsString(keyType) ? "sangre_key.clone()" : "sangre_key")})");
+                        Line($"sangre_insert(mut {acc}, sangre_p, {Copy(cur, type, looped)})");
+                        break;
+                    default: // ToList, ToArray
+                        break;
+                }
+            }
+            // A query that ends in Where, Select, Take, Skip, Distinct, ToList or ToArray is the list of what came through.
+            if (OpName(stages[last]) is "Where" or "Select" or "Take" or "Skip" or "Distinct" or "ToList" or "ToArray")
+            {
+                before.Add($"let {acc}: Vec<{Noun(type)}> = []");
+                Line($"{acc}.push({Copy(cur, type, looped)})");
+            }
+            depth--;
+            Line("}");
+            foreach (var line in after) Line(line);
+            Blood.Insert(mark, string.Concat(before.Select(line => $"{indent}{line}\n")));
+            source = acc;
+            at = last + 1;
+            if (at == stages.Count) hoisted[top] = acc;
+        }
+    }
 
     // A value on its way into a place: Option places take null and Options as they are, and wrap the rest.
     string Stored(ExpressionSyntax e, bool opt)
@@ -1673,7 +1877,7 @@ class Translator(Models model, string pkg)
     {
         var info = model.GetTypeInfo(e);
         var bare = Unparen(e);
-        if (hoisted.TryGetValue(bare, out var taken)) return taken;
+        if (hoisted.TryGetValue(bare, out var taken) && !hoistedOpt.Contains(bare)) return taken;
         if (IsNull(bare)) throw new Unsupported(e, "null here (only something declared with ?, such as `string? name`, can be null)");
         if (IsOpt(bare))
         {
@@ -1732,12 +1936,12 @@ class Translator(Models model, string pkg)
                 _ => throw new Unsupported(c, "format or alignment in string interpolation"),
             }));
         if (e is BinaryExpressionSyntax { OperatorToken.Text: "+" } cat && IsString(type)) return Parts(cat.Left) + Parts(cat.Right);
-        if (hoisted.ContainsKey(e)) return $"${{{Expr(e)}}}";
+        if (hoisted.ContainsKey(e) && !IsLinq(e)) return $"${{{Expr(e)}}}";
         if (IsOpt(e)) // null prints as nothing
             return type != null && Bare(type).SpecialType is SpecialType.System_String or SpecialType.System_Int32 or SpecialType.System_Int64
                 ? $"${{match {OptOf(e)} {{ .Some(sangre_v) => \"${{sangre_v}}\", .None => \"\" }}}}"
                 : throw new Unsupported(e, "a value that may be null in a string, unless it is a string or a whole number");
-        var value = Core(e); // no implicit conversion: C# boxes the value here, Blood formats it directly
+        var value = hoisted.TryGetValue(e, out var asked) ? asked : Core(e); // no implicit conversion: C# boxes the value here, Blood formats it directly
         return type?.SpecialType switch
         {
             SpecialType.System_Boolean => $"${{if {value} {{ \"True\" }} else {{ \"False\" }}}}",
@@ -1799,6 +2003,8 @@ class Translator(Models model, string pkg)
                 return $"{Atom(OptOf(has.Expression))}.is_some()";
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Value" } val when IsOpt(val.Expression) && model.GetTypeInfo(val.Expression).Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }:
                 return Unwrap(OptOf(val.Expression), model.GetTypeInfo(val).Type!, val);
+            case InvocationExpressionSyntax query when IsLinq(query):
+                throw new Unsupported(e, "a query in this place (give its result a name first: `var found = list.Where(...).ToList();`)");
             case IdentifierNameSyntax ex when model.GetSymbolInfo(ex).Symbol is ILocalSymbol exLocal && caught.ContainsKey(exLocal):
                 throw new Unsupported(e, "a caught exception used for anything but .Message or `throw`");
             case BinaryExpressionSyntax { OperatorToken.Text: "??", Left: InvocationExpressionSyntax env } orElse

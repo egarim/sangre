@@ -156,6 +156,11 @@ Only numbers and `bool` can cross between .NET and the library for now.
   and a cast `(Circle)x`. Classes joined by a base class or an interface become one Blood struct that carries the
   fields of all of them, so two of them cannot have a field of the same name with different types. Not there:
   virtual properties, `as`, generic classes in a hierarchy. A wrong cast is not checked. See [Shapes.cs](../sample/Shapes.cs).
+- LINQ over arrays and lists: `Where`, `Select`, `Any`, `All`, `Count`, `First`, `FirstOrDefault`, `Sum`, `Max`, `Min`,
+  `OrderBy`, `OrderByDescending`, `Take`, `Skip`, `Distinct`, `ToList`, `ToArray`, with `x => expression`. A query
+  becomes a loop written before the statement that uses it, so it runs where it is written. A query behind `&&`,
+  `||`, `??` or `?:`, or in a loop condition, is refused: give its result a name first. A query result of objects
+  can be looped over with `foreach` or read (`First(...).Name`), not kept in a list. See [Queries.cs](../sample/Queries.cs).
 - `null`: a local, field, parameter or result declared with `?` (`string?`, `int?`, `Customer?`) can be null.
   `x == null`, `x is null`, `x is not null`, `x ?? other`, `x ??= value`, `x?.Field`, `text?.Length`, `x!`,
   `.HasValue` and `.Value` work. A null prints as nothing in a string. Using a null where a value is needed stops

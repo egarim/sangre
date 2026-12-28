@@ -28,6 +28,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 9b | Sangre Studio, first version ([Studio.cs](../sample/Studio.cs)): file list, C# beside the generated Blood, Build, output. Read-only. |
 | 9c | Editing in Sangre Studio: an `Editor` control, Save, and Build that saves first. |
 | 9e | A second name for an object (`var doc = s.Docs[i]`), with the unsafe cases refused. Output compared with .NET ([Names.cs](../sample/Names.cs)). |
+| 9j | LINQ: Where, Select, Any, All, Count, First, Sum, Max, Min, OrderBy, Take, Skip, Distinct, ToList. Output compared with .NET ([Queries.cs](../sample/Queries.cs)). |
 | 9i | Inheritance and interfaces: base classes, abstract and virtual methods, overrides, base calls, interfaces, `is`. Output compared with .NET ([Shapes.cs](../sample/Shapes.cs)). |
 | 9h | `null`: nullable strings, numbers and objects as Blood's `Option`, with `??`, `?.`, `??=` and the null tests. Output compared with .NET ([Nulls.cs](../sample/Nulls.cs)). |
 | 9g | Exceptions: throw, try/catch/finally, typed catches, own exception classes, the .NET message and exit code when uncaught. Output compared with .NET ([Exceptions.cs](../sample/Exceptions.cs)). |
