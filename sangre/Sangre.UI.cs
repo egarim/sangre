@@ -83,6 +83,10 @@ namespace Sangre
         public void Card(string title, string subtitle, Action<View> body) { }
         public void Switch<TMsg>(string label, bool on, TMsg msg) where TMsg : Enum { }
         public void Checkbox<TMsg>(string label, bool on, TMsg msg) where TMsg : Enum { }
+        // With a number, for controls drawn in a loop: the message says which one it was.
+        public void Checkbox<TMsg>(string label, bool on, TMsg msg, int number) where TMsg : Enum { }
+        public void Field<TMsg>(string label, string text, TMsg msg, int number) where TMsg : Enum { }
+        public void Select<TMsg>(string placeholder, string[] options, int selected, bool open, TMsg toggle, TMsg pick, int number) where TMsg : Enum { }   // `toggle` carries it in value.Number, `pick` in value.Change
         public void Radio<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }                  // one of several, one under the other; a click sends value.Number
         public void Segments<TMsg>(string[] labels, int selected, int width, TMsg msg) where TMsg : Enum { }    // one of several, side by side in one strip
         public void Select<TMsg>(string placeholder, string[] options, int selected, bool open, TMsg toggle, TMsg pick) where TMsg : Enum { }   // a dropdown: `toggle` opens and closes it, `pick` carries value.Number; -1 is nothing chosen
