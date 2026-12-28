@@ -100,7 +100,7 @@ dotnet run sample/Order.cs > out/order/dotnet.txt
 ./out/order/order > out/order/native.txt
 diff out/order/dotnet.txt out/order/native.txt && echo "same output ($(wc -l < out/order/native.txt | tr -d ' ') lines)"
 
-echo "== program: sample/Gaps.cs (initializers after constructors, tuples, HashSet), native output vs .NET output"
+echo "== program: sample/Gaps.cs (initializers after constructors, tuples, HashSet, virtual generic methods), native output vs .NET output"
 ./sangre.sh build sample/Gaps.cs
 dotnet run sample/Gaps.cs > out/gaps/dotnet.txt
 ./out/gaps/gaps > out/gaps/native.txt
