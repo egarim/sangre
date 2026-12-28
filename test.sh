@@ -82,6 +82,12 @@ dotnet run sample/Shared.cs > out/shared/dotnet.txt
 ./out/shared/shared > out/shared/native.txt
 diff out/shared/dotnet.txt out/shared/native.txt && echo "same output ($(wc -l < out/shared/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Free.cs (shared objects are freed), native output vs .NET output"
+./sangre.sh build sample/Free.cs
+dotnet run sample/Free.cs > out/free/dotnet.txt
+./out/free/free > out/free/native.txt
+diff out/free/dotnet.txt out/free/native.txt && echo "same output ($(wc -l < out/free/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

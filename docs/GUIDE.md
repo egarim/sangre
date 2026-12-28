@@ -225,9 +225,17 @@ Anything else stops the build with the file and the line.
   place in that list. You write nothing for it: Sangre sees the second reference and builds that class this way.
   `==` between two such objects asks if they are the same object, as in C#. See [Shared.cs](../sample/Shared.cs).
   Classes that never get a second reference stay plain values, which is faster.
-- Not there for shared objects: a class with a base class or an interface, window programs, libraries. Nothing is
-  ever taken out of the heap, so a program that makes objects for hours grows. A list or a dictionary itself still
-  has one owner (`box.Items = items;` then `items.Add(1);` is refused with the line): only objects are shared.
+- Shared objects also work with base classes, interfaces and virtual methods, in window programs (the state can be
+  a class and hold them, see [Team.cs](../sample/Team.cs)) and in libraries (each public function starts with a
+  heap of its own, gone when it returns).
+- Shared objects are freed. At the end of each loop round in `Main`, and after each message of a window, the
+  objects no variable reaches any more are blanked and their places used again; it runs when as many objects were
+  made as were alive the last time. [Free.cs](../sample/Free.cs) makes three million objects in two megabytes.
+  Limits: a long loop inside another method frees nothing until control is back in a loop of `Main`; a loop inside
+  a `foreach` over anything but a plain variable does not free; a program that keeps shared objects in a `Func`, a
+  tuple, a `HashSet` or as dictionary keys is not collected at all (it only grows, as before).
+- A list or a dictionary itself still has one owner (`box.Items = items;` then `items.Add(1);` is refused with the
+  line): only objects are shared. A drawing method of a window may read shared objects, not make or change them.
   A field of such a class declared without `?` and never set reads as a blank object, where C# would throw.
 - A field declared without `?` is never null: an object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.

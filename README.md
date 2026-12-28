@@ -186,7 +186,7 @@ sangre app MyApp --name "My App"      # a window program as a macOS .app
 ## What it cannot do yet
 
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
-- **Classes.** Fields, properties, one constructor, methods, generic classes, objects inside objects and in lists work.
+- **Classes.** Fields, properties, one constructor, methods, generic classes and methods, shared objects (freed when nothing reaches them), objects inside objects and in lists work.
   `null` works for anything declared with `?`, and so do base classes, virtual methods and interfaces.
   One object in two lists or fields works too (linked lists, trees, object graphs): Sangre keeps such a class in a heap of its own.
   That heap only grows, and it is not there yet for classes with a base class, window programs and libraries.

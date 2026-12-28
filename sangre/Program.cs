@@ -246,6 +246,7 @@ class Models(CSharpCompilation comp, List<SyntaxTree> trees)
     public string Files => string.Join(", ", trees.Select(t => Path.GetFileName(t.FilePath)));
     public bool Has(SyntaxTree t) => models.ContainsKey(t);
     public INamedTypeSymbol? Type(string fullName) => comp.GetTypeByMetadataName(fullName);
+    public SemanticModel SemanticFor(SyntaxNode n) => models[n.SyntaxTree];
     public SymbolInfo GetSymbolInfo(SyntaxNode n) => models[n.SyntaxTree].GetSymbolInfo(n);
     // Inside a generic class the translator reads T as the type it is being written for.
     public Func<ITypeSymbol?, ITypeSymbol?> Real = t => t;
@@ -908,9 +909,17 @@ class Translator(Models model, string pkg)
         }
         if (SharedNames.Count > 0)
         {
+            var sweep = Sweep(all[0]);
             Blood.AppendLine().AppendLine("pub struct SangreHeap {");
             foreach (var name in SharedNames.Order()) Blood.AppendLine($"    {name}: Vec<{name}> = Vec.new<{name}>()");
+            if (collects)
+            {
+                foreach (var name in SharedNames.Order())
+                    Blood.AppendLine($"    sangre_todo_{name}: Vec<u64> = Vec.new<u64>()\n    sangre_live_{name}: Vec<bool> = Vec.new<bool>()\n    sangre_free_{name}: Vec<u64> = Vec.new<u64>()\n    sangre_nfree_{name}: u64 = 0");
+                Blood.AppendLine("    sangre_made: u64 = 0\n    sangre_limit: u64 = 1000");
+            }
             Blood.AppendLine("}");
+            Blood.Append(sweep);
         }
         Dispatchers();
         var seen = new HashSet<string>();
@@ -1207,6 +1216,7 @@ class Translator(Models model, string pkg)
         structThis = ctor != null;
         var name = ctor != null ? "create" : sym.Name + Gen(sym);
         var isMain = sym.Name == "Main" && sym.IsStatic && ctor == null;
+        inMain = isMain;
         if (isMain && OnlyMain != null && sym.ContainingType.Name != OnlyMain) return;
         var exported = !IsExe && sym.IsStatic && ctor == null && sym.DeclaredAccessibility == Accessibility.Public;
         if (isMain && !sym.ReturnsVoid) throw new Unsupported(m, "a Main that returns a value");
@@ -1350,6 +1360,14 @@ class Translator(Models model, string pkg)
         }
         // An exception that leaves the handler is dropped too. ponytail: show it somewhere once the kit has a place for it.
         Line(Fails(handler) ? $"    try {{ {handle}? }} catch {{ {(io.Contains(handler) ? "std.sys.IoError { .. } => {}" : "")}{(io.Contains(handler) && throws.Contains(handler) ? ", " : "")}{(throws.Contains(handler) ? "SangreError { .. } => {}" : "")} }}" : $"    {handle}");
+        // After each message nothing but the state holds objects: what the state does not reach is freed.
+        if (collects && Reach("sangre_app.state", stateType, false, "sangre_app.heap", "        ", new HashSet<ISymbol>(SymbolEqualityComparer.Default), m) is { } roots)
+        {
+            Line("    if sangre_app.heap.sangre_made >= sangre_app.heap.sangre_limit {");
+            Blood.Append(roots);
+            Line("        sangre_sweep(mut sangre_app.heap)");
+            Line("    }");
+        }
         Line("}");
         Blood.AppendLine();
         Line($"pub fn main() -> u8{FailsRow(io.Count > 0, throws.Count > 0)} {{");
@@ -1747,7 +1765,7 @@ class Translator(Models model, string pkg)
             case WhileStatementSyntax w:
                 var wk = LoopKey();
                 Line($"while {Expr(w.Condition)} {{");
-                Tick(wk); loops.Push(null); Body(w.Statement); loops.Pop(); Untick(wk);
+                Tick(wk); loops.Push(null); Body(w.Statement); Collect(w, w.Statement); loops.Pop(); Untick(wk);
                 Line("}");
                 break;
             case ForEachStatementSyntax fe:
@@ -1765,7 +1783,7 @@ class Translator(Models model, string pkg)
                     overText = $"sangre_a{hoists++}";
                 }
                 Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{overText}{(IsDict(over) ? ".entries()" : "")} {{");
-                Tick(fk); loops.Push(null); Body(fe.Statement); loops.Pop(); Untick(fk);
+                Tick(fk); loops.Push(null); Body(fe.Statement); Collect(fe, fe.Statement); loops.Pop(); Untick(fk);
                 Line("}");
                 break;
             case ForStatementSyntax f:
@@ -1774,7 +1792,7 @@ class Translator(Models model, string pkg)
                 foreach (var init in f.Initializers) Line(Effect(init));
                 var lk = LoopKey();
                 Line($"while {(f.Condition != null ? Expr(f.Condition) : "true")} {{");
-                Tick(lk); loops.Push(f); Body(f.Statement); loops.Pop(); Untick(lk);
+                Tick(lk); loops.Push(f); Body(f.Statement); Collect(f, f.Statement); loops.Pop(); Untick(lk);
                 depth++; foreach (var inc in f.Incrementors) Line(Effect(inc)); depth--;
                 Line("}");
                 depth--; Line("}");
@@ -2741,7 +2759,163 @@ class Translator(Models model, string pkg)
 
     // A new object: the value itself, or for a shared class its place in the heap.
     string Made(ITypeSymbol type, string value) => !IsShared(type) ? value
+        : collects ? $"{{ let sangre_made: {TypeName(type)} = {value}; sangre_new_{TypeName(type)}(mut sangre_heap, sangre_made) }}"
         : $"{{ let sangre_made: {TypeName(type)} = {value}; sangre_heap.{TypeName(type)}.push(sangre_made); sangre_heap.{TypeName(type)}.len() - 1 }}";
+
+    // ---- Freeing shared objects: mark and sweep.
+    // At a safe point (the end of a loop body in Main; after each message of a window) every variable that can hold a
+    // shared object is known. From those, everything reachable is marked; the rest is blanked and its slot is used
+    // again by the next `new`. It runs when as many objects were made since the last time as were alive then.
+    // ponytail: no safe points inside other methods, so one long loop outside Main frees nothing until it returns.
+    bool collects;
+    int reaches;
+
+    // Blood that puts every shared object `e` holds on the to-do lists. "" when it can hold none; null when this
+    // cannot tell (then nothing is collected there).
+    string? Reach(string e, ITypeSymbol t, bool opt, string heap, string pad, HashSet<ISymbol> open, SyntaxNode at)
+    {
+        if (opt || IsNullableType(t))
+        {
+            var r = $"sangre_r{reaches++}";
+            var inner = Reach(r, Bare(t), false, heap, pad + "    ", open, at);
+            return inner is null or "" ? inner : $"{pad}match {e} {{ .Some({r}) => {{\n{inner}{pad}}}, .None => {{}} }}\n";
+        }
+        if (IsShared(t)) return $"{pad}{heap}.sangre_todo_{TypeName(t)}.push({e})\n";
+        if (IsSeq(t) || IsDict(t))
+        {
+            var n = reaches++;
+            var elem = t is IArrayTypeSymbol arr ? arr.ElementType : ((INamedTypeSymbol)t).TypeArguments[^1];
+            if (IsDict(t) && Reach("k", ((INamedTypeSymbol)t).TypeArguments[0], false, heap, pad, open, at) != "") return null;
+            var inner = Reach($"sangre_s{n}[sangre_i{n}]", elem, false, heap, pad + "    ", open, at);
+            if (inner is null or "") return inner;
+            // a copy of the list: the heap is changed while it is walked
+            return $"{pad}let sangre_s{n}: Vec<{TyDecl(elem, at)}> = {e}{(IsDict(t) ? ".values()" : "")}\n{pad}let sangre_i{n}: u64 = 0\n{pad}while sangre_i{n} < sangre_s{n}.len() {{\n{inner}{pad}    sangre_i{n} += 1\n{pad}}}\n";
+        }
+        if (t is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } mine && Mine(mine))
+        {
+            if (!open.Add(mine)) return null; // a plain object that holds its own kind through a list
+            var all = "";
+            foreach (var (name, type) in Fields(mine))
+            {
+                if (Reach($"{e}.{Id(name)}", type, false, heap, pad, open, at) is not { } one) return null;
+                all += one;
+            }
+            open.Remove(mine);
+            return all;
+        }
+        // anything else that could keep an object (a Func, a tuple, a HashSet of objects) is not followed
+        if (t.TypeKind == TypeKind.Delegate) return null;
+        if (t is INamedTypeSymbol { IsGenericType: true } g && g.TypeArguments.Any(a => Reach("x", a, false, heap, pad, open, at) != "")) return null;
+        return "";
+    }
+
+    // The data of a class; for classes joined by a base class or an interface, of all of them (they are one struct).
+    IEnumerable<(string Name, ITypeSymbol Type)> Fields(INamedTypeSymbol t) =>
+        (family.TryGetValue(t, out var fam) ? familyTypes.Where(x => family[x] == fam) : [t])
+        .SelectMany(x => Data(x).Select(d => (d.Name, d.Type))).DistinctBy(d => d.Name);
+
+    string Sweep(SyntaxNode at)
+    {
+        collects = false;
+        if (!IsExe) return ""; // a library function's heap ends with the call
+        var types = model.Nodes.OfType<TypeDeclarationSyntax>().Select(d => model.GetDeclaredSymbol(d)).OfType<INamedTypeSymbol>()
+            .Where(x => !x.IsGenericType).Concat(instances).Where(x => IsShared(x)).GroupBy(x => TypeName(x)).ToDictionary(g => g.Key, g => g.First());
+        if (SharedNames.Any(n => !types.ContainsKey(n))) return "";
+        var names = SharedNames.Order().ToList();
+        var b = new StringBuilder();
+        foreach (var n in names)
+        {
+            b.AppendLine().AppendLine($"priv fn sangre_new_{n}(mut sangre_heap: SangreHeap, move made: {n}) -> u64 {{");
+            b.AppendLine("    sangre_heap.sangre_made += 1");
+            b.AppendLine($"    if sangre_heap.sangre_nfree_{n} > 0 {{");
+            b.AppendLine($"        sangre_heap.sangre_nfree_{n} -= 1");
+            b.AppendLine($"        let at: u64 = sangre_heap.sangre_free_{n}[sangre_heap.sangre_nfree_{n}]");
+            b.AppendLine($"        sangre_heap.{n}[at] = move made");
+            b.AppendLine("        return at");
+            b.AppendLine("    }");
+            b.AppendLine($"    sangre_heap.{n}.push(move made)");
+            b.AppendLine($"    return sangre_heap.{n}.len() - 1");
+            b.AppendLine("}");
+        }
+        b.AppendLine().AppendLine("priv fn sangre_sweep(mut sangre_heap: SangreHeap) {");
+        foreach (var n in names)
+        {
+            b.AppendLine($"    sangre_heap.sangre_live_{n}.clear()");
+            b.AppendLine($"    while sangre_heap.sangre_live_{n}.len() < sangre_heap.{n}.len() {{ sangre_heap.sangre_live_{n}.push(false) }}");
+            b.AppendLine($"    let k_{n}: u64 = 0");
+        }
+        b.AppendLine("    let again: bool = true");
+        b.AppendLine("    while again {");
+        b.AppendLine("        again = false");
+        foreach (var n in names)
+        {
+            var open = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+            var inside = "";
+            foreach (var (name, type) in Fields(types[n]))
+            {
+                if (Reach($"sangre_heap.{n}[at].{Id(name)}", type, false, "sangre_heap", "                ", open, at) is not { } one) return "";
+                inside += one;
+            }
+            b.AppendLine($"        while k_{n} < sangre_heap.sangre_todo_{n}.len() {{");
+            b.AppendLine("            again = true");
+            b.AppendLine($"            let at: u64 = sangre_heap.sangre_todo_{n}[k_{n}]");
+            b.AppendLine($"            k_{n} += 1");
+            b.AppendLine($"            if !sangre_heap.sangre_live_{n}[at] {{");
+            b.AppendLine($"                sangre_heap.sangre_live_{n}[at] = true");
+            b.Append(inside);
+            b.AppendLine("            }");
+            b.AppendLine("        }");
+        }
+        b.AppendLine("    }");
+        b.AppendLine("    let live: u64 = 0");
+        foreach (var n in names)
+        {
+            b.AppendLine($"    sangre_heap.sangre_todo_{n}.clear()");
+            b.AppendLine($"    sangre_heap.sangre_free_{n}.clear()");
+            b.AppendLine($"    let i_{n}: u64 = 1"); // slot 0 is the blank object
+            b.AppendLine($"    while i_{n} < sangre_heap.{n}.len() {{");
+            b.AppendLine($"        if sangre_heap.sangre_live_{n}[i_{n}] {{ live += 1 }} else {{ sangre_heap.{n}[i_{n}] = {n} {{}}; sangre_heap.sangre_free_{n}.push(i_{n}) }}");
+            b.AppendLine($"        i_{n} += 1");
+            b.AppendLine("    }");
+            b.AppendLine($"    sangre_heap.sangre_nfree_{n} = sangre_heap.sangre_free_{n}.len()");
+        }
+        b.AppendLine("    sangre_heap.sangre_made = 0");
+        b.AppendLine("    sangre_heap.sangre_limit = if live > 1000 { live } else { 1000 }");
+        b.AppendLine("}");
+        collects = true;
+        return b.ToString();
+    }
+
+    // The safe point at the end of a loop body in Main.
+    bool inMain;
+    void Collect(StatementSyntax loop, StatementSyntax body)
+    {
+        if (!collects || !inMain || IsUi) return;
+        if (loop.Ancestors().Any(a => a is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)) return;
+        if ((body is BlockSyntax block ? block.Statements.LastOrDefault() : body) is ReturnStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax or ThrowStatementSyntax) return;
+        // a foreach around this point walks a list; only a list in a plain variable is sure to stay
+        foreach (var fe in loop.AncestorsAndSelf().OfType<ForEachStatementSyntax>())
+            if (Unparen(fe.Expression) is not IdentifierNameSyntax src || model.GetSymbolInfo(src).Symbol is not ILocalSymbol) return;
+        var pos = body.Span.End - 1;
+        var open = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        var roots = "";
+        foreach (var local in model.SemanticFor(loop).LookupSymbols(pos).OfType<ILocalSymbol>())
+        {
+            var decl = local.DeclaringSyntaxReferences[0].GetSyntax();
+            if (decl.SpanStart >= pos) continue;
+            if (decl.Ancestors().OfType<SwitchSectionSyntax>().FirstOrDefault() is { } section && !section.Span.Contains(pos)) continue;
+            var aliased = aliases.TryGetValue(local, out var place);
+            if (aliased && !IsShared(local.Type)) continue; // a second name for something that is reached anyway
+            if (Reach(aliased ? place! : Id(local.Name), IsOptSym(local) ? local.Type : Bare(local.Type), !aliased && IsOptSym(local), "sangre_heap", new string(' ', (depth + 2) * 4), open, loop) is not { } one) return;
+            roots += one;
+        }
+        depth++;
+        Line("if sangre_heap.sangre_made >= sangre_heap.sangre_limit {");
+        Blood.Append(roots);
+        Line("    sangre_sweep(mut sangre_heap)");
+        Line("}");
+        depth--;
+    }
 
     string Args(IMethodSymbol callee, ArgumentListSyntax list) => string.Join(", ", list.Arguments.Select((a, i) =>
         Mut(callee.Parameters[i]) ? $"mut {Place(a.Expression)}" : IsOptSym(callee.Parameters[i]) ? Stored(a.Expression, true) : Expr(a.Expression)));
