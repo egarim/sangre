@@ -243,6 +243,15 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
 - `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`, `Sin`, `Cos`, `Tan`,
   `Atan2`, `Sqrt`, `Pow`, `Floor`, `Ceiling`, `Exp`, `Log`. `Thread.Sleep(milliseconds)`.
+- A server: `Http.Get(url)`, `Http.Post(url, json)` and `Http.Send(method, url, headers, body)` from `using Sangre;`
+  give the answer's body as text, or `""` when the server could not be reached (`headers` is name, value, name,
+  value). They run on Blood's `http` package, with HTTPS. `HttpClient`, `async` and `await` are not supported.
+- JSON by path: `Json.Text(json, "lines.0.item")`, `Json.Number`, `Json.Has`, `Json.Count` (items of a list or fields
+  of an object), `Json.Keys`, `Json.Raw` (that part, still JSON) and `Json.Quote(text)` to write a string into JSON.
+  What is not there is `""`, `0` or empty: nothing throws. `System.Text.Json` and its attributes are not supported.
+  To run the same file on .NET, add `sangre/Sangre.UI.cs` to the project, as [sample/web](../sample/web) does;
+  [Fetch.cs](../sample/Fetch.cs) is a window that loads a list.
+- `{{` and `}}` in a `$"..."` string print one brace.
 
 Anything else stops the build with the file and the line.
 

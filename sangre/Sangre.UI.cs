@@ -101,6 +101,62 @@ namespace Sangre
         }
     }
 
+    // One request to a server; the answer's body as text, or "" when the server could not be reached.
+    public static class Http
+    {
+        static readonly System.Net.Http.HttpClient client = new System.Net.Http.HttpClient();
+        public static string Get(string url) => Send("GET", url, new string[0], "");
+        public static string Post(string url, string json) => Send("POST", url, new string[0], json);
+        // headers: name, value, name, value. A body is sent as JSON.
+        public static string Send(string method, string url, string[] headers, string body)
+        {
+            try
+            {
+                var request = new System.Net.Http.HttpRequestMessage(new System.Net.Http.HttpMethod(method), url);
+                request.Headers.TryAddWithoutValidation("User-Agent", "blood");
+                for (var i = 0; i + 1 < headers.Length; i += 2) request.Headers.TryAddWithoutValidation(headers[i], headers[i + 1]);
+                if (body != "") request.Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json");
+                return client.Send(request).Content.ReadAsStringAsync().Result;
+            }
+            catch (Exception) { return ""; }
+        }
+    }
+
+    // Reads JSON by path: "name", "items.0.price"; "" is the whole text. Nothing here throws: what is not there is "", 0 or empty.
+    public static class Json
+    {
+        static System.Text.Json.JsonElement? At(string json, string path)
+        {
+            try
+            {
+                var at = System.Text.Json.JsonDocument.Parse(json).RootElement;
+                foreach (var seg in path.Split('.'))
+                {
+                    if (seg == "") continue;
+                    if (char.IsDigit(seg[0])) { if (at.ValueKind != System.Text.Json.JsonValueKind.Array || int.Parse(seg) >= at.GetArrayLength()) return null; at = at[int.Parse(seg)]; }
+                    else if (at.ValueKind != System.Text.Json.JsonValueKind.Object || !at.TryGetProperty(seg, out at)) return null;
+                }
+                return at;
+            }
+            catch (Exception) { return null; }
+        }
+        public static string Raw(string json, string path) => At(json, path)?.GetRawText() ?? "";   // that part, still as JSON
+        public static string Text(string json, string path) => At(json, path) is not { } e || e.ValueKind == System.Text.Json.JsonValueKind.Null ? ""
+            : e.ValueKind == System.Text.Json.JsonValueKind.String ? e.GetString()! : e.GetRawText();
+        public static double Number(string json, string path) => At(json, path) is { ValueKind: System.Text.Json.JsonValueKind.Number } e ? e.GetDouble() : 0;
+        public static bool Has(string json, string path) => At(json, path) != null;
+        public static int Count(string json, string path) => At(json, path) is not { } e ? 0   // items of a list, or fields of an object
+            : e.ValueKind == System.Text.Json.JsonValueKind.Array ? e.GetArrayLength()
+            : e.ValueKind == System.Text.Json.JsonValueKind.Object ? System.Linq.Enumerable.Count(e.EnumerateObject()) : 0;
+        public static System.Collections.Generic.List<string> Keys(string json, string path)
+        {
+            var keys = new System.Collections.Generic.List<string>();
+            if (At(json, path) is { ValueKind: System.Text.Json.JsonValueKind.Object } e) foreach (var field in e.EnumerateObject()) keys.Add(field.Name);
+            return keys;
+        }
+        public static string Quote(string text) => System.Text.Json.JsonSerializer.Serialize(text, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });   // text as a JSON string, quotes included
+    }
+
     public delegate void Update<TState, TMsg>(ref TState state, TMsg msg);
     public delegate void UpdateWith<TState, TMsg>(ref TState state, TMsg msg, Value value);
 

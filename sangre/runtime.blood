@@ -197,6 +197,59 @@ priv fn sangre_top(top: i32, count: u64) -> u64 {
     return if top.to_u64() < count { top.to_u64() } else { count }
 }
 
+// ---- JSON by path: "name", "items.0.price". Each step works on a copy of the part it found, so no view outlives its text.
+priv fn sangre_json_step(json: str, seg: str) -> str fails { std.json.Bad, std.Malformed, std.Overflow } {
+    let src = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(src)
+    if seg.byte(0) >= 48u8 && seg.byte(0) <= 57u8 { return std.bytes.to_str(c.index(std.num.parse_u64(seg)?)?.raw()?)? }
+    match c.get_field(seg)? { .Some(f) => { return std.bytes.to_str(f.raw()?)? }, .None => { return "" } }
+}
+
+priv fn sangre_json_raw(json: str, path: str) -> str {
+    let doc: str = std.text.trim(json).clone()
+    for seg in std.text.split(path, ".") {
+        if seg.len() == 0 || doc.len() == 0 { continue }
+        doc = try { sangre_json_step(doc, seg)? } catch { _ => { "" } }
+    }
+    return doc
+}
+
+priv fn sangre_json_text(json: str, path: str) -> str {
+    let raw = sangre_json_raw(json, path)
+    if raw == "null" { return "" }
+    if raw.len() == 0 || raw.byte(0) != 34u8 { return raw }
+    return try { std.json.Cursor.new(std.bytes.of_str(raw)).as_str()? } catch { _ => { "" } }
+}
+
+priv fn sangre_json_number(json: str, path: str) -> f64 {
+    let raw = sangre_json_raw(json, path)
+    return try { std.json.Cursor.new(std.bytes.of_str(raw)).as_f64()? } catch { _ => { 0.0 } }
+}
+
+priv fn sangre_json_keys(json: str, path: str) -> Vec<str> {
+    let raw = sangre_json_raw(json, path)
+    let keys: Vec<str> = []
+    if raw.len() == 0 || raw.byte(0) != 123u8 { return keys }
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(raw))
+        while c.next_field()? is .Some(f) { keys.push(f.key_str()?) }
+    } catch { _ => {} }
+    return keys
+}
+
+priv fn sangre_json_count(json: str, path: str) -> i32 {
+    let raw = sangre_json_raw(json, path)
+    if raw.len() == 0 { return 0 }
+    if raw.byte(0) == 123u8 { return sangre_json_keys(json, path).len().to_i32() }
+    if raw.byte(0) != 91u8 { return 0 }
+    let n: i32 = 0
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(raw))
+        while c.next_elem()? is .Some(_) { n += 1 }
+    } catch { _ => {} }
+    return n
+}
+
 priv fn sangre_sleep(ms: i32) needs { std.sys.Clock } {
     std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
 }
@@ -316,4 +369,22 @@ priv fn sangre_cmp_str(a: str, b: str) -> i32 {
 
 priv fn sangre_sort_str(mut v: Vec<str>) {
     v.sort_by(|a, b| if sangre_cmp_str(a, b) < 0 { std.Ordering.Less } else if sangre_cmp_str(a, b) > 0 { std.Ordering.Greater } else { std.Ordering.Equal })
+}
+
+// ---- http
+// One request, the whole answer as text. "" when the server could not be reached. Headers come as name, value, name, value.
+priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    try {
+        let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else if method == "DELETE" { .Delete } else { .Get }
+        let req = http.ClientRequest.new(m, url)
+        let i: u64 = 0
+        while i + 1 < headers.len() {
+            req = req.with_header(headers[i], headers[i + 1])?
+            i += 2
+        }
+        if body.len() > 0 { req = req.with_json_body(body) }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            return http.Client.execute(req)?.text()?
+        }
+    } catch { _ => { return "" } }
 }
