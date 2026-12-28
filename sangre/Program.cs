@@ -54,7 +54,7 @@ if (testing)
 var comp = CSharpCompilation.Create(pkg, [.. trees, CSharpSyntaxTree.ParseText("global using System;"),
      CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs")), path: "Sangre.UI.cs")],
     ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p)),
-    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 var errors = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
 if (errors.Count > 0) { errors.ForEach(e => Console.Error.WriteLine(e)); return 1; }
 
@@ -511,8 +511,12 @@ class Translator(Models model, string pkg)
     bool drawing;
     bool IsAppRun(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { Name: "Run", ContainingType: { Name: "App", ContainingNamespace.Name: "Sangre" } };
 
+    // The type of a declared field, parameter or result: `string?` and `int?` are Blood's Option.
+    string TyDecl(ITypeSymbol t, SyntaxNode at) => IsNullableType(t) ? $"Option<{Ty(Bare(t), at)}>" : Ty(t, at);
+
     string Ty(ITypeSymbol? t, SyntaxNode at) => t switch
     {
+        INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } maybe => $"Option<{Ty(maybe.TypeArguments[0], at)}>",
         IArrayTypeSymbol { Rank: 1 } a => $"Vec<{Ty(a.ElementType, at)}>",
         INamedTypeSymbol l when IsList(l) => $"Vec<{Ty(l.TypeArguments[0], at)}>",
         INamedTypeSymbol d when IsDict(d) => $"std.OrderedMap{DictArgs(d, at)}",
@@ -561,7 +565,7 @@ class Translator(Models model, string pkg)
             var data = Data(type).ToList();
             var copy = td is StructDeclarationSyntax && data.All(f => f.Type.IsValueType && f.Type.SpecialType != SpecialType.None || f.Type.TypeKind == TypeKind.Enum);
             Blood.AppendLine().AppendLine($"{(copy ? "@derive(Copy) " : "")}pub struct {td.Identifier.Text} {{");
-            foreach (var f in data) Blood.AppendLine($"    {Id(f.Name)}: {Ty(f.Type, td)} = {(f.Init != null ? Owned(f.Init) : Zero(f.Type, td))}");
+            foreach (var f in data) Blood.AppendLine($"    {Id(f.Name)}: {TyDecl(f.Type, td)} = {(f.Init != null ? Stored(f.Init, IsNullableType(f.Type)) : IsNullableType(f.Type) ? ".None" : Zero(f.Type, td))}");
             Blood.AppendLine("}");
         }
         var seen = new HashSet<string>();
@@ -690,10 +694,11 @@ class Translator(Models model, string pkg)
         }
         else
         {
-            var pars = string.Join(", ", sym.Parameters.Select(p => $"{(mutParams.Contains(p) ? "mut " : "")}{Id(p.Name)}: {Ty(p.Type, m)}"));
+            var pars = string.Join(", ", sym.Parameters.Select(p => $"{(mutParams.Contains(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, m)}"));
             if (!sym.IsStatic && ctor == null) pars = $"{(mutThis.Contains(sym) ? "mut " : "")}this: {owner}{(pars == "" ? "" : ", ")}{pars}";
             if (!sym.IsStatic) name = $"{owner}.{Id(name)}";
-            var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {Ty(sym.ReturnType, m)}";
+            var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {TyDecl(sym.ReturnType, m)}";
+            returnsOpt = !sym.ReturnsVoid && ctor == null && IsNullableType(sym.ReturnType);
             var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
@@ -702,12 +707,12 @@ class Translator(Models model, string pkg)
             foreach (var p in sym.Parameters.Where(p => flow.WrittenInside.Contains(p) && !mutParams.Contains(p)))
             {
                 if (IsSeq(p.Type) || IsObj(p.Type) || IsDict(p.Type)) throw new Unsupported(m, $"assigning a new array, list, dictionary or object to parameter '{p.Name}'");
-                Line($"let {Id(p.Name)}: {Ty(p.Type, m)} = {Id(p.Name)}{(IsString(p.Type) || p.Type.TypeKind == TypeKind.Struct && p.Type.SpecialType == SpecialType.None ? ".clone()" : "")}");
+                Line($"let {Id(p.Name)}: {TyDecl(p.Type, m)} = {Id(p.Name)}{(IsString(p.Type) || p.Type.TypeKind == TypeKind.Struct && p.Type.SpecialType == SpecialType.None ? ".clone()" : "")}");
             }
         }
         if (ctor != null) Line($"let this: {owner} = {owner} {{}}");
         if (m.Body != null) foreach (var s in m.Body.Statements) Stmt(s);
-        else Line(sym.ReturnsVoid || ctor != null ? Effect(m.ExpressionBody!.Expression) : $"return {Owned(m.ExpressionBody!.Expression)}");
+        else Line(sym.ReturnsVoid || ctor != null ? Effect(m.ExpressionBody!.Expression) : $"return {Stored(m.ExpressionBody!.Expression, returnsOpt)}");
         if (ctor != null) Line("return this");
         if (isMain && throws.Contains(sym))
         {
@@ -1058,7 +1063,9 @@ class Translator(Models model, string pkg)
                 ViewCall(ma, inv);
                 break;
             case ExpressionStatementSyntax e:
+                var back = TakeOut(e.Expression);
                 Line(Effect(e.Expression));
+                foreach (var line in back) Line(line);
                 break;
             case SwitchStatementSyntax sw: // becomes an if/else chain
                 if (Unparen(sw.Expression) is not (IdentifierNameSyntax or MemberAccessExpressionSyntax)) throw new Unsupported(sw, "switch on anything but a variable or a field");
@@ -1123,7 +1130,7 @@ class Translator(Models model, string pkg)
                 Try(tr);
                 break;
             case ReturnStatementSyntax r:
-                Line(r.Expression != null ? $"return {Owned(r.Expression)}" : "return");
+                Line(r.Expression != null ? $"return {Stored(r.Expression, returnsOpt)}" : "return");
                 break;
             case BreakStatementSyntax:
                 Line("break");
@@ -1258,6 +1265,14 @@ class Translator(Models model, string pkg)
     {
         if (v.Initializer == null) throw new Unsupported(v, "locals without an initial value");
         var type = ((ILocalSymbol)model.GetDeclaredSymbol(v)!).Type;
+        var written = ((VariableDeclarationSyntax)v.Parent!).Type;
+        if (written.IsVar && IsNull(v.Initializer.Value)) throw new Unsupported(v, "`var` with null (write the type: `string? name = null`)");
+        if (written is NullableTypeSyntax || written.IsVar && IsOpt(v.Initializer.Value))
+        {
+            optLocals.Add(model.GetDeclaredSymbol(v)!);
+            Line($"let {Id(v.Identifier.Text)}: Option<{Ty(Bare(type), v)}> = {Stored(v.Initializer.Value, true)}");
+            return;
+        }
         if (IsAliasInit(type, v.Initializer.Value) && Shape(v.Initializer.Value) is { } shape)
         {
             CheckAlias(v, shape);
@@ -1268,6 +1283,111 @@ class Translator(Models model, string pkg)
             return;
         }
         Line($"let {Id(v.Identifier.Text)}: {Ty(type, v)} = {Owned(v.Initializer.Value)}");
+    }
+
+    // ---- null. A variable, field, parameter or result declared with `?` is a Blood Option; `null` is `.None`.
+    // Reading it where a plain value is wanted takes the value out; on null the program stops, where C# throws
+    // NullReferenceException.
+    readonly HashSet<ISymbol> optLocals = new(SymbolEqualityComparer.Default);
+    readonly Dictionary<SyntaxNode, string> hoisted = [];
+    bool returnsOpt;
+
+    static bool IsNullableType(ITypeSymbol? t) => t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } or { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated };
+    static ITypeSymbol Bare(ITypeSymbol t) => t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n ? n.TypeArguments[0] : t.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+    static bool IsNull(ExpressionSyntax e) => Unparen(e).IsKind(SyntaxKind.NullLiteralExpression);
+    bool IsOptSym(ISymbol? s) => s switch
+    {
+        ILocalSymbol l => optLocals.Contains(l),
+        IParameterSymbol p => Mine(p.ContainingSymbol) && IsNullableType(p.Type),
+        IFieldSymbol f => Mine(f) && IsNullableType(f.Type),
+        IPropertySymbol p => Mine(p) && IsNullableType(p.Type),
+        IMethodSymbol m => Mine(m) && IsNullableType(m.ReturnType),
+        _ => false,
+    };
+
+    // Is this expression an Option on the Blood side?
+    bool IsOpt(ExpressionSyntax e)
+    {
+        var u = Unparen(e);
+        if (hoisted.ContainsKey(u)) return false;
+        return u switch
+        {
+            LiteralExpressionSyntax => IsNull(u),
+            IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax => IsOptSym(model.GetSymbolInfo(u).Symbol),
+            ConditionalAccessExpressionSyntax => true,
+            ConditionalExpressionSyntax c => IsOpt(c.WhenTrue) || IsOpt(c.WhenFalse),
+            BinaryExpressionSyntax { OperatorToken.Text: "??" } b => IsOpt(b.Right),
+            CastExpressionSyntax c => IsNullableType(model.GetTypeInfo(c.Type).Type),
+            _ => false,
+        };
+    }
+
+    // The expression as a Blood Option.
+    string OptOf(ExpressionSyntax e)
+    {
+        var u = Unparen(e);
+        switch (u)
+        {
+            case LiteralExpressionSyntax when IsNull(u): return ".None";
+            case ConditionalAccessExpressionSyntax { WhenNotNull: MemberBindingExpressionSyntax bound } ca:
+                var member = model.GetSymbolInfo(bound).Symbol;
+                var read = member is IPropertySymbol { Name: "Length", ContainingType.SpecialType: SpecialType.System_String } ? "sangre_v.len().to_i32()"
+                    : IsData(member) ? $"sangre_v.{Id(member!.Name)}.clone()"
+                    : throw new Unsupported(u, "`?.` followed by anything but a field or Length");
+                var from = IsOpt(ca.Expression) ? OptOf(ca.Expression) : $".Some({Expr(ca.Expression)})";
+                return $"(match {from} {{ .Some(sangre_v) => {(IsOptSym(member) ? read : $"Option.Some({read})")}, .None => Option<{Ty(Bare(model.GetTypeInfo(bound).Type!), u)}>.None }})";
+            case ConditionalAccessExpressionSyntax: throw new Unsupported(u, "`?.` followed by anything but a field or Length");
+            case ConditionalExpressionSyntax c: return $"(if {Expr(c.Condition)} {{ {Stored(c.WhenTrue, true)} }} else {{ {Stored(c.WhenFalse, true)} }})";
+            case BinaryExpressionSyntax { OperatorToken.Text: "??" } b: return $"(if {Atom(OptOf(b.Left))}.is_some() {{ {Stored(b.Left, true)} }} else {{ {Stored(b.Right, true)} }})";
+            case CastExpressionSyntax c: return Stored(c.Expression, true);
+            default: return Core(u);
+        }
+    }
+
+    string Unwrap(string option, ITypeSymbol type, SyntaxNode at) =>
+        $"(match {option} {{ .Some(sangre_v) => sangre_v, .None => {{ assert false; {Zero(Bare(type), at)}{(Bare(type).SpecialType is >= SpecialType.System_SByte and <= SpecialType.System_Double ? Ty(Bare(type), at) : "")} }} }})";
+
+    // A value on its way into a place: Option places take null and Options as they are, and wrap the rest.
+    string Stored(ExpressionSyntax e, bool opt)
+    {
+        if (!opt) return Owned(e);
+        var u = Unparen(e);
+        if (IsNull(u) || u.IsKind(SyntaxKind.DefaultLiteralExpression)) return ".None";
+        if (!IsOpt(u)) return $".Some({Owned(e)})";
+        var t = model.GetTypeInfo(u).Type;
+        return u is IdentifierNameSyntax or MemberAccessExpressionSyntax && !(IsObj(t) || IsSeq(t) || IsDict(t)) ? $"{OptOf(u)}.clone()" : OptOf(u);
+    }
+
+    // `owner.Points++` where owner may be null: Blood cannot change a value inside an Option in place, so the object is
+    // taken out before the statement and put back after it. Returns the lines that put it back.
+    List<string> TakeOut(ExpressionSyntax statement)
+    {
+        var back = new List<string>();
+        var names = new Dictionary<string, string>();
+        foreach (var node in statement.DescendantNodes().OfType<ExpressionSyntax>().OrderBy(n => n.Span.Length))
+        {
+            if (!PassesThrough(node)) continue;
+            var raw = OptOf(node);
+            if (!names.TryGetValue(raw, out var name))
+            {
+                names[raw] = name = $"sangre_out{hoists++}";
+                Line($"let {name}: {Ty(Bare(model.GetTypeInfo(node).Type!), node)} = {Unwrap(raw, model.GetTypeInfo(node).Type!, node)}");
+                back.Insert(0, $"{raw} = .Some({name})");
+            }
+            hoisted[node] = name;
+        }
+        return back;
+    }
+
+    // A nullable object, list or dictionary in a variable or field, with a member used on it: `owner.Points`.
+    bool PassesThrough(ExpressionSyntax node)
+    {
+        if (node is not (IdentifierNameSyntax or MemberAccessExpressionSyntax) || !IsOpt(node) || model.GetSymbolInfo(node).Symbol is IMethodSymbol) return false;
+        var t = model.GetTypeInfo(node).Type;
+        if (!(IsObj(t) || IsSeq(t) || IsDict(t))) return false;
+        SyntaxNode at = node;
+        while (at.Parent is ParenthesizedExpressionSyntax || at.Parent is PostfixUnaryExpressionSyntax bang && bang.IsKind(SyntaxKind.SuppressNullableWarningExpression)) at = at.Parent;
+        return at.Parent is MemberAccessExpressionSyntax up && up.Expression == at || at.Parent is ElementAccessExpressionSyntax el && el.Expression == at;
     }
 
     // A value that gets stored or returned. C# strings are immutable, so a copy means the same thing;
@@ -1311,7 +1431,9 @@ class Translator(Models model, string pkg)
         {
             case AssignmentExpressionSyntax a:
                 var op = a.OperatorToken.Text;
-                if (op is ">>>=" or "??=") throw new Unsupported(a, $"'{op}'");
+                if (op is ">>>=") throw new Unsupported(a, $"'{op}'");
+                if (op == "??=") return IsOpt(a.Left) ? $"if {Atom(OptOf(a.Left))}.is_none() {{ {Place(a.Left)} = .Some({Owned(a.Right)}) }}" : throw new Unsupported(a, "`??=` on something not declared with ?");
+                if (IsOpt(a.Left)) return op == "=" ? $"{Place(a.Left)} = {Stored(a.Right, true)}" : throw new Unsupported(a, $"'{op}' on a value that may be null");
                 var tt = model.GetTypeInfo(a.Left).Type;
                 if (DictSlot(a.Left) is { } ds)
                     return $"let _ = {ds.Map}.replace({ds.Key}, {(op == "=" ? Owned(a.Right) : $"{ds.Get} {op[..^1]} {Atom(Expr(a.Right))}")})";
@@ -1368,13 +1490,24 @@ class Translator(Models model, string pkg)
     string Expr(ExpressionSyntax e)
     {
         var info = model.GetTypeInfo(e);
+        var bare = Unparen(e);
+        if (hoisted.TryGetValue(bare, out var taken)) return taken;
+        if (IsNull(bare)) throw new Unsupported(e, "null here (only something declared with ?, such as `string? name`, can be null)");
+        if (IsOpt(bare))
+        {
+            // Changing the copy that Unwrap makes would be lost; a statement of its own takes the object out and puts it back.
+            if (PassesThrough(bare) && Root(bare) is var root && bare.Ancestors().TakeWhile(x => x is not StatementSyntax).Any(x => TouchedDirect(x).Any(r => r.This == root.This && SymbolEqualityComparer.Default.Equals(r.Var, root.Var))))
+                throw new Unsupported(e, $"changing '{bare}', which may be null, inside a condition or a larger expression (do it in a statement of its own)");
+            return Unwrap(OptOf(bare), info.Type ?? info.ConvertedType!, e);
+        }
         if (model.GetSymbolInfo(Unparen(e)).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } member) return $"{member.ContainingType.Name}.{member.Name}";
         var constant = model.GetConstantValue(e);
         if (constant is { HasValue: true, Value: not null }) return Constant(constant.Value, info.ConvertedType ?? info.Type!, e);
         var s = Core(e);
         // C# converts implicitly (int -> long, int -> double ...); Blood wants it spelled out.
-        if (info.Type != null && info.ConvertedType != null && !Same(info.Type, info.ConvertedType) && !IsSeq(info.Type))
-            s = $"{Atom(s)}.to_{Ty(info.ConvertedType, e)}()";
+        var target = info.ConvertedType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } lifted ? lifted.TypeArguments[0] : info.ConvertedType;
+        if (info.Type != null && target != null && !Same(info.Type, target) && !IsSeq(info.Type) && !IsNullableType(info.Type))
+            s = $"{Atom(s)}.to_{Ty(target, e)}()";
         return s;
     }
 
@@ -1417,6 +1550,11 @@ class Translator(Models model, string pkg)
                 _ => throw new Unsupported(c, "format or alignment in string interpolation"),
             }));
         if (e is BinaryExpressionSyntax { OperatorToken.Text: "+" } cat && IsString(type)) return Parts(cat.Left) + Parts(cat.Right);
+        if (hoisted.ContainsKey(e)) return $"${{{Expr(e)}}}";
+        if (IsOpt(e)) // null prints as nothing
+            return type != null && Bare(type).SpecialType is SpecialType.System_String or SpecialType.System_Int32 or SpecialType.System_Int64
+                ? $"${{match {OptOf(e)} {{ .Some(sangre_v) => \"${{sangre_v}}\", .None => \"\" }}}}"
+                : throw new Unsupported(e, "a value that may be null in a string, unless it is a string or a whole number");
         var value = Core(e); // no implicit conversion: C# boxes the value here, Blood formats it directly
         return type?.SpecialType switch
         {
@@ -1442,6 +1580,28 @@ class Translator(Models model, string pkg)
         {
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Message", Expression: IdentifierNameSyntax ex } when caught.TryGetValue(model.GetSymbolInfo(ex).Symbol!, out var held):
                 return held.Message;
+            case BinaryExpressionSyntax { OperatorToken.Text: "??" } co when IsOpt(co.Left) && !IsOpt(co.Right):
+                return $"({OptOf(co.Left)} ?? {Owned(co.Right)})";
+            case BinaryExpressionSyntax { OperatorToken.Text: "==" or "!=" } eq when IsOpt(eq.Left) || IsOpt(eq.Right):
+                if (IsNull(eq.Left) || IsNull(eq.Right))
+                {
+                    var other = IsNull(eq.Left) ? eq.Right : eq.Left;
+                    var same = eq.OperatorToken.Text == "==";
+                    return IsNull(other) ? (same ? "true" : "false") : $"{Atom(OptOf(other))}.{(same ? "is_none" : "is_some")}()";
+                }
+                return $"({Stored(eq.Left, true)} {eq.OperatorToken.Text} {Stored(eq.Right, true)})";
+            case BinaryExpressionSyntax { OperatorToken.Text: "==" or "!=" } never when IsNull(never.Left) || IsNull(never.Right):
+                return never.OperatorToken.Text == "==" ? "false" : "true"; // something that cannot be null, compared with null
+            case IsPatternExpressionSyntax { Pattern: ConstantPatternSyntax { Expression: var nothing } } isNull when IsNull(nothing):
+                return IsOpt(isNull.Expression) ? $"{Atom(OptOf(isNull.Expression))}.is_none()" : "false";
+            case IsPatternExpressionSyntax { Pattern: UnaryPatternSyntax { Pattern: ConstantPatternSyntax { Expression: var nothing } } } isSome when IsNull(nothing):
+                return IsOpt(isSome.Expression) ? $"{Atom(OptOf(isSome.Expression))}.is_some()" : "true";
+            case PostfixUnaryExpressionSyntax sure when sure.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                return Expr(sure.Operand);
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "HasValue" } has when IsOpt(has.Expression):
+                return $"{Atom(OptOf(has.Expression))}.is_some()";
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Value" } val when IsOpt(val.Expression) && model.GetTypeInfo(val.Expression).Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }:
+                return Unwrap(OptOf(val.Expression), model.GetTypeInfo(val).Type!, val);
             case IdentifierNameSyntax ex when model.GetSymbolInfo(ex).Symbol is ILocalSymbol exLocal && caught.ContainsKey(exLocal):
                 throw new Unsupported(e, "a caught exception used for anything but .Message or `throw`");
             case BinaryExpressionSyntax { OperatorToken.Text: "??", Left: InvocationExpressionSyntax env } orElse
@@ -1493,7 +1653,7 @@ class Translator(Models model, string pkg)
                 return $"{declared.ContainingType.Name}.create({Args(declared, made0.ArgumentList!)}){(Fails(declared) ? "?" : "")}";
             case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct or TypeKind.Class } made && Mine(made):
                 var sets = (oc.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
-                    ? $"{Id(f.Identifier.Text)}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"));
+                    ? $"{Id(f.Identifier.Text)}: {Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))}" : throw new Unsupported(x, "this initializer"));
                 var inside = string.Join(", ", sets);
                 return made.Name + (inside == "" ? " {}" : $" {{ {inside} }}");
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Length" } len
@@ -1577,7 +1737,7 @@ class Translator(Models model, string pkg)
 
     // Arguments of a call to a method in this file: `mut` where the method changes what it is given.
     string Args(IMethodSymbol callee, ArgumentListSyntax list) => string.Join(", ", list.Arguments.Select((a, i) =>
-        mutParams.Contains(callee.Parameters[i]) ? $"mut {Place(a.Expression)}" : Expr(a.Expression)));
+        mutParams.Contains(callee.Parameters[i]) ? $"mut {Place(a.Expression)}" : IsOptSym(callee.Parameters[i]) ? Stored(a.Expression, true) : Expr(a.Expression)));
 
     // A whole call. C# lets one argument be changed while another reads from the same variable, as in
     // Load(s.Nodes, n, s.Nodes[n].Path); Blood does not, so those reads are taken into locals first.
@@ -1597,6 +1757,7 @@ class Translator(Models model, string pkg)
         var args = list.Arguments.Select((a, i) =>
         {
             if (mutParams.Contains(callee.Parameters[i])) return $"mut {Place(a.Expression)}";
+            if (IsOptSym(callee.Parameters[i])) return Stored(a.Expression, true);
             var reads = a.Expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(n => changed.Any(c => SymbolEqualityComparer.Default.Equals(c, model.GetSymbolInfo(n).Symbol)));
             if (!reads || model.GetConstantValue(a.Expression).HasValue) return Expr(a.Expression);
             var name = $"sangre_arg{hoists++}";

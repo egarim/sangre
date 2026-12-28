@@ -150,6 +150,11 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
+- `null`: a local, field, parameter or result declared with `?` (`string?`, `int?`, `Customer?`) can be null.
+  `x == null`, `x is null`, `x is not null`, `x ?? other`, `x ??= value`, `x?.Field`, `text?.Length`, `x!`,
+  `.HasValue` and `.Value` work. A null prints as nothing in a string. Using a null where a value is needed stops
+  the program; C# throws `NullReferenceException`. Something declared without `?` cannot be null: Sangre says so
+  with the line. `?.` takes a field or `Length`, not a method call. See [Nulls.cs](../sample/Nulls.cs).
 - Exceptions: `throw new SomeException("message")`, `try` / `catch (Type e)` / `catch when (...)` / `finally`, `throw;`,
   your own `class TooHeavy : Exception`. `e.Message` is there; other members of the exception are not. An exception
   nobody catches prints `Unhandled exception. System.X: message` and ends with exit code 134, as .NET does.
@@ -172,13 +177,13 @@ Anything else stops the build with the file and the line.
 ## Where it is not like .NET
 
 - `.Length` of a string counts UTF-8 bytes. .NET counts UTF-16 units. For plain English text it is the same number.
-- `new string[n]` is filled with `""`, not `null`. There is no `null`.
+- `new string[n]` is filled with `""`, not `null`.
 - An object has one owner: the variable, field or list that holds it. A local second name (`var x = list[0]`) is
   fine, as described above. Keeping a parameter in a field, or putting one object in two lists, would make a second
   owner, and Sangre stops there with the line. Passing an object to a method is fine, and so is changing it there
   or in a `foreach`.
 - After `list.Add(item)` the object lives in the list. Use `list[i]` from then on, not `item`.
-- There is no `null`. An object field you did not set holds an empty object, a list field an empty list.
+- A field declared without `?` is never null: an object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.
 - A file that cannot be read or written ends the program with the system's message. .NET throws an exception.
 - A missing key in `d[key]`, a key added twice with `Add`, and `int.Parse` of text that is not a number stop the program.
