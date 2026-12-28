@@ -157,8 +157,8 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - Inheritance and interfaces: a base class, `abstract`, `virtual` and `override` methods, `base.Method()`,
   `: base(args)` on a constructor, interfaces with methods and plain properties, `x is Circle`, `x is Circle c`
   and a cast `(Circle)x`. Classes joined by a base class or an interface become one Blood struct that carries the
-  fields of all of them, so two of them cannot have a field of the same name with different types. Not there:
-  virtual properties, `as`, generic classes in a hierarchy. A wrong cast is not checked. See [Shapes.cs](../sample/Shapes.cs).
+  fields of all of them. Not there: virtual properties, `as`. A wrong cast is not checked.
+  See [Shapes.cs](../sample/Shapes.cs).
 - LINQ over arrays and lists: `Where`, `Select`, `Any`, `All`, `Count`, `First`, `FirstOrDefault`, `Sum`, `Max`, `Min`,
   `OrderBy`, `OrderByDescending`, `Take`, `Skip`, `Distinct`, `ToList`, `ToArray`, with `x => expression`. A query
   becomes a loop written before the statement that uses it, so it runs where it is written. A query behind `&&`,
@@ -167,8 +167,24 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - Generic classes of your own: `class Box<T>`, `class Pair<TKey, TValue>`, also one using another (`Stack<T>` giving a
   `Box<T>`), and generic methods: `static T Largest<T>(List<T> items) where T : IComparable<T>`, `Swap<T>(ref T a, ref T b)`.
   Each use becomes its own Blood struct or function (`Box<int>` is `Box_i32`, `Largest<string>` is `Largest_str`).
-  Generic methods also work inside generic classes and classes with a base class (not as virtual methods).
-  Not there: a generic class with a base class or an interface.
+  Generic methods also work inside generic classes and classes with a base class, also as `virtual`, `abstract`
+  and `override` methods and as methods an interface asks for.
+- Generic classes with a base class or an interface: `class ListStack<T> : IStack<T>`, `class LoudStack<T> : ListStack<T>`,
+  `class Words : ListStack<string>`, `class Tagged<T> : Shape`. Each use (`ListStack<int>`, `ListStack<string>`) is a
+  class of its own in the family, so `x is Tagged<int>` tells them apart.
+  See [GenericFamilies.cs](../sample/GenericFamilies.cs).
+- Tuples: `(int, string)`, named parts `(int Min, int Max)`, `t.Item1`, `t.Min`, `var (a, b) = pair;`,
+  `(a, b) = (b, a);`, `foreach (var (name, age) in people)`, `==` and `!=`, as results, parameters, fields, list
+  items and dictionary keys. A tuple is a value: `var q = p;` is a copy. Not there: a part that may be null, a tuple
+  inside a tuple on the left of `=`, a tuple printed whole in a string.
+- `HashSet<T>`: `new HashSet<T>()`, `new HashSet<T> { a, b }`, `new HashSet<T>(listOrSet)`, `Add` (true when it was
+  new), `Contains`, `Remove`, `Clear`, `.Count`, `UnionWith`, `IntersectWith`, `ExceptWith`, `Overlaps`, `IsSubsetOf`,
+  `SetEquals`, `foreach`, LINQ and `string.Join` over it. The items come in the order they were added. One
+  difference from .NET, for `Dictionary` too: after a `Remove`, .NET puts the next new item in the freed place,
+  Sangre puts it at the end. C# promises no order for either, so do not rely on it.
+- `string.Join(", ", numbers)` works over numbers and booleans as well as strings.
+- `new Point(2) { Y = 5 }`: an initializer after a constructor call. The constructor runs first.
+  See [Gaps.cs](../sample/Gaps.cs) for these.
 - Strings compare and sort as .NET does for plain text: `CompareTo`, `string.Compare`, `list.Sort()` and `OrderBy`
   put "a" before "A" before "b", signs before digits before letters ([Order.cs](../sample/Order.cs) checks every
   pair of a word list against .NET). Letters outside ASCII (ñ, é) go by code point, after all of those.
@@ -179,9 +195,19 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - Switch expressions and patterns: `x switch { < 0 or > 100 => ..., >= 90 => ..., Level.Mid when loud => ..., _ => ... }`
   (the last arm must be `_`), `x is > 5 and < 10`, `x is not 7`, and the same patterns in `case`.
 - `StringBuilder`: `Append`, `AppendLine`, `Clear`, `ToString`, `Length`, as a local, a field or a parameter.
-- A lambda in a variable: `Func<int, int> twice = x => x * 2;` and `Action<string> say = m => Console.WriteLine(m);`.
-  Each call becomes the expression itself, so the lambda cannot be handed to another method or replaced later.
-  See [More.cs](../sample/More.cs).
+- Lambdas and methods as values: `Func<...>`, `Action<...>`, `Predicate<T>` and your own `delegate` types, in a
+  variable, a field, a parameter, a list or a dictionary, and as the result of a method. `x => x + by`,
+  `x => { ...; return y; }`, `delegate (int a) { ... }`, a method name (`Func<int, int> f = Square;`), `f(x)`,
+  `f.Invoke(x)`, `button.Clicked = say;`. A lambda and the method it was made in share the variables it uses, as in
+  C#: `Each(items, x => sum += x)` changes `sum`, and a counter kept by a lambda counts (`() => { n++; return n; }`).
+  A lambda can use `this` and objects: those classes become shared ones.
+  Blood can only keep a function that captures nothing, so Sangre does what the C# compiler does: each lambda
+  becomes a function, and its value is a small record of which lambda it is and what it captured.
+  Not there: `+=` on delegates (events), a lambda kept as a value inside a generic class or method (make it where
+  the types are known and hand it in), another object's method as a value (`obj.Method`; write `x => obj.Method(x)`),
+  a .NET method as a value (`int.Parse`; write `s => int.Parse(s)`), a captured list that a lambda changes (put
+  it in an object), `ref` and `out` parameters. A delegate that was never given a lambda stops the program when
+  called. See [Lambdas.cs](../sample/Lambdas.cs).
 - `null`: a local, field, parameter or result declared with `?` (`string?`, `int?`, `Customer?`) can be null.
   `x == null`, `x is null`, `x is not null`, `x ?? other`, `x ??= value`, `x?.Field`, `text?.Length`, `x!`,
   `.HasValue` and `.Value` work. A null prints as nothing in a string. Using a null where a value is needed stops

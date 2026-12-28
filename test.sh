@@ -100,6 +100,24 @@ dotnet run sample/Order.cs > out/order/dotnet.txt
 ./out/order/order > out/order/native.txt
 diff out/order/dotnet.txt out/order/native.txt && echo "same output ($(wc -l < out/order/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Gaps.cs (initializers after constructors, tuples, HashSet, virtual generic methods), native output vs .NET output"
+./sangre.sh build sample/Gaps.cs
+dotnet run sample/Gaps.cs > out/gaps/dotnet.txt
+./out/gaps/gaps > out/gaps/native.txt
+diff out/gaps/dotnet.txt out/gaps/native.txt && echo "same output ($(wc -l < out/gaps/native.txt | tr -d ' ') lines)"
+
+echo "== program: sample/Lambdas.cs (lambdas and methods as values, captured variables), native output vs .NET output"
+./sangre.sh build sample/Lambdas.cs
+dotnet run sample/Lambdas.cs > out/lambdas/dotnet.txt
+./out/lambdas/lambdas > out/lambdas/native.txt
+diff out/lambdas/dotnet.txt out/lambdas/native.txt && echo "same output ($(wc -l < out/lambdas/native.txt | tr -d ' ') lines)"
+
+echo "== program: sample/GenericFamilies.cs (generic classes with base classes and interfaces), native output vs .NET output"
+./sangre.sh build sample/GenericFamilies.cs
+dotnet run sample/GenericFamilies.cs > out/genericfamilies/dotnet.txt
+./out/genericfamilies/genericfamilies > out/genericfamilies/native.txt
+diff out/genericfamilies/dotnet.txt out/genericfamilies/native.txt && echo "same output ($(wc -l < out/genericfamilies/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

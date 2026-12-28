@@ -113,6 +113,52 @@ priv fn sangre_dict_of<K: std.Eq + std.Hash + std.Clone, V: std.Clone>(keys: Vec
     return m
 }
 
+priv fn sangre_set_of<K: std.Eq + std.Hash + std.Clone>(keys: Vec<K>) -> std.OrderedMap<K, bool> {
+    let m = std.OrderedMap.new<K, bool>()
+    sangre_set_union(mut m, keys)
+    return m
+}
+
+priv fn sangre_set_union<K: std.Eq + std.Hash + std.Clone>(mut m: std.OrderedMap<K, bool>, keys: Vec<K>) {
+    for k in keys {
+        let _ = sangre_dict_try_add(mut m, k.clone(), true)
+    }
+}
+
+priv fn sangre_set_except<K: std.Eq + std.Hash>(mut m: std.OrderedMap<K, bool>, keys: Vec<K>) {
+    for k in keys {
+        let _ = sangre_dict_remove(mut m, k)
+    }
+}
+
+priv fn sangre_set_intersect<K: std.Eq + std.Hash + std.Clone>(mut m: std.OrderedMap<K, bool>, keys: Vec<K>) {
+    for k in m.keys() {
+        if !keys.contains(k) {
+            let _ = sangre_dict_remove(mut m, k)
+        }
+    }
+}
+
+// How many different members of the set are among `keys`.
+priv fn sangre_set_count<K: std.Eq + std.Hash + std.Clone>(m: std.OrderedMap<K, bool>, keys: Vec<K>) -> u64 {
+    let seen = std.OrderedMap.new<K, bool>()
+    for k in keys {
+        if m.contains(k) {
+            let _ = sangre_dict_try_add(mut seen, k.clone(), true)
+        }
+    }
+    return seen.len()
+}
+
+priv fn sangre_set_equals<K: std.Eq + std.Hash + std.Clone>(m: std.OrderedMap<K, bool>, keys: Vec<K>) -> bool {
+    for k in keys {
+        if !m.contains(k) {
+            return false
+        }
+    }
+    return sangre_set_count(m, keys) == m.len()
+}
+
 priv fn sangre_dict_remove<K: std.Eq + std.Hash, V>(mut m: std.OrderedMap<K, V>, k: K) -> bool {
     return m.remove(k) is .Some(_)
 }

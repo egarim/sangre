@@ -261,6 +261,13 @@ class Models(CSharpCompilation comp, List<SyntaxTree> trees)
 }
 
 // Box<int>.Get and Box<T>.Get are the same method to the analysis.
+// Looks a type up as it is in the generic class being written: ListStack<T> is ListStack<int> while T is int.
+sealed class AsReal(Func<ITypeSymbol?, ITypeSymbol?> real) : IEqualityComparer<ISymbol>
+{
+    public bool Equals(ISymbol? a, ISymbol? b) => SymbolEqualityComparer.Default.Equals(a is ITypeSymbol x ? real(x) : a, b is ITypeSymbol y ? real(y) : b);
+    public int GetHashCode(ISymbol s) => SymbolEqualityComparer.Default.GetHashCode(s is ITypeSymbol t ? real(t) : s);
+}
+
 sealed class ByDefinition : IEqualityComparer<ISymbol>
 {
     public static readonly ByDefinition It = new();
@@ -313,6 +320,8 @@ class Translator(Models model, string pkg)
                     var me = model.GetDeclaredSymbol(m)!;
                     if (heapy.Contains(me)) continue;
                     if (!me.IsStatic && m is not ConstructorDeclarationSyntax && IsShared(me.ContainingType)
+                        || m.DescendantNodes().Any(n => FnCall(n) != null) // a lambda may do anything with shared objects
+                        || m.DescendantNodes().Any(n => n is VariableDeclaratorSyntax cellVar && model.GetDeclaredSymbol(cellVar) is { } cellSym && cells.ContainsKey(cellSym))
                         || m.DescendantNodes().Any(n => n is ExpressionSyntax x && (x is not TypeSyntax || x.Parent is not (VariableDeclarationSyntax or ParameterSyntax)) && IsShared(model.GetTypeInfo(x).Type)
                             || n is ExpressionSyntax y && model.GetSymbolInfo(y).Symbol is { } used && heapy.Contains(used is IMethodSymbol { AssociatedSymbol: { } prop } ? prop : used)))
                         changed |= heapy.Add(me);
@@ -357,6 +366,8 @@ class Translator(Models model, string pkg)
                         AssignmentExpressionSyntax set => Inside(set.Left),
                         PrefixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" } pre => Inside(pre.Operand),
                         PostfixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" } post => Inside(post.Operand),
+                        InvocationExpressionSyntax fnCall when FnCall(fnCall) != null => true,
+                        VariableDeclaratorSyntax cellVar => model.GetDeclaredSymbol(cellVar) is { } cellSym && cells.ContainsKey(cellSym),
                         InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee =>
                             heapWriters.Contains(callee)
                             || inv.Expression is MemberAccessExpressionSyntax call && Inside(call.Expression) && (Mine(callee) ? mutThis.Contains(callee) : Mutators.Contains(callee.Name))
@@ -406,8 +417,10 @@ class Translator(Models model, string pkg)
     bool SetArgs(INamedTypeSymbol inst)
     {
         typeArgs.Clear();
-        for (var i = 0; i < inst.TypeArguments.Length; i++)
-            if (inst.TypeArguments[i] is not ITypeParameterSymbol) typeArgs[inst.OriginalDefinition.TypeParameters[i]] = inst.TypeArguments[i];
+        // the class itself, and the generic classes it builds on: their T is known as well
+        for (INamedTypeSymbol? t = inst; t != null; t = t.BaseType)
+            for (var i = 0; i < t.TypeArguments.Length; i++)
+                if (t.TypeArguments[i] is not ITypeParameterSymbol) typeArgs[t.OriginalDefinition.TypeParameters[i]] = t.TypeArguments[i];
         return true;
     }
     IEnumerable<INamedTypeSymbol> Insts(INamedTypeSymbol type) => type.IsGenericType ? instances.Where(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, type)).ToList() : [type];
@@ -420,8 +433,13 @@ class Translator(Models model, string pkg)
             if (t is IArrayTypeSymbol a) Collect(a.ElementType);
             if (t is not INamedTypeSymbol { IsGenericType: true } n || Open(n)) return;
             foreach (var arg in n.TypeArguments) Collect(arg);
-            if (Mine(n) && n.TypeKind is TypeKind.Class or TypeKind.Struct && !instances.Contains(n, SymbolEqualityComparer.Default)) instances.Add((INamedTypeSymbol)n.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+            if (!Mine(n) || n.TypeKind is not (TypeKind.Class or TypeKind.Struct or TypeKind.Interface) || instances.Contains(n, SymbolEqualityComparer.Default)) return;
+            instances.Add((INamedTypeSymbol)n.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+            Collect(n.BaseType);
+            foreach (var asked in n.Interfaces) Collect(asked);
         }
+        foreach (var td in all.OfType<TypeDeclarationSyntax>())
+            if (model.GetDeclaredSymbol(td) is { IsGenericType: false } plain) { Collect(plain.BaseType); foreach (var asked in plain.Interfaces) Collect(asked); }
         // Generic methods the same way: Largest<int> and Largest<string> are two Blood functions.
         void Look(IEnumerable<SyntaxNode> nodes)
         {
@@ -443,7 +461,10 @@ class Translator(Models model, string pkg)
             }
         }
         Look(all);
-        for (int i = 0, j = 0; i < instances.Count || j < walks.Count;)
+        int i = 0, j = 0;
+        drain = () =>
+        {
+        while (i < instances.Count || j < walks.Count)
         {
             typeArgs.Clear();
             if (i < instances.Count)
@@ -459,6 +480,33 @@ class Translator(Models model, string pkg)
             }
         }
         typeArgs.Clear();
+        };
+        drain();
+    }
+    Action drain = () => { };
+
+    // A virtual generic method: Pick<int> on the base class means Pick<int> in every class that overrides it.
+    void VirtualInstances()
+    {
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var use in methodInstances.ToList())
+            {
+                foreach (var slot in slots.Where(x => x.Contains(use, ByDefinition.It)))
+                foreach (var m in slot.Where(m => m.TypeParameters.Length == use.TypeArguments.Length))
+                {
+                    var same = m.OriginalDefinition.Construct(use.TypeArguments.ToArray());
+                    var owner = m.ContainingType.IsGenericType ? m.ContainingType : null;
+                    var known = methodInstances.FindIndex(x => SymbolEqualityComparer.Default.Equals(x, same));
+                    if (known >= 0 && methodOwners[known].Contains(owner, SymbolEqualityComparer.Default)) continue;
+                    if (known < 0) { methodInstances.Add(same); methodOwners.Add([]); known = methodInstances.Count - 1; }
+                    methodOwners[known].Add(owner); walks.Add((owner, same));
+                    changed = true;
+                }
+            }
+            drain();
+        }
     }
     readonly List<IMethodSymbol> methodInstances = [];
     readonly List<List<INamedTypeSymbol?>> methodOwners = []; // beside methodInstances: the uses of its generic class, or null
@@ -554,10 +602,12 @@ class Translator(Models model, string pkg)
     static bool IsList(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "List", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
     static bool IsSeq(ITypeSymbol? t) => t is IArrayTypeSymbol || IsList(t); // both are a Blood Vec
     // Dictionary<K, V> is Blood's OrderedMap: it keeps the order in which keys were added, as .NET does in practice.
-    static bool IsDict(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "Dictionary", TypeArguments.Length: 2, ContainingNamespace.Name: "Generic" };
+    // HashSet<T> is the same map with nothing behind each key, so it too keeps the order things were added in.
+    static bool IsSet(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "HashSet", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
+    static bool IsDict(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "Dictionary", TypeArguments.Length: 2, ContainingNamespace.Name: "Generic" } || IsSet(t);
     static bool IsDictPart(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "KeyCollection" or "ValueCollection" or "KeyValuePair", ContainingNamespace.Name: "Generic" } or { ContainingType.Name: "Dictionary" };
     static readonly HashSet<string> DictWrites = ["Add", "Clear", "Remove", "TryAdd"];
-    string DictArgs(ITypeSymbol t, SyntaxNode at) => $"<{Ty(((INamedTypeSymbol)t).TypeArguments[0], at)}, {Ty(((INamedTypeSymbol)t).TypeArguments[1], at)}>";
+    string DictArgs(ITypeSymbol t, SyntaxNode at) => $"<{Ty(((INamedTypeSymbol)t).TypeArguments[0], at)}, {(IsSet(t) ? "bool" : Ty(((INamedTypeSymbol)t).TypeArguments[1], at))}>";
     // List<T> methods that change the list: the receiver has to be writable.
     static readonly HashSet<string> ListWrites = ["Add", "Clear", "RemoveAt", "Insert", "Remove", "Reverse", "Sort"];
 
@@ -570,8 +620,17 @@ class Translator(Models model, string pkg)
     IEnumerable<(string Name, ITypeSymbol Type, ExpressionSyntax? Init)> Data(INamedTypeSymbol t)
     {
         foreach (var m in t.GetMembers().Where(m => !m.IsImplicitlyDeclared && IsData(m)))
-            if (m is IFieldSymbol f) yield return (f.Name, f.Type, (f.DeclaringSyntaxReferences[0].GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.Value);
-            else yield return (m.Name, ((IPropertySymbol)m).Type, (m.DeclaringSyntaxReferences[0].GetSyntax() as PropertyDeclarationSyntax)?.Initializer?.Value);
+            if (m is IFieldSymbol f) yield return (Field(f), f.Type, (f.DeclaringSyntaxReferences[0].GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.Value);
+            else yield return (Field(m), ((IPropertySymbol)m).Type, (m.DeclaringSyntaxReferences[0].GetSyntax() as PropertyDeclarationSyntax)?.Initializer?.Value);
+    }
+    // The name of a field in Blood. All classes of a family are one struct there, so when two of them have a field
+    // of the same name with different types (Tagged<int>.Tag and Tagged<string>.Tag), each type gets its own: Tag_i32, Tag_str.
+    readonly HashSet<(string Family, string Name)> clashes = [];
+    string Field(ISymbol f)
+    {
+        if (clashes.Count == 0 || !family.TryGetValue(f.ContainingType, out var fam) || !clashes.Contains((fam, f.Name))) return f.Name;
+        var type = Real(f is IFieldSymbol field ? field.Type : ((IPropertySymbol)f).Type)!;
+        return $"{f.Name}_{Mangle(TyDecl(type, f.DeclaringSyntaxReferences[0].GetSyntax()))}";
     }
 
     // The variable, or the object itself, that an expression such as a.b[i].c hangs on.
@@ -690,6 +749,7 @@ class Translator(Models model, string pkg)
         }
         var io = n is InvocationExpressionSyntax inv && (IsConsole(inv) || IsFile(inv));
         var thrown = n is ThrowStatementSyntax or ThrowExpressionSyntax;
+        if (FnCall(n) is { } shape) { io |= FnDoes(fnIo, shape); thrown |= FnDoes(fnThrows, shape); }
         if (n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(n).Symbol is IMethodSymbol callee)
         {
             io |= this.io.Contains(callee);
@@ -843,6 +903,9 @@ class Translator(Models model, string pkg)
     {
         _ when typeArgs.Count > 0 && Open(t) && !Open(Real(t)) => Ty(Real(t), at),
         _ when IsShared(t) => "u64",
+        INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } => FnSig(invoke, at),
+        // (int, string) is a Blood tuple
+        INamedTypeSymbol { IsTupleType: true } tuple => $"({string.Join(", ", tuple.TupleElements.Select(x => IsNullableType(x.Type) ? throw new Unsupported(at, "a tuple with a part that may be null") : Ty(x.Type, at)))})",
         ITypeParameterSymbol => throw new Unsupported(at, "a generic type here (generic methods and generic classes that are never used are not translated)"),
         INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } maybe => $"Option<{Ty(maybe.TypeArguments[0], at)}>",
         IArrayTypeSymbol { Rank: 1 } a => $"Vec<{Ty(a.ElementType, at)}>",
@@ -881,6 +944,289 @@ class Translator(Models model, string pkg)
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
     bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } };
 
+    // ---- Lambdas and methods as values (Func, Action, your own delegates).
+    // Blood can keep a function in a variable only when it captures nothing. So, as the C# compiler does, each
+    // lambda becomes a function of its own, and its value is a small record: which lambda, and what it captured.
+    // One record type per shape (`SangreFn_i32_to_str`), and one function per shape that calls the right lambda.
+    // What is captured is copied when the lambda is made, so a captured variable may not change afterwards
+    // (an object may: lambdas hold shared objects by reference, as in C#).
+    sealed class FnValue
+    {
+        public required SyntaxNode Node; public required int Id; public required string Sig; public required IMethodSymbol Invoke;
+        public List<ISymbol> Captures = []; public bool This; public IMethodSymbol? Group; public INamedTypeSymbol? Owner;
+    }
+    readonly List<FnValue> fnValues = [];
+    readonly Dictionary<SyntaxNode, FnValue> fnOf = [];
+    readonly Dictionary<string, (List<string> Pars, string Ret)> fnSigs = [];
+    readonly HashSet<string> fnIo = [], fnThrows = [];
+    static bool FnDoes(HashSet<string> set, string sig) => sig == "*" ? set.Count > 0 : set.Contains(sig);
+
+    IMethodSymbol? InvokeOf(ITypeSymbol? t) => (t == null ? null : Bare(Real(t) ?? t)) is INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } inv } ? inv : null;
+    static string Mangle(string blood) => new string(blood.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray()).Trim('_');
+    string FnSig(IMethodSymbol inv, SyntaxNode at)
+    {
+        var pars = inv.Parameters.Select(p => TyDecl(Real(p.Type)!, at)).ToList();
+        var ret = inv.ReturnsVoid ? "" : TyDecl(Real(inv.ReturnType)!, at);
+        var sig = "SangreFn_" + string.Join("_", pars.Select(Mangle).Append("to").Append(ret == "" ? "void" : Mangle(ret)));
+        fnSigs.TryAdd(sig, (pars, ret));
+        if (!inv.ReturnsVoid) fnRets.TryAdd(sig, Real(inv.ReturnType)!);
+        return sig;
+    }
+
+    // A delegate variable that is only ever called is not a value: each call becomes the lambda's expression.
+    bool Inlined(ILocalSymbol local)
+    {
+        if (local.Type.TypeKind != TypeKind.Delegate || local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not VariableDeclaratorSyntax { Initializer.Value: LambdaExpressionSyntax { ExpressionBody: not null } } decl) return false;
+        var method = decl.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>();
+        return method != null && method.DescendantNodes().OfType<IdentifierNameSyntax>().Where(id => Same2(model.GetSymbolInfo(id).Symbol, local))
+            .All(id => id.Parent is InvocationExpressionSyntax call && call.Expression == id);
+    }
+
+    bool IsFnValue(SyntaxNode n)
+    {
+        if (n is not AnonymousFunctionExpressionSyntax)
+        {
+            if (n is not (IdentifierNameSyntax or MemberAccessExpressionSyntax) || n.Parent is InvocationExpressionSyntax call && call.Expression == n || n.Parent is MemberAccessExpressionSyntax up && up.Name == n) return false;
+            if (model.GetSymbolInfo(n).Symbol is not IMethodSymbol) return false;
+        }
+        if (InvokeOf(model.GetTypeInfo(n).ConvertedType) == null) return false;
+        // handed straight to something that is not this program's: LINQ, a View, App.Run have their own ways
+        // (list.Add(x => ...) only stores it: there the parameter is a T, not a delegate)
+        if (n.Parent is ArgumentSyntax { Parent: BaseArgumentListSyntax list } arg && list.Parent is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(list.Parent).Symbol is IMethodSymbol taker && !Mine(taker)
+            && !(list.Arguments.IndexOf(arg) is var at && at < taker.Parameters.Length && taker.Parameters[at].OriginalDefinition.Type is ITypeParameterSymbol)) return false;
+        if (n.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax v } && model.GetDeclaredSymbol(v) is ILocalSymbol local && Inlined(local)) return false;
+        return true;
+    }
+
+    // The shape of the delegate a call goes to; null when `call` is not a call of a delegate value. "*" inside
+    // generic code looked at before its types are known.
+    string? FnCall(SyntaxNode call)
+    {
+        if (call is not InvocationExpressionSyntax inv || model.GetSymbolInfo(inv).Symbol is not IMethodSymbol { MethodKind: MethodKind.DelegateInvoke } m) return null;
+        if (inv.Expression is IdentifierNameSyntax id && model.GetSymbolInfo(id).Symbol is ILocalSymbol local && Inlined(local)) return null;
+        return m.Parameters.Select(p => p.Type).Append(m.ReturnType).Any(t => Open(t) && Open(Real(t))) ? "*" : FnSig(m, call);
+    }
+
+    void FnValues(List<SyntaxNode> all)
+    {
+        foreach (var n in all.Where(IsFnValue))
+        {
+            var invoke = InvokeOf(model.GetTypeInfo(n).ConvertedType)!;
+            var method = n.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>();
+            var owner = n.FirstAncestorOrSelf<TypeDeclarationSyntax>() is { } td ? model.GetDeclaredSymbol(td) : null;
+            if (owner is { IsGenericType: true } || method != null && model.GetDeclaredSymbol(method) is { IsGenericMethod: true })
+                throw new Unsupported(n, "a lambda kept as a value inside a generic class or method (make it where the types are known and hand it in)");
+            if (invoke.Parameters.Any(p => p.RefKind != RefKind.None)) throw new Unsupported(n, "a delegate with ref or out parameters");
+            var f = new FnValue { Node = n, Id = fnValues.Count + 1, Sig = FnSig(invoke, n), Invoke = invoke, Owner = owner };
+            if (n is not AnonymousFunctionExpressionSyntax)
+            {
+                f.Group = (IMethodSymbol)model.GetSymbolInfo(n).Symbol!;
+                if (f.Group.IsGenericMethod || !Mine(f.Group)) throw new Unsupported(n, "this method as a value (wrap it in a lambda)");
+                if (!f.Group.IsStatic)
+                {
+                    if (n is MemberAccessExpressionSyntax { Expression: not ThisExpressionSyntax }) throw new Unsupported(n, "another object's method as a value (write a lambda: x => obj.Method(x))");
+                    f.This = true;
+                }
+            }
+            else
+            {
+                foreach (var id in n.DescendantNodes())
+                {
+                    if (id is ThisExpressionSyntax or BaseExpressionSyntax) { f.This = true; continue; }
+                    if (id is not IdentifierNameSyntax name || model.GetSymbolInfo(name).Symbol is not { } sym) continue;
+                    if (sym is ILocalSymbol or IParameterSymbol or IRangeVariableSymbol)
+                    {
+                        if (!n.Span.Contains(sym.DeclaringSyntaxReferences[0].Span) && !f.Captures.Contains(sym, SymbolEqualityComparer.Default)) f.Captures.Add(sym);
+                    }
+                    else if (sym is IFieldSymbol or IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary } && !sym.IsStatic && sym.ContainingType.TypeKind != TypeKind.Enum
+                        && (name.Parent is not MemberAccessExpressionSyntax ma || ma.Expression == name) && name.Parent is not NameEqualsSyntax and not NameColonSyntax
+                        && !(name.Parent is AssignmentExpressionSyntax { Parent: InitializerExpressionSyntax } init && init.Left == name))
+                        f.This = true;
+                }
+                f.Captures = f.Captures.OrderBy(c => c.Name).ToList();
+            }
+            if (f.This)
+            {
+                if (owner is not { TypeKind: TypeKind.Class } || method is ConstructorDeclarationSyntax || method == null) throw new Unsupported(n, "a lambda that uses `this` in a struct, a constructor or a field's first value");
+                if (!IsShared(owner)) throw Share(n, owner, "a lambda that uses the object it was made in");
+            }
+            foreach (var cap in f.Captures)
+            {
+                var type = cap is ILocalSymbol l ? l.Type : ((IParameterSymbol)cap).Type;
+                if (IsObj(Bare(type)) && Mine(Bare(type))) { if (!IsShared(type)) throw Share(n, type, $"a lambda holding '{cap.Name}'"); continue; }
+                if (cells.ContainsKey(cap)) continue;
+                var simple = cap is ILocalSymbol && !IsSeq(type) && !IsDict(type) && InvokeOf(type) == null && cap.DeclaringSyntaxReferences[0].GetSyntax() is VariableDeclaratorSyntax;
+                bool Sets(SyntaxNode x) => Touched(x).Any(t => Same2(t.Var, cap))
+                    || x is AssignmentExpressionSyntax set && Same2(model.GetSymbolInfo(set.Left).Symbol, cap)
+                    || x is PrefixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" } pre && Same2(model.GetSymbolInfo(pre.Operand).Symbol, cap)
+                    || x is PostfixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" } post && Same2(model.GetSymbolInfo(post.Operand).Symbol, cap)
+                    || x is ArgumentSyntax { RefKindKeyword.Text: "ref" or "out" } byRef && Same2(model.GetSymbolInfo(byRef.Expression).Symbol, cap);
+                if (n.DescendantNodes().Any(Sets))
+                {
+                    if (simple) { Cell(cap, n); continue; }
+                    throw new Unsupported(n, $"changing '{cap.Name}' inside a lambda: the lambda has its own copy (keep the value in an object, which lambdas share)");
+                }
+                var loop = n.Ancestors().TakeWhile(a => a != method).LastOrDefault(a => a is WhileStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or DoStatementSyntax);
+                var later = (method?.DescendantNodes() ?? []).Where(x => !n.Span.Contains(x.Span) && (x.SpanStart > n.SpanStart || loop != null && loop.Span.Contains(x.Span)))
+                    .FirstOrDefault(x => Sets(x) && x != cap.DeclaringSyntaxReferences[0].GetSyntax() && x is not ForEachStatementSyntax);
+                if (later != null && simple) { Cell(cap, n); continue; }
+                if (later != null) throw new Unsupported(later, $"changing '{cap.Name}' after a lambda took it: the lambda has its own copy (keep the value in an object, which lambdas share)");
+            }
+            fnValues.Add(f);
+            fnOf[n] = f;
+        }
+    }
+
+    // A variable that a lambda changes, or that changes after a lambda took it, is one variable for both in C#.
+    // It moves into a one-field shared object (as the C# compiler does), and both sides hold that.
+    readonly Dictionary<ISymbol, string> cells = new(SymbolEqualityComparer.Default);
+    readonly Dictionary<string, ISymbol> cellKinds = [];
+    void Cell(ISymbol local, SyntaxNode at)
+    {
+        var name = "SangreCell_" + Mangle(Ty(Bare(CapType(local)), at)) + (CellOpt(local) ? "_opt" : "");
+        cells[local] = name;
+        cellKinds.TryAdd(name, local);
+        SharedNames.Add(name);
+    }
+    // known before the method is written: only the written type says it
+    static bool CellOpt(ISymbol local) => local.DeclaringSyntaxReferences[0].GetSyntax().Parent is VariableDeclarationSyntax { Type: NullableTypeSyntax };
+    void CellStart(VariableDeclaratorSyntax v)
+    {
+        if (model.GetDeclaredSymbol(v) is not { } declared || !cells.TryGetValue(declared, out var cell)) return;
+        if (optLocals.Contains(declared) != CellOpt(declared)) throw new Unsupported(v, $"`var` for '{declared.Name}', which may be null and is used by a lambda (write the type: `string? {declared.Name}`)");
+        // from here on the variable lives in its cell
+        var first = $"{cell} {{ v: {Id(declared.Name)} }}";
+        Line($"let {Id(declared.Name)}_cell: u64 = {(collects ? $"sangre_new_{cell}(mut sangre_heap, {first})" : $"{{ sangre_heap.{cell}.push({first}); sangre_heap.{cell}.len() - 1 }}")}");
+        aliases[declared] = CellPlace(declared);
+    }
+    string CellPlace(ISymbol local) => $"sangre_heap.{cells[local]}[{Id(local.Name)}_cell].v";
+
+    string CapTy(ISymbol cap, SyntaxNode at)
+    {
+        if (cells.ContainsKey(cap)) return "u64";
+        var type = cap is ILocalSymbol l ? l.Type : ((IParameterSymbol)cap).Type;
+        return IsOptSym(cap) ? $"Option<{Ty(Bare(type), at)}>" : Ty(Bare(type), at);
+    }
+    // A captured delegate is kept in a list of one: a record cannot hold a record of its own kind directly.
+    bool Boxed(ISymbol cap) => !cells.ContainsKey(cap) && !IsOptSym(cap) && InvokeOf(CapType(cap)) != null;
+    // Can a delegate of this shape lead to shared objects (through `this`, a captured object, a captured delegate)?
+    bool FnShared(string sig, HashSet<string> seen) => seen.Add(sig) && fnValues.Where(f => f.Sig == sig).Any(f => f.This || f.Captures.Any(c =>
+        cells.ContainsKey(c) ? true : InvokeOf(CapType(c)) is { } inner ? FnShared(FnSig(inner, f.Node), seen)
+        : Reach("x", IsOptSym(c) ? CapType(c) : Bare(CapType(c)), IsOptSym(c), "h", "", new HashSet<ISymbol>(SymbolEqualityComparer.Default), f.Node) != ""));
+    readonly HashSet<string> fnOpen = [];
+    ITypeSymbol CapType(ISymbol cap) => cap is ILocalSymbol l ? l.Type : ((IParameterSymbol)cap).Type;
+    string HeapArg => SharedNames.Count > 0 ? "mut sangre_heap, " : "";
+
+    // The value of a lambda: its record.
+    string FnMake(FnValue f)
+    {
+        var parts = new List<string> { $"which: {f.Id}" };
+        if (f.This) parts.Add($"l{f.Id}_this: this");
+        foreach (var cap in f.Captures)
+        {
+            var held = aliases.TryGetValue(cap, out var place) ? place : Id(cap.Name);
+            if (cells.ContainsKey(cap)) { parts.Add($"l{f.Id}_{cap.Name}: {Id(cap.Name)}_cell"); continue; }
+            // the lambda's own copy
+            var plain = IsShared(CapType(cap)) || Bare(CapType(cap)) is { SpecialType: not (SpecialType.None or SpecialType.System_String) } or { TypeKind: TypeKind.Enum };
+            var copy = plain ? "" : ".clone()";
+            parts.Add($"l{f.Id}_{cap.Name}: {(Boxed(cap) ? $"[{Atom(held)}{copy}]" : Atom(held) + copy)}");
+        }
+        return $"{f.Sig} {{ {string.Join(", ", parts)} }}";
+    }
+
+    // f(x): through the function of that shape, which finds the lambda.
+    string FnInvoke(InvocationExpressionSyntax inv, string sig)
+    {
+        var m = (IMethodSymbol)model.GetSymbolInfo(inv).Symbol!;
+        var target = inv.Expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "Invoke" } ma ? ma.Expression : inv.Expression;
+        var fails = fnIo.Contains(sig) || fnThrows.Contains(sig) ? "?" : "";
+        var (pars, _) = fnSigs[sig];
+        // the function gets the whole heap, so the delegate and the arguments are read first
+        var lets = $"let sangre_f: {sig} = {(IsOpt(target) ? Unwrap(OptOf(target), Bare(model.GetTypeInfo(target).Type!), target) : Expr(target))}; ";
+        var args = "";
+        for (var i = 0; i < inv.ArgumentList.Arguments.Count; i++)
+        {
+            lets += $"let sangre_x{i}: {pars[i]} = {Stored(inv.ArgumentList.Arguments[i].Expression, IsNullableType(m.Parameters[i].Type))}; ";
+            args += $", sangre_x{i}";
+        }
+        return $"{{ {lets}sangre_call_{sig}({HeapArg}sangre_f{args}){fails} }}";
+    }
+
+    // After everything else: the records, the function of each shape, and the lambdas themselves.
+    void EmitFns()
+    {
+        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
+        var heapPar = SharedNames.Count > 0 ? "mut sangre_heap: SangreHeap, " : "";
+        foreach (var (sig, (pars, ret)) in fnSigs.OrderBy(x => x.Key).ToList())
+        {
+            var mine = fnValues.Where(f => f.Sig == sig).ToList();
+            Blood.AppendLine().AppendLine($"pub struct {sig} {{").AppendLine("    which: i32 = 0");
+            foreach (var f in mine)
+            {
+                if (f.This) Blood.AppendLine($"    l{f.Id}_this: u64 = 0u64");
+                foreach (var cap in f.Captures)
+                    Blood.AppendLine(cells.ContainsKey(cap) ? $"    l{f.Id}_{cap.Name}: u64 = 0u64" : Boxed(cap) ? $"    l{f.Id}_{cap.Name}: Vec<{CapTy(cap, f.Node)}> = Vec.new<{CapTy(cap, f.Node)}>()"
+                        : $"    l{f.Id}_{cap.Name}: {CapTy(cap, f.Node)} = {(IsOptSym(cap) ? ".None" : Zero(Bare(CapType(cap)), f.Node))}");
+            }
+            Blood.AppendLine("}");
+            var given = string.Concat(pars.Select((p, i) => $", a{i}: {p}"));
+            var fails = fnIo.Contains(sig) || fnThrows.Contains(sig) ? "?" : "";
+            Blood.AppendLine().AppendLine($"priv fn sangre_call_{sig}({heapPar}f: {sig}{given}){(ret == "" ? "" : $" -> {ret}")}{Row(sig)} {{");
+            foreach (var f in mine)
+            {
+                var caps = string.Concat((f.This ? new[] { $"f.l{f.Id}_this, " } : []).Concat(f.Captures.Select(c => $"f.l{f.Id}_{c.Name}{(Boxed(c) ? "[0]" : "")}, ")));
+                var call = $"sangre_fn{f.Id}({HeapArg}{caps}{string.Join(", ", pars.Select((_, i) => $"a{i}"))}".TrimEnd(' ', ',') + $"){fails}";
+                Blood.AppendLine($"    if f.which == {f.Id} {{ {(ret == "" ? $"{call}; return" : $"return {call}")} }}");
+            }
+            Blood.AppendLine("    assert false"); // a delegate that was never given a lambda: null in C#
+            if (ret != "") Blood.AppendLine($"    return {(ret.StartsWith("Option<") ? ".None" : Zero(Real(mine.Count > 0 ? mine[0].Invoke.ReturnType : fnRets[sig])!, model.Nodes.First()))}");
+            Blood.AppendLine("}");
+        }
+        foreach (var f in fnValues)
+        {
+            var (pars, ret) = fnSigs[f.Sig];
+            foreach (var cap in f.Captures) if (cells.ContainsKey(cap)) aliases[cap] = CellPlace(cap); else aliases.Remove(cap);
+            running = null; drawing = false; structThis = false; thisType = f.Owner;
+            returnsOpt = ret.StartsWith("Option<");
+            var lambda = f.Node as AnonymousFunctionExpressionSyntax;
+            var names = lambda switch
+            {
+                SimpleLambdaExpressionSyntax one => [one.Parameter.Identifier.Text],
+                ParenthesizedLambdaExpressionSyntax many => many.ParameterList.Parameters.Select(x => x.Identifier.Text).ToList(),
+                AnonymousMethodExpressionSyntax old => old.ParameterList?.Parameters.Select(x => x.Identifier.Text).ToList() ?? pars.Select((_, i) => $"sangre_unused{i}").ToList(),
+                _ => pars.Select((_, i) => $"a{i}").ToList(),
+            };
+            var all = (f.This ? new[] { "this: u64" } : []).Concat(f.Captures.Select(c => $"{Id(c.Name)}{(cells.ContainsKey(c) ? "_cell" : "")}: {CapTy(c, f.Node)}")).Concat(pars.Select((p, i) => $"{Id(names[i])}: {p}"));
+            Blood.AppendLine();
+            Line("@overflow(wrap)");
+            Line($"priv fn sangre_fn{f.Id}({heapPar}{string.Join(", ", all)}".TrimEnd(' ', ',') + $"){(ret == "" ? "" : $" -> {ret}")}{Row(f.Sig)} {{");
+            depth++;
+            if (f.Group is { } group)
+            {
+                var call = $"{(group.IsStatic ? Id(group.Name) : TakesHeap(group) || IsShared(group.ContainingType) ? $"{TypeName(group.ContainingType)}.{Fn(group)}" : $"this.{Fn(group)}")}({Heap(group, true)}{(group.IsStatic ? "" : TakesHeap(group) || IsShared(group.ContainingType) ? "this, " : "")}{string.Join(", ", names)}".TrimEnd(' ', ',') + $"){(Fails(group) ? "?" : "")}";
+                if (group.Parameters.Any(Mut)) throw new Unsupported(f.Node, "a method that changes its arguments as a value");
+                Line(ret == "" ? call : $"return {call}");
+            }
+            else
+            {
+                var flow = model.SemanticFor(lambda!).AnalyzeDataFlow(lambda!.Body is BlockSyntax b ? b : (ExpressionSyntax)lambda.Body)!;
+                for (var i = 0; i < names.Count; i++)
+                    if (flow.WrittenInside.Any(w => w is IParameterSymbol && w.Name == names[i] && lambda.Span.Contains(w.DeclaringSyntaxReferences[0].Span)))
+                        Line($"let {Id(names[i])}: {pars[i]} = {Id(names[i])}");
+                if (lambda.Body is BlockSyntax block) foreach (var st in block.Statements) Stmt(st);
+                else
+                {
+                    var body = (ExpressionSyntax)lambda.Body;
+                    Queries(body);
+                    Line(ret == "" ? Effect(body) : $"return {Stored(body, returnsOpt)}");
+                }
+            }
+            depth--;
+            Line("}");
+        }
+    }
+    readonly Dictionary<string, ITypeSymbol> fnRets = [];
+
     public void Run()
     {
         var all = model.Nodes.ToList();
@@ -891,6 +1237,8 @@ class Translator(Models model, string pkg)
         model.Real = Real;
         Instances(all);
         Families(all);
+        VirtualInstances();
+        FnValues(all);
         Analyze(methods);
 
         Blood.AppendLine($"// Generated by sangre from {model.Files}. Do not edit.").AppendLine($"namespace {pkg}");
@@ -901,13 +1249,16 @@ class Translator(Models model, string pkg)
         foreach (var td in all.OfType<TypeDeclarationSyntax>())
         {
             var type = model.GetDeclaredSymbol(td)!;
-            if (family.TryGetValue(type, out var fam)) { if (familiesDone.Add(fam)) FamilyStruct(fam); continue; }
+            if (!type.IsGenericType && family.TryGetValue(type, out var fam)) { if (familiesDone.Add(fam)) FamilyStruct(fam); continue; }
+            foreach (var inst in type.IsGenericType ? Insts(type) : [])
+                if (family.TryGetValue(inst, out var shared) && familiesDone.Add(shared)) { typeArgs.Clear(); FamilyStruct(shared); }
             if (td is not (StructDeclarationSyntax or ClassDeclarationSyntax) || type.IsStatic || IsException(type)) continue;
             if (td is StructDeclarationSyntax && td.Members.Any(x => x is not FieldDeclarationSyntax)) throw new Unsupported(td, "struct members other than fields");
-            if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } || type.Interfaces.Length > 0) throw new Unsupported(td, "a base class or interface that is not in these files");
+            if (type.Interfaces.Append(type.BaseType).Any(up => up is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } && !(type.IsGenericType && Mine(up)))) throw new Unsupported(td, "a base class or interface that is not in these files");
             foreach (var inst in Insts(type))
             {
             SetArgs(inst);
+            if (family.ContainsKey(inst)) continue; // its fields are in the family's struct
             if (!IsShared(inst) && Inside(type, type)) throw Share(td, inst, $"'{type.Name}' holding a '{type.Name}' directly (put it in a List)");
             var data = Data(type).ToList();
             var copy = td is StructDeclarationSyntax && data.All(f => f.Type.IsValueType && f.Type.SpecialType != SpecialType.None || f.Type.TypeKind == TypeKind.Enum);
@@ -923,6 +1274,8 @@ class Translator(Models model, string pkg)
         }
         if (SharedNames.Count > 0)
         {
+            foreach (var (cell, kind) in cellKinds.OrderBy(x => x.Key))
+                Blood.AppendLine().AppendLine($"pub struct {cell} {{\n    v: {(CellOpt(kind) ? $"Option<{Ty(Bare(CapType(kind)), all[0])}>" : Ty(Bare(CapType(kind)), all[0]))} = {(CellOpt(kind) ? ".None" : Zero(Bare(CapType(kind)), all[0]))}\n}}");
             var sweep = Sweep(all[0]);
             Blood.AppendLine().AppendLine("pub struct SangreHeap {");
             foreach (var name in SharedNames.Order()) Blood.AppendLine($"    {name}: Vec<{name}> = Vec.new<{name}>()");
@@ -958,10 +1311,9 @@ class Translator(Models model, string pkg)
                     case MethodDeclarationSyntax { Body: null, ExpressionBody: null }:
                         break; // abstract: the classes below say what it does
                     case MethodDeclarationSyntax m:
-                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{(family.ContainsKey(type) ? type.Name : TypeName(type))}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
+                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{OwnName(type)}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
                         if (sym is IMethodSymbol { IsGenericMethod: true } generic)
                         {
-                            if (IsDispatched(generic)) throw new Unsupported(m, "a generic method that is virtual, or that an interface asks for");
                             for (var u = 0; u < methodInstances.Count; u++)
                             {
                                 var use = methodInstances[u];
@@ -994,6 +1346,8 @@ class Translator(Models model, string pkg)
             typeArgs.Clear();
             if (type.IsStatic || !IsExe) Bindings.AppendLine("}");
         }
+        EmitFns();
+        foreach (var zero in tupleZeros.Values) Blood.AppendLine().AppendLine(zero);
     }
 
     // Does `outer` hold a `target` inline, directly or through other objects? A list or array in between is fine.
@@ -1004,6 +1358,8 @@ class Translator(Models model, string pkg)
     {
         _ when typeArgs.Count > 0 && Open(t) && !Open(Real(t)) => Zero(Real(t)!, at),
         _ when IsShared(t) => "0u64", // slot 0 of each heap is a blank object: what a field holds before it is given one
+        INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } => $"{FnSig(invoke, at)} {{}}",
+        INamedTypeSymbol { IsTupleType: true } tuple => TupleZero(tuple, at),
         INamedTypeSymbol { TypeKind: TypeKind.Enum } e when Mine(e) => $"{e.Name}.{e.GetMembers().OfType<IFieldSymbol>().First().Name}",
         _ when IsDict(t) => $"std.OrderedMap.new{DictArgs(t, at)}()",
         _ when IsBuilder(t) => "\"\"",
@@ -1023,23 +1379,34 @@ class Translator(Models model, string pkg)
     // joined by a base class or an interface (a family) is ONE Blood struct: all their fields, and `sangre_type`
     // saying which class the object is. A virtual or interface call goes to a generated function that looks at it.
     // ponytail: an object carries the fields of its whole family; split the struct when that costs too much.
-    readonly Dictionary<ISymbol, string> family = new(SymbolEqualityComparer.Default);
-    readonly Dictionary<ISymbol, int> tags = new(SymbolEqualityComparer.Default);
+    // Keyed by closed types (Shape, ListStack<int>); a lookup with ListStack<T> finds the one being written.
+    Dictionary<ISymbol, string>? familyMap;
+    Dictionary<ISymbol, int>? tagMap;
+    Dictionary<ISymbol, string> family => familyMap ??= new(new AsReal(Real));
+    Dictionary<ISymbol, int> tags => tagMap ??= new(new AsReal(Real));
     readonly List<List<IMethodSymbol>> slots = [];     // methods that answer the same virtual or interface call
     readonly List<INamedTypeSymbol> familyTypes = [];
     readonly HashSet<string> familiesDone = [];
 
-    string TypeName(ITypeSymbol t)
+    string TypeName(ITypeSymbol t) => family.TryGetValue(t, out var f) ? f : OwnName(t);
+    // The class's own name, also inside a family: Circle, ListStack_i32.
+    string OwnName(ITypeSymbol t)
     {
-        if (family.TryGetValue(t, out var f)) return f;
         if (Real(t) is not INamedTypeSymbol { IsGenericType: true } g || !Mine(g)) return t.Name;
         var at = g.DeclaringSyntaxReferences[0].GetSyntax();
         return g.Name + "_" + string.Join("_", g.TypeArguments.Select(a => new string(Ty(a, at).Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray()).Trim('_')));
     }
-    string Fn(ISymbol member, string? name = null) => family.ContainsKey(member.ContainingType) ? $"{member.ContainingType.Name}_{name ?? member.Name}" : Id(name ?? member.Name);
+    string Fn(ISymbol member, string? name = null) => family.ContainsKey(member.ContainingType) ? $"{OwnName(member.ContainingType)}_{name ?? member.Name}" : Id(name ?? member.Name);
     bool IsDispatched(IMethodSymbol m) => !m.IsStatic && family.ContainsKey(m.ContainingType) && (m.IsVirtual || m.IsAbstract || m.IsOverride || m.ContainingType.TypeKind == TypeKind.Interface);
-    IMethodSymbol SlotRoot(IMethodSymbol m) { while (m.OverriddenMethod is { } over && Mine(over)) m = over; return m; }
-    string Dispatcher(IMethodSymbol m) => $"{SlotRoot(m).ContainingType.Name}_{SlotRoot(m).Name}_any";
+    // The method as its class has it once T is known: ListStack<T>.Push inside ListStack<int> is ListStack<int>.Push.
+    IMethodSymbol Closed(IMethodSymbol m)
+    {
+        m = m.ConstructedFrom;
+        return Open(m.ContainingType) && Real(m.ContainingType) is INamedTypeSymbol real && !Open(real)
+            ? real.GetMembers(m.Name).OfType<IMethodSymbol>().First(x => SymbolEqualityComparer.Default.Equals(x.OriginalDefinition, m.OriginalDefinition)) : m;
+    }
+    IMethodSymbol SlotRoot(IMethodSymbol m) { m = Closed(m); while (m.OverriddenMethod is { } over && Mine(over)) m = over.ConstructedFrom; return m; }
+    string Dispatcher(IMethodSymbol m) => $"{OwnName(SlotRoot(m).ContainingType)}_{SlotRoot(m).Name}_any";
     static bool IsA(ITypeSymbol t, ITypeSymbol wanted) => Derives(t, wanted) || t.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, wanted));
     IEnumerable<INamedTypeSymbol> Concrete(string fam) => familyTypes.Where(t => family[t] == fam && tags.ContainsKey(t));
 
@@ -1066,6 +1433,7 @@ class Translator(Models model, string pkg)
 
     string TagTest(string value, ITypeSymbol wanted)
     {
+        wanted = Real(wanted)!;
         var hits = familyTypes.Where(t => tags.ContainsKey(t) && IsA(t, wanted)).Select(t => $"{value}.sangre_type == {tags[t]}").ToList();
         return hits.Count == 0 ? "false" : hits.Count == 1 ? hits[0] : $"({string.Join(" || ", hits)})";
     }
@@ -1073,7 +1441,9 @@ class Translator(Models model, string pkg)
     void Families(List<SyntaxNode> all)
     {
         var types = all.OfType<TypeDeclarationSyntax>().Where(t => t is ClassDeclarationSyntax or InterfaceDeclarationSyntax)
-            .Select(t => model.GetDeclaredSymbol(t)!).Where(t => !t.IsStatic && !IsException(t)).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToList();
+            .Select(t => model.GetDeclaredSymbol(t)!).Where(t => !t.IsStatic && !IsException(t) && !t.IsGenericType)
+            .Concat(instances.Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface)) // a generic class joins once for each use: ListStack<int>, ListStack<string>
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToList();
         var parent = types.ToDictionary<INamedTypeSymbol, ISymbol, ISymbol>(t => t, t => t, SymbolEqualityComparer.Default);
         ISymbol Find(ISymbol x) { while (!SymbolEqualityComparer.Default.Equals(parent[x], x)) x = parent[x]; return x; }
         foreach (var t in types)
@@ -1084,14 +1454,17 @@ class Translator(Models model, string pkg)
             var next = 1;
             foreach (var t in group)
             {
-                if (t.IsGenericType) throw new Unsupported(t.DeclaringSyntaxReferences[0].GetSyntax(), "generic classes with a base class or an interface");
-                family[t] = group.First().Name;
+                family[t] = OwnName(group.First());
                 familyTypes.Add(t);
                 if (t.TypeKind == TypeKind.Class && !t.IsAbstract) tags[t] = next++;
                 foreach (var p in t.GetMembers().OfType<IPropertySymbol>().Where(p => p.IsVirtual || p.IsAbstract && t.TypeKind == TypeKind.Class || p.IsOverride))
                     throw new Unsupported(p.DeclaringSyntaxReferences[0].GetSyntax(), "virtual and abstract properties (use a method, or a plain property)");
             }
         }
+        foreach (var group in familyTypes.GroupBy(t => family[t]))
+            foreach (var same in group.SelectMany(t => t.GetMembers().Where(m => !m.IsImplicitlyDeclared && (IsData(m) || m is IPropertySymbol && t.TypeKind == TypeKind.Interface)))
+                .GroupBy(m => m.Name).Where(g => g.Select(m => m is IFieldSymbol f ? f.Type : ((IPropertySymbol)m).Type).Distinct<ITypeSymbol>(SymbolEqualityComparer.IncludeNullability).Count() > 1))
+                clashes.Add((group.Key, same.Key));
         // One slot per virtual call: the root declaration, its overrides, and the interface methods they answer.
         var slotOf = new Dictionary<ISymbol, List<IMethodSymbol>>(SymbolEqualityComparer.Default);
         void Join(IMethodSymbol a, IMethodSymbol b)
@@ -1126,7 +1499,7 @@ class Translator(Models model, string pkg)
         {
             var at = t.DeclaringSyntaxReferences[0].GetSyntax();
             var members = t.TypeKind == TypeKind.Interface
-                ? t.GetMembers().OfType<IPropertySymbol>().Select(p => (p.Name, p.Type))
+                ? t.GetMembers().OfType<IPropertySymbol>().Select(p => (Field(p), p.Type))
                 : Data(t).Select(f => (f.Name, f.Type));
             foreach (var (name, type) in members)
             {
@@ -1147,9 +1520,15 @@ class Translator(Models model, string pkg)
         if (!family.ContainsKey(type)) return TypeName(type) + (set.Count == 0 ? " {}" : $" {{ {string.Join(", ", set.Select(x => $"{x.Key}: {x.Value}"))} }}");
         var all = new Dictionary<string, string> { ["sangre_type"] = tags.TryGetValue(type, out var tag) ? $"{tag}" : "0" };
         var chain = new List<INamedTypeSymbol>();
-        for (var t = type; t != null && Mine(t); t = t.BaseType) chain.Insert(0, t);
+        for (var t = (INamedTypeSymbol)Real(type)!; t != null && Mine(t); t = t.BaseType) chain.Insert(0, t);
+        // the first values are written in the classes' own words: there T is what this object has for it
+        var outside = typeArgs.ToList();
+        foreach (var t in chain)
+            for (var i = 0; i < t.TypeArguments.Length; i++) typeArgs[t.OriginalDefinition.TypeParameters[i]] = t.TypeArguments[i];
         foreach (var t in chain)
             foreach (var f in Data(t).Where(f => f.Init != null)) all[Id(f.Name)] = Stored(f.Init!, IsNullableType(f.Type));
+        typeArgs.Clear();
+        foreach (var (k, v) in outside) typeArgs[k] = v;
         foreach (var x in set) all[x.Key] = x.Value;
         return $"{family[type]} {{ {string.Join(", ", all.Select(x => $"{x.Key}: {x.Value}"))} }}";
     }
@@ -1161,7 +1540,10 @@ class Translator(Models model, string pkg)
         {
             var root = SlotRoot(slot.FirstOrDefault(m => m.ContainingType.TypeKind == TypeKind.Interface) ?? slot[0]);
             foreach (var entry in slot.Where(m => SymbolEqualityComparer.Default.Equals(SlotRoot(m), m)))
+            foreach (var use in entry.IsGenericMethod ? methodInstances.Where(u => ByDefinition.It.Equals(u, entry)).ToList() : [entry])
             {
+                var gen = Gen(use); // a generic method: one of these for each use, Pick_i32, Pick_str
+                if (entry.IsGenericMethod) for (var k = 0; k < use.TypeArguments.Length; k++) typeArgs[entry.TypeParameters[k]] = use.TypeArguments[k];
                 var fam = family[entry.ContainingType];
                 var at = entry.DeclaringSyntaxReferences[0].GetSyntax();
                 var pars = string.Concat(entry.Parameters.Select(p => $", {(Mut(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
@@ -1169,13 +1551,14 @@ class Translator(Models model, string pkg)
                 var onHeap = SharedNames.Contains(fam);
                 var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
                 Blood.AppendLine();
-                Line($"priv fn {fam}.{Dispatcher(entry)}({HeapPar(entry, true)}{(mutThis.Contains(entry) && !onHeap ? "mut " : "")}this: {(onHeap ? "u64" : fam)}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
+                Line($"priv fn {fam}.{Dispatcher(entry)}{gen}({HeapPar(entry, true)}{(mutThis.Contains(entry) && !onHeap ? "mut " : "")}this: {(onHeap ? "u64" : fam)}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
                 foreach (var t in Concrete(fam))
                     if (Implementation(t, entry) is { } impl)
-                        Line($"    if {(onHeap ? $"sangre_heap.{fam}[this]" : "this")}.sangre_type == {tags[t]} {{ {(entry.ReturnsVoid ? "" : "return ")}{(onHeap ? $"{fam}.{Fn(impl)}({Heap(impl, true)}this{(args == "" ? "" : ", ")}" : $"this.{Fn(impl)}({Heap(impl, args != "")}")}{args}){(Fails(impl) ? "?" : "")}{(entry.ReturnsVoid ? "; return" : "")} }}");
+                        Line($"    if {(onHeap ? $"sangre_heap.{fam}[this]" : "this")}.sangre_type == {tags[t]} {{ {(entry.ReturnsVoid ? "" : "return ")}{(onHeap ? $"{fam}.{Fn(impl, impl.Name + gen)}({Heap(impl, true)}this{(args == "" ? "" : ", ")}" : $"this.{Fn(impl, impl.Name + gen)}({Heap(impl, args != "")}")}{args}){(Fails(impl) ? "?" : "")}{(entry.ReturnsVoid ? "; return" : "")} }}");
                 Line("    assert false"); // an object of no class: a field that was never set
                 if (!entry.ReturnsVoid) Line($"    return {(IsNullableType(entry.ReturnType) ? ".None" : Zero(entry.ReturnType, at))}");
                 Line("}");
+                foreach (var tp in entry.TypeParameters) typeArgs.Remove(tp);
             }
         }
     }
@@ -1200,10 +1583,18 @@ class Translator(Models model, string pkg)
                         if (v is IParameterSymbol p && (IsSeq(p.Type) || IsObj(p.Type) || IsDict(p.Type) || IsBuilder(p.Type))) changed |= mutParams.Add(p);
                         if (isThis && self is { IsStatic: false, MethodKind: MethodKind.Ordinary }) changed |= mutThis.Add(self);
                     }
+                    if (FnCall(node) is { } shape && FnDoes(fnIo, shape)) changed |= io.Add(self);
                     if (node is InvocationExpressionSyntax inv && (IsConsole(inv) || IsFile(inv))) changed |= io.Add(self);
                     else if (node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(node).Symbol is IMethodSymbol callee && io.Contains(callee)) changed |= io.Add(self);
                 }
                 if (((SyntaxNode?)m.Body ?? m.ExpressionBody) is { } code && Raises(code).Thrown) changed |= throws.Add(self);
+            }
+            // A lambda does what its body does; calling a delegate can do what any lambda of that shape does.
+            foreach (var f in fnValues)
+            {
+                var does = f.Group != null ? (io.Contains(f.Group), throws.Contains(f.Group)) : Raises(((AnonymousFunctionExpressionSyntax)f.Node).Body);
+                if (does.Item1) changed |= fnIo.Add(f.Sig);
+                if (does.Item2) changed |= fnThrows.Add(f.Sig);
             }
             // Every method that can answer one virtual call has the same shape: what one changes or raises, all do.
             foreach (var slot in slots)
@@ -1222,6 +1613,7 @@ class Translator(Models model, string pkg)
     {
         var sym = model.GetDeclaredSymbol(m)!;
         if (IsException(sym.ContainingType)) return;
+        hoisted.Clear(); hoistedOpt.Clear(); // a generic method is written once for each use: nothing is kept from the last time
         var ctor = m as ConstructorDeclarationSyntax;
         var owner = TypeName(sym.ContainingType);
         if (ctor is { Initializer: { } other } && other.ThisOrBaseKeyword.Text != "base") throw new Unsupported(m, "a constructor that calls another constructor of its own class");
@@ -1741,6 +2133,7 @@ class Translator(Models model, string pkg)
             foreach (var made in s.DescendantNodes(n => n == s || n is not StatementSyntax and not AnonymousFunctionExpressionSyntax || n is IfStatementSyntax { Parent: ElseClauseSyntax }).OfType<DeclarationExpressionSyntax>())
                 if (made is { Designation: SingleVariableDesignationSyntax name, Parent: ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "TryGetValue" } } } } && model.GetDeclaredSymbol(name) is ILocalSymbol found)
                     Line($"let {Id(name.Identifier.Text)}: {Ty(Bare(found.Type), made)} = {Zero(Bare(found.Type), made)}");
+                else if (made.Parent is not ArgumentSyntax { RefKindKeyword.Text: "out" }) { } // var (a, b) = ...: taken apart where the statement is written
                 else throw new Unsupported(made, "`out var` anywhere but Dictionary.TryGetValue");
         switch (s) // the queries this statement is sure to run, as loops in front of it
         {
@@ -1757,11 +2150,26 @@ class Translator(Models model, string pkg)
                 Line("{"); Body(b); Line("}");
                 break;
             case LocalDeclarationStatementSyntax d:
-                foreach (var v in d.Declaration.Variables) Local(v);
+                foreach (var v in d.Declaration.Variables) { Local(v); CellStart(v); }
                 break;
             case ExpressionStatementSyntax { Expression: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax ma } inv } when IsView(model.GetTypeInfo(ma.Expression).Type):
                 ViewCall(ma, inv);
                 break;
+            case ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Left: TupleExpressionSyntax or DeclarationExpressionSyntax { Designation: ParenthesizedVariableDesignationSyntax } } apart }:
+                Line($"let sangre_t{hoists}: {Ty(model.GetTypeInfo(apart.Right).ConvertedType ?? model.GetTypeInfo(apart.Right).Type, apart)} = {Owned(apart.Right)}");
+                Deconstruct(apart.Left, $"sangre_t{hoists++}", model.GetTypeInfo(apart.Right).ConvertedType ?? model.GetTypeInfo(apart.Right).Type!);
+                break;
+            case ForEachVariableStatementSyntax fv:
+            {
+                if (model.GetTypeInfo(fv.Expression).Type is var over2 && !IsSeq(over2)) throw new Unsupported(fv, "foreach with (a, b) over anything but an array or a List");
+                var each = $"sangre_t{hoists++}";
+                var key = LoopKey();
+                Line($"for {each} in {Expr(fv.Expression)} {{");
+                depth++; Deconstruct(fv.Variable, each, SeqElem(over2!)); depth--;
+                Tick(key); loops.Push(null); Body(fv.Statement); loops.Pop(); Untick(key);
+                Line("}");
+                break;
+            }
             case ExpressionStatementSyntax e:
                 var back = TakeOut(e.Expression);
                 Line(Effect(e.Expression));
@@ -1838,14 +2246,14 @@ class Translator(Models model, string pkg)
                     walks = true;
                 }
                 if (!walks) walked.Add(null);
-                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{overText}{(IsDict(over) ? ".entries()" : "")} {{");
+                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{overText}{(IsSet(over) ? ".keys()" : IsDict(over) ? ".entries()" : "")} {{");
                 Tick(fk); loops.Push(null); Body(fe.Statement); Collect(fe, fe.Statement); loops.Pop(); Untick(fk);
                 if (!walks || named) walked.RemoveAt(walked.Count - 1);
                 Line("}");
                 break;
             case ForStatementSyntax f:
                 Line("{"); depth++; // own scope for the loop variable
-                if (f.Declaration != null) foreach (var v in f.Declaration.Variables) Local(v);
+                if (f.Declaration != null) foreach (var v in f.Declaration.Variables) { Local(v); CellStart(v); }
                 foreach (var init in f.Initializers) Line(Effect(init));
                 var lk = LoopKey();
                 Line($"while {(f.Condition != null ? Expr(f.Condition) : "true")} {{");
@@ -1939,7 +2347,7 @@ class Translator(Models model, string pkg)
                 Line($"let {ix}: u64 = {Index(at.Expression)}");
                 return $"{before}[{ix}]";
             case MemberAccessExpressionSyntax m when IsData(model.GetSymbolInfo(m).Symbol) && Shape(m) != null:
-                return $"{AliasPath(m.Expression)}.{Id(m.Name.Identifier.Text)}";
+                return $"{AliasPath(m.Expression)}.{Id(Field(model.GetSymbolInfo(m).Symbol!))}";
             case var plain when Shape(plain) != null: return Core(plain);
             default: throw Share(e, model.GetTypeInfo(e).Type, $"a second reference to '{e}' (only a plain path such as a.b[i].c can get a second name)");
         }
@@ -1996,7 +2404,7 @@ class Translator(Models model, string pkg)
     {
         if (v.Initializer == null) throw new Unsupported(v, "locals without an initial value");
         var type = ((ILocalSymbol)model.GetDeclaredSymbol(v)!).Type;
-        if (type.TypeKind == TypeKind.Delegate)
+        if (type.TypeKind == TypeKind.Delegate && model.GetDeclaredSymbol(v) is ILocalSymbol inlined && Inlined(inlined))
         {
             // `Func<int, int> twice = x => x * 2;` writes nothing: each `twice(n)` becomes the expression itself.
             if (v.Initializer.Value is not LambdaExpressionSyntax { ExpressionBody: not null } fn) throw new Unsupported(v, "a delegate variable that is not `x => expression`");
@@ -2077,7 +2485,7 @@ class Translator(Models model, string pkg)
             case ConditionalAccessExpressionSyntax { WhenNotNull: MemberBindingExpressionSyntax bound } ca:
                 var member = model.GetSymbolInfo(bound).Symbol;
                 var read = member is IPropertySymbol { Name: "Length", ContainingType.SpecialType: SpecialType.System_String } ? "sangre_v.len().to_i32()"
-                    : IsData(member) ? $"sangre_v.{Id(member!.Name)}.clone()"
+                    : IsData(member) ? $"sangre_v.{Id(Field(member!))}.clone()"
                     : throw new Unsupported(u, "`?.` followed by anything but a field or Length");
                 var from = IsOpt(ca.Expression) ? OptOf(ca.Expression) : $".Some({Expr(ca.Expression)})";
                 return $"(match {from} {{ .Some(sangre_v) => {(IsOptSym(member) ? read : $"Option.Some({read})")}, .None => Option<{Ty(Bare(model.GetTypeInfo(bound).Type!), u)}>.None }})";
@@ -2174,8 +2582,9 @@ class Translator(Models model, string pkg)
         ExpressionSyntax src = top;
         while (IsLinq(src)) { stages.Insert(0, (InvocationExpressionSyntax)src); src = ((MemberAccessExpressionSyntax)((InvocationExpressionSyntax)src).Expression).Expression; }
         Queries(src);
-        if (!IsSeq(model.GetTypeInfo(src).Type)) throw new Unsupported(src, "a query over anything but an array or a List");
-        var source = Expr(src);
+        var setSrc = IsSet(model.GetTypeInfo(src).Type);
+        if (!IsSeq(model.GetTypeInfo(src).Type) && !setSrc) throw new Unsupported(src, "a query over anything but an array, a List or a HashSet");
+        var source = setSrc ? $"{Atom(Core(Unparen(src)))}.keys()" : Expr(src);
         var type = SeqElem(model.GetTypeInfo(src).Type!);
 
         ExpressionSyntax Bind(InvocationExpressionSyntax stage, string cur)
@@ -2193,7 +2602,7 @@ class Translator(Models model, string pkg)
         }
         // An element on its way into a result. A string is copied; an object would be a second reference.
         string Copy(string cur, ITypeSymbol t, bool looped) =>
-            IsString(t) ? $"{cur}.clone()"
+            IsString(t) || t.IsTupleType ? $"{cur}.clone()"
             : IsObj(t) || IsSeq(t) || IsDict(t)
                 ? looped ? $"{cur}.clone()" : throw new Unsupported(top, "a query that keeps objects that also stay in their list (an object has one owner for now; loop over the query with foreach, or select values)")
                 : cur;
@@ -2379,7 +2788,7 @@ class Translator(Models model, string pkg)
         var t = model.GetTypeInfo(e).Type;
         var u = Unparen(e);
         if (u is not (IdentifierNameSyntax or ElementAccessExpressionSyntax or MemberAccessExpressionSyntax) || model.GetConstantValue(e).HasValue) return s;
-        if (IsString(t)) return $"{s}.clone()";
+        if (IsString(t) || t is INamedTypeSymbol { IsTupleType: true }) return $"{s}.clone()"; // a tuple is a value: each place has its own
         if (IsShared(t)) return s; // the reference is a number: as many copies as you like
         // A local object moves to its new place. Anything else would be a second reference to an object that stays where it is.
         var movable = u is IdentifierNameSyntax && model.GetSymbolInfo(u).Symbol is ILocalSymbol l && l.DeclaringSyntaxReferences[0].GetSyntax() is not ForEachStatementSyntax && !aliases.ContainsKey(l);
@@ -2398,8 +2807,48 @@ class Translator(Models model, string pkg)
         return s;
     }
 
+    // The first value of a tuple field. Blood wants a function there, not a tuple written out.
+    readonly SortedDictionary<string, string> tupleZeros = [];
+    string TupleZero(INamedTypeSymbol tuple, SyntaxNode at)
+    {
+        var name = "sangre_zero_" + Mangle(Ty(tuple, at));
+        tupleZeros[name] = $"priv fn {name}() -> {Ty(tuple, at)} {{\n    return ({string.Join(", ", tuple.TupleElements.Select(x => Zero(x.Type, at)))})\n}}";
+        return $"{name}()";
+    }
+
+    // t.Item2 or t.name: which part of the tuple it is, counted from 0
+    int? TuplePart(ExpressionSyntax e) => e is MemberAccessExpressionSyntax && model.GetSymbolInfo(e).Symbol is IFieldSymbol { ContainingType.IsTupleType: true } f
+        ? int.Parse((f.CorrespondingTupleField ?? f).Name[4..]) - 1 : null;
+
+    // var (a, b) = pair;  (x, y) = (y, x);  foreach (var (k, v) in pairs): the whole tuple first, then each part to its place
+    void Deconstruct(ExpressionSyntax left, string tuple, ITypeSymbol type)
+    {
+        var parts = left switch
+        {
+            DeclarationExpressionSyntax { Designation: ParenthesizedVariableDesignationSyntax many } => many.Variables.Select(x => (SyntaxNode)x).ToList(),
+            TupleExpressionSyntax t => t.Arguments.Select(x => (SyntaxNode)x.Expression).ToList(),
+            _ => throw new Unsupported(left, "this on the left of ="),
+        };
+        var types = ((INamedTypeSymbol)type).TupleElements;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var plain = types[i].Type is { SpecialType: not (SpecialType.None or SpecialType.System_String) } or { TypeKind: TypeKind.Enum } || IsShared(types[i].Type);
+            var value = $"{tuple}.{i}{(plain ? "" : ".clone()")}";
+            switch (parts[i])
+            {
+                case DiscardDesignationSyntax or IdentifierNameSyntax { Identifier.Text: "_" }: break;
+                case SingleVariableDesignationSyntax one: Line($"let {Id(one.Identifier.Text)}: {Ty(types[i].Type, left)} = {value}"); break;
+                case DeclarationExpressionSyntax { Designation: SingleVariableDesignationSyntax one }: Line($"let {Id(one.Identifier.Text)}: {Ty(types[i].Type, left)} = {value}"); break;
+                case DeclarationExpressionSyntax { Designation: DiscardDesignationSyntax }: break;
+                case ExpressionSyntax place when place is not (TupleExpressionSyntax or DeclarationExpressionSyntax): Line($"{Place(place)} = {value}"); break;
+                default: throw new Unsupported(parts[i], "a tuple inside a tuple on the left of =");
+            }
+        }
+    }
+
     string Place(ExpressionSyntax e) => e switch
     {
+        MemberAccessExpressionSyntax part when TuplePart(part) is { } index => $"{Place(part.Expression)}.{index}",
         IdentifierNameSyntax id when model.GetSymbolInfo(id).Symbol is ILocalSymbol or IParameterSymbol => Core(e),
         ElementAccessExpressionSyntax => Core(e),
         IdentifierNameSyntax or ThisExpressionSyntax or MemberAccessExpressionSyntax when e is ThisExpressionSyntax || IsData(model.GetSymbolInfo(e).Symbol) => Core(e),
@@ -2420,7 +2869,7 @@ class Translator(Models model, string pkg)
                 if (DictSlot(a.Left) is { } ds)
                     return $"let _ = {ds.Map}.replace({ds.Key}, {(op == "=" ? Owned(a.Right) : $"{ds.Get} {op[..^1]} {Atom(Expr(a.Right))}")})";
                 if (op == "=") return $"{Place(a.Left)} = {Owned(a.Right)}";
-                if (IsString(tt)) return op == "+=" ? $"{Place(a.Left)}.push({Str(a.Right)})" : throw new Unsupported(a, $"'{op}' on strings");
+                if (IsString(tt)) return op == "+=" ? $"{Place(a.Left)}.push({(IsString(model.GetTypeInfo(a.Right).Type) ? Str(a.Right) : $"\"{Parts(a.Right)}\"")})" : throw new Unsupported(a, $"'{op}' on strings");
                 var right = Expr(a.Right);
                 // C# narrows the result of a compound assignment back to the target type; Blood needs both sides equal.
                 if (!model.GetConstantValue(a.Right).HasValue && !Same(tt, model.GetTypeInfo(a.Right).ConvertedType))
@@ -2474,6 +2923,8 @@ class Translator(Models model, string pkg)
         var info = model.GetTypeInfo(e);
         var bare = Unparen(e);
         if (hoisted.TryGetValue(bare, out var taken) && !hoistedOpt.Contains(bare)) return taken;
+        if (fnOf.TryGetValue(bare, out var fnValue)) return FnMake(fnValue);
+        if (FnCall(bare) is { } fnShape) return FnInvoke((InvocationExpressionSyntax)bare, fnShape);
         if (IsNull(bare)) throw new Unsupported(e, "null here (only something declared with ?, such as `string? name`, can be null)");
         if (IsOpt(bare))
         {
@@ -2488,7 +2939,9 @@ class Translator(Models model, string pkg)
         var s = Core(e);
         // C# converts implicitly (int -> long, int -> double ...); Blood wants it spelled out.
         var target = info.ConvertedType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } lifted ? lifted.TypeArguments[0] : info.ConvertedType;
-        if (info.Type != null && target != null && !Same(info.Type, target) && !IsSeq(info.Type) && !IsNullableType(info.Type) && !IsObj(info.Type))
+        // a HashSet read as a sequence (string.Join, LINQ, a foreach elsewhere): its items, in order
+        if (IsSet(info.Type) && !IsSet(target)) return $"{Atom(s)}.keys()";
+        if (info.Type != null && target != null && !Same(info.Type, target) && !IsSeq(info.Type) && !IsNullableType(info.Type) && !IsObj(info.Type) && !info.Type.IsTupleType)
             s = $"{Atom(s)}.to_{Ty(target, e)}()";
         return s;
     }
@@ -2559,6 +3012,9 @@ class Translator(Models model, string pkg)
 
     string Core(ExpressionSyntax e)
     {
+        if (fnOf.TryGetValue(e, out var fnValue)) return FnMake(fnValue);
+        if (FnCall(e) is { } fnShape) return FnInvoke((InvocationExpressionSyntax)e, fnShape);
+        if (e is MemberAccessExpressionSyntax part && TuplePart(part) is { } index) return $"{Atom(Expr(part.Expression))}.{index}";
         switch (e)
         {
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Message", Expression: IdentifierNameSyntax ex } when caught.TryGetValue(model.GetSymbolInfo(ex).Symbol!, out var held):
@@ -2659,7 +3115,7 @@ class Translator(Models model, string pkg)
                 if (structThis && IsShared(thisType) && e.Parent is not MemberAccessExpressionSyntax) throw new Unsupported(e, "`this` handed on from the constructor of a class whose objects are shared (do it after `new`)");
                 return "this";
             case IdentifierNameSyntax id when IsData(model.GetSymbolInfo(id).Symbol): // a field without `this.`
-                return $"{ThisDot}{Id(id.Identifier.Text)}";
+                return $"{ThisDot}{Id(Field(model.GetSymbolInfo(id).Symbol!))}";
             case IdentifierNameSyntax id when IsComputed(model.GetSymbolInfo(id).Symbol):
                 return Member("this", thisType, model.GetSymbolInfo(id).Symbol!, id);
             case MemberAccessExpressionSyntax prop when IsComputed(model.GetSymbolInfo(prop).Symbol):
@@ -2689,21 +3145,67 @@ class Translator(Models model, string pkg)
             case MemberAccessExpressionSyntax carried when IsValue(model.GetTypeInfo(carried.Expression).Type):
                 return $"{Atom(Expr(carried.Expression))}.{carried.Name.Identifier.Text.ToLowerInvariant()}";
             case MemberAccessExpressionSyntax field when model.GetSymbolInfo(field).Symbol is { } fs && IsData(fs):
-                return $"{Obj(field.Expression)}.{Id(fs.Name)}";
+                return $"{Obj(field.Expression)}.{Id(Field(fs))}";
             case BaseObjectCreationExpressionSyntax carriedNew when IsValue(model.GetTypeInfo(carriedNew).Type):
                 return "SangreMsg { " + string.Join(", ", (carriedNew.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
                     ? $"{f.Identifier.Text.ToLowerInvariant()}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"))) + " }";
             case BaseObjectCreationExpressionSyntax made0 when model.GetSymbolInfo(made0).Symbol is IMethodSymbol { IsImplicitlyDeclared: false } declared && Mine(declared):
-                if (made0.Initializer != null) throw new Unsupported(made0, "an initializer after a constructor call");
-                return Made(declared.ContainingType, $"{TypeName(declared.ContainingType)}.{Fn(declared, "create")}({Heap(declared, made0.ArgumentList!.Arguments.Count > 0)}{Args(declared, made0.ArgumentList!)}){(Fails(declared) ? "?" : "")}");
+                var ctorMade = $"{TypeName(declared.ContainingType)}.{Fn(declared, "create")}({Heap(declared, made0.ArgumentList!.Arguments.Count > 0)}{Args(declared, made0.ArgumentList!)}){(Fails(declared) ? "?" : "")}";
+                if (made0.Initializer != null)
+                {
+                    // new T(args) { A = 1 }: the constructor first, then the fields, as C# does
+                    var later = made0.Initializer.Expressions.Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set && IsData(model.GetSymbolInfo(f).Symbol)
+                        ? $"sangre_new.{Id(Field(model.GetSymbolInfo(f).Symbol!))} = {Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))}; " : throw new Unsupported(x, "this initializer"));
+                    ctorMade = $"{{ let sangre_new: {TypeName(declared.ContainingType)} = {ctorMade}; {string.Concat(later)}sangre_new }}";
+                }
+                return Made(declared.ContainingType, ctorMade);
             case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct or TypeKind.Class } made && Mine(made):
                 var sets = (oc.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
-                    ? (Id(f.Identifier.Text), Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))) : throw new Unsupported(x, "this initializer"));
+                    ? (Id(Field(model.GetSymbolInfo(f).Symbol!)), Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))) : throw new Unsupported(x, "this initializer"));
                 return Made(made, Literal((INamedTypeSymbol)made, sets.ToDictionary(x => x.Item1, x => x.Item2)));
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Length" } len
                 when model.GetTypeInfo(len.Expression).Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_String }:
                 // ponytail: for strings this counts UTF-8 bytes, C# counts UTF-16 units; same for ASCII.
                 return $"{Atom(Expr(len.Expression))}.len().to_i32()";
+            case TupleExpressionSyntax tuple:
+                return $"({string.Join(", ", tuple.Arguments.Select(x => Owned(x.Expression)))})";
+            // string.Join(", ", numbers): each item as text first
+            case InvocationExpressionSyntax { ArgumentList.Arguments: [var sep, var joined] } join when model.GetSymbolInfo(join).Symbol is IMethodSymbol { Name: "Join", ContainingType.SpecialType: SpecialType.System_String }
+                && model.GetTypeInfo(joined.Expression).Type is var jt && (jt is IArrayTypeSymbol || jt is INamedTypeSymbol { TypeArguments.Length: 1 }) && SeqElem(jt!) is { SpecialType: not (SpecialType.System_String or SpecialType.None) } je:
+            {
+                var text = je.SpecialType switch
+                {
+                    SpecialType.System_Double or SpecialType.System_Single => Num("sangre_j"),
+                    SpecialType.System_Boolean => "${if sangre_j { \"True\" } else { \"False\" }}",
+                    SpecialType.System_Char => throw new Unsupported(join, "string.Join over chars"),
+                    _ => "${sangre_j}",
+                };
+                return $"{{ let sangre_js: Vec<str> = Vec.new<str>(); for sangre_j in {Expr(joined.Expression)} {{ sangre_js.push(\"{text}\") }}; std.text.join(sangre_js, {Expr(sep.Expression)}) }}";
+            }
+            case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 }, Initializer: { } items } sn when IsSet(model.GetTypeInfo(sn).Type):
+                return $"sangre_set_of({List(items.Expressions)})";
+            case BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: [var from], Initializer: null } sn when IsSet(model.GetTypeInfo(sn).Type):
+                return IsSet(model.GetTypeInfo(from.Expression).Type) ? $"{Atom(Core(Unparen(from.Expression)))}.clone()" : IsSeq(model.GetTypeInfo(from.Expression).Type) ? $"sangre_set_of({Expr(from.Expression)})" : throw new Unsupported(sn, "a HashSet from anything but a list, an array or another HashSet");
+            case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax sm } si when IsSet(model.GetTypeInfo(sm.Expression).Type):
+            {
+                var set = Atom(Expr(sm.Expression));
+                var sa = si.ArgumentList.Arguments.Select(x => x.Expression).ToList();
+                string Others() => IsSet(model.GetTypeInfo(sa[0]).Type) ? Expr(sa[0]) : IsSeq(model.GetTypeInfo(sa[0]).Type) ? Expr(sa[0]) : throw new Unsupported(si, $"HashSet.{sm.Name.Identifier.Text} with anything but a list, an array or a HashSet");
+                return sm.Name.Identifier.Text switch
+                {
+                    "Add" => $"sangre_dict_try_add(mut {set}, {Owned(sa[0])}, true)",
+                    "Contains" => $"{set}.contains({Expr(sa[0])})",
+                    "Remove" => $"sangre_dict_remove(mut {set}, {Expr(sa[0])})",
+                    "Clear" => $"{set}.clear()",
+                    "UnionWith" => $"sangre_set_union(mut {set}, {Others()})",
+                    "ExceptWith" => $"sangre_set_except(mut {set}, {Others()})",
+                    "IntersectWith" => $"sangre_set_intersect(mut {set}, {Others()})",
+                    "Overlaps" => $"sangre_set_count({set}, {Others()}) > 0",
+                    "IsSubsetOf" => $"sangre_set_count({set}, {Others()}) == {set}.len()",
+                    "SetEquals" => $"sangre_set_equals({set}, {Others()})",
+                    var other => throw new Unsupported(si, $"HashSet.{other}"),
+                };
+            }
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Count" } dn when IsDict(model.GetTypeInfo(dn.Expression).Type):
                 return $"{Atom(Expr(dn.Expression))}.len().to_i32()";
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Keys" or "Values" } kv when IsDict(model.GetTypeInfo(kv.Expression).Type):
@@ -2796,7 +3298,7 @@ class Translator(Models model, string pkg)
                     throw new Unsupported(inv, $"'{inv.Expression}': it is not in this file and not in the bridge table");
                 var toBase = inv.Expression is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax }; // base.Method(): that class's own code
                 var recv = callee.IsStatic ? "" : inv.Expression is MemberAccessExpressionSyntax target && !toBase ? Atom(Expr(target.Expression)) : "this";
-                var fn = callee.IsStatic ? Id(callee.Name + Gen(callee)) : IsDispatched(callee) && !toBase ? Dispatcher(callee) : Fn(callee, callee.Name + Gen(callee));
+                var fn = callee.IsStatic ? Id(callee.Name + Gen(callee)) : IsDispatched(callee) && !toBase ? Dispatcher(callee) + Gen(callee) : Fn(callee, callee.Name + Gen(callee));
                 if (!callee.IsStatic && IsShared(callee.ContainingType))
                 {
                     if (structThis && recv == "this") throw new Unsupported(inv, "calling a method of the object from its own constructor, in a class whose objects are shared (do it after `new`)");
@@ -2848,10 +3350,21 @@ class Translator(Models model, string pkg)
             return inner is null or "" ? inner : $"{pad}match {e} {{ .Some({r}) => {{\n{inner}{pad}}}, .None => {{}} }}\n";
         }
         if (IsShared(t)) return $"{pad}{heap}.sangre_todo_{TypeName(t)}.push({e})\n";
+        if (t is INamedTypeSymbol { IsTupleType: true } tuple)
+        {
+            var all = "";
+            for (var i = 0; i < tuple.TupleElements.Length; i++)
+            {
+                if (Reach($"{e}.{i}", tuple.TupleElements[i].Type, false, heap, pad, open, at) is not { } one) return null;
+                all += one;
+            }
+            return all;
+        }
         if (IsSeq(t) || IsDict(t))
         {
             var elem = t is IArrayTypeSymbol arr ? arr.ElementType : ((INamedTypeSymbol)t).TypeArguments[^1];
             var keys = IsDict(t) ? ReachItems(e, ".keys()", ((INamedTypeSymbol)t).TypeArguments[0], heap, pad, open, at) : "";
+            if (IsSet(t)) return keys;
             return keys == null || ReachItems(e, IsDict(t) ? ".values()" : "", elem, heap, pad, open, at) is not { } values ? null : keys + values;
         }
         if (t is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } mine && Mine(mine))
@@ -2867,7 +3380,27 @@ class Translator(Models model, string pkg)
             return all;
         }
         // anything else that could keep an object (a Func, a tuple, a HashSet of objects) is not followed
-        if (t.TypeKind == TypeKind.Delegate) return null;
+        if (InvokeOf(t) is { } invoke)
+        {
+            // what the lambdas of this shape captured
+            var shape = FnSig(invoke, at);
+            if (!FnShared(shape, [])) return "";
+            if (!fnOpen.Add(shape)) return null; // a lambda that holds a lambda of its own shape: not followed
+            var all = "";
+            foreach (var f in fnValues.Where(f => f.Sig == shape))
+            {
+                if (f.This) all += $"{pad}{heap}.sangre_todo_{TypeName(f.Owner!)}.push({e}.l{f.Id}_this)\n";
+                foreach (var cap in f.Captures)
+                {
+                    var one = cells.TryGetValue(cap, out var cell) ? $"{pad}{heap}.sangre_todo_{cell}.push({e}.l{f.Id}_{cap.Name})\n" : Boxed(cap) ? ReachItems($"{e}.l{f.Id}_{cap.Name}", "", CapType(cap), heap, pad, open, at)
+                        : Reach($"{e}.l{f.Id}_{cap.Name}", IsOptSym(cap) ? CapType(cap) : Bare(CapType(cap)), IsOptSym(cap), heap, pad, open, at);
+                    if (one == null) { fnOpen.Remove(shape); return null; }
+                    all += one;
+                }
+            }
+            fnOpen.Remove(shape);
+            return all;
+        }
         if (t is INamedTypeSymbol { IsGenericType: true } g && g.TypeArguments.Any(a => Reach("x", a, false, heap, pad, open, at) != "")) return null;
         return "";
     }
@@ -2891,7 +3424,7 @@ class Translator(Models model, string pkg)
         collects = false;
         var types = model.Nodes.OfType<TypeDeclarationSyntax>().Select(d => model.GetDeclaredSymbol(d)).OfType<INamedTypeSymbol>()
             .Where(x => !x.IsGenericType).Concat(instances).Where(x => IsShared(x)).GroupBy(x => TypeName(x)).ToDictionary(g => g.Key, g => g.First());
-        if (SharedNames.Any(n => !types.ContainsKey(n))) return "";
+        if (SharedNames.Any(n => !types.ContainsKey(n) && !cellKinds.ContainsKey(n))) return "";
         var names = SharedNames.Order().ToList();
         var b = new StringBuilder();
         foreach (var n in names)
@@ -2933,9 +3466,9 @@ class Translator(Models model, string pkg)
         {
             var open = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             var inside = "";
-            foreach (var (name, type) in Fields(types[n]))
+            foreach (var (name, type) in cellKinds.TryGetValue(n, out var kind) ? [("v", CellOpt(kind) ? CapType(kind) : Bare(CapType(kind)))] : Fields(types[n]))
             {
-                if (Reach($"sangre_heap.{n}[at].{Id(name)}", type, false, "sangre_heap", "                ", open, at) is not { } one) return "";
+                if (Reach($"sangre_heap.{n}[at].{Id(name)}", type, kind != null && CellOpt(kind), "sangre_heap", "                ", open, at) is not { } one) return "";
                 inside += one;
             }
             b.AppendLine($"        while k_{n} < sangre_heap.sangre_todo_{n}.len() {{");
@@ -3001,6 +3534,11 @@ class Translator(Models model, string pkg)
             if (decl.SpanStart >= pos) continue;
             if (decl.Ancestors().OfType<SwitchSectionSyntax>().FirstOrDefault() is { } section && !section.Span.Contains(pos)) continue;
             var type = local is ILocalSymbol l ? l.Type : ((IParameterSymbol)local).Type;
+            if (cells.TryGetValue(local, out var cell))
+            {
+                if (local is ILocalSymbol && aliases.ContainsKey(local)) roots += $"{pad}sangre_heap.sangre_todo_{cell}.push({Id(local.Name)}_cell)\n";
+                continue;
+            }
             var aliased = aliases.TryGetValue(local, out var place);
             if (aliased && !IsShared(type)) continue; // a second name for something that is reached anyway
             // `var x = new T()` is typed T? by C#; whether the local is an Option is IsOptSym's call
