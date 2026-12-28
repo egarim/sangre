@@ -24,6 +24,8 @@ Three terminals, from the repo:
 ./sangre.sh build sample/plaza && ./out/plaza/plaza
 ```
 
+`./sangre.sh app sample/plaza --name Plaza` makes `out/plaza/Plaza.app` instead, to open like any other app.
+
 The second line is optional: it adds three people with posts and pictures, so the feed is not empty. Then press
 **Create account** in the window. A second window, started the same way, is a second person: what one posts shows
 in the other within four seconds.
@@ -38,7 +40,7 @@ where the server keeps its data (default: the folder `store`).
 | Accounts | `Secret.Hash` and `Secret.Check` for passwords, `Secret.Token` for the sign-in, kept as `Secret.Digest` |
 | Who is asking | `Http.Serve(port, Answer)` with `Answer(method, url, token, body)` |
 | Data | `Store.Answer`, with an index on each field that is looked up |
-| Pictures | `Files.ToBase64` up, `Files.FromBase64` down into `plaza-cache`, then `v.Image` and `v.Avatar` |
+| Pictures | `Files.ToBase64` up, `Files.FromBase64` down into `~/Library/Caches/Plaza`, then `v.Image` and `v.Avatar` |
 | News without a click | `App.Run(..., Msg.Tick, 4000)` asks the server again every four seconds |
 
 ## What it does not do yet

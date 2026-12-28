@@ -1,7 +1,7 @@
 // Plaza, a small social network: the window. It talks to sample/plaza-server.
 //   ./sangre.sh build sample/plaza && ./out/plaza/plaza            (PLAZA_SERVER says where, default http://127.0.0.1:8790)
 // ponytail: requests run inside On, so the window waits while the server answers; fine on one machine or one network.
-// ponytail: a picture is named by typing its path; a file dialog is the upgrade. Pictures are kept in ./plaza-cache.
+// ponytail: a picture is named by typing its path; a file dialog is the upgrade. Pictures are kept in ~/Library/Caches/Plaza.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -31,6 +31,7 @@ class Person
 class State
 {
     public string Server = "";
+    public string Cache = "";       // the folder pictures are kept in
     public string Token = "";
     public int Me;
     public string MyName = "";
@@ -54,7 +55,7 @@ static class Plaza
     static string Ask(State s, string method, string path, string body) =>
         Http.Send(method, s.Server + path, new[] { "Authorization", "Bearer " + s.Token }, body);
 
-    static string Picture(int number) => number == 0 ? "" : $"plaza-cache/{number}.img";
+    static string Picture(string cache, int number) => number == 0 ? "" : $"{cache}/{number}.img";
 
     static string Initials(string name) => name.Length < 2 ? "?" : name.Substring(0, 2).ToUpper();
 
@@ -71,7 +72,7 @@ static class Plaza
     {
         if (number == 0 || s.Have.Contains(number)) return;
         s.Have.Add(number);
-        Files.FromBase64(Picture(number), Json.Text(Ask(s, "GET", $"/photos/{number}", ""), "data"));
+        Files.FromBase64(Picture(s.Cache, number), Json.Text(Ask(s, "GET", $"/photos/{number}", ""), "data"));
     }
 
     static void Refresh(State s)
@@ -178,13 +179,13 @@ static class Plaza
         });
     }
 
-    static void DrawPost(Post p, View v)
+    static void DrawPost(Post p, string cache, View v)
     {
         v.Row(r =>
         {
             r.Dock(40, left =>
             {
-                left.Avatar(Picture(p.Avatar), Initials(p.Name), 40);
+                left.Avatar(Picture(cache, p.Avatar), Initials(p.Name), 40);
                 left.Space();
             });
             r.Fill(body =>
@@ -196,7 +197,7 @@ static class Plaza
                     head.Space();
                 });
                 body.Label(p.Text);
-                if (p.Photo != 0) body.Image(Picture(p.Photo), 420, 236);
+                if (p.Photo != 0) body.Image(Picture(cache, p.Photo), 420, 236);
                 body.Row(foot =>
                 {
                     if (p.Liked) foot.Button($"♥ {p.Likes}", Msg.Like, p.Id, Kind.Primary);
@@ -220,7 +221,7 @@ static class Plaza
                     me.Title("Plaza");
                     me.Row(r =>
                     {
-                        r.Avatar(Picture(s.MyAvatar), Initials(s.MyName), 44);
+                        r.Avatar(Picture(s.Cache, s.MyAvatar), Initials(s.MyName), 44);
                         r.Label(s.MyName);
                     });
                     me.Item("Everyone", s.Tab == 0, Msg.Tab, 0);
@@ -244,7 +245,7 @@ static class Plaza
                         {
                             list.Row(r =>
                             {
-                                r.Avatar(Picture(one.Avatar), Initials(one.Name), 40);
+                                r.Avatar(Picture(s.Cache, one.Avatar), Initials(one.Name), 40);
                                 r.Label(one.Name);
                                 r.Space();
                                 if (one.Follows) r.Button("Following", Msg.Follow, one.Id, Kind.Secondary);
@@ -266,7 +267,7 @@ static class Plaza
                     main.Divider();
                     main.Scroll(feed =>
                     {
-                        foreach (var p in s.Posts) DrawPost(p, feed);
+                        foreach (var p in s.Posts) DrawPost(p, s.Cache, feed);
                         if (s.Posts.Count == 0) feed.Muted(s.Tab == 1 ? "Follow someone, and their posts come here." : "Nothing has been posted yet.");
                     });
                 }
@@ -309,7 +310,10 @@ static class Plaza
         var s = new State();
         var server = Environment.GetEnvironmentVariable("PLAZA_SERVER") ?? "";
         s.Server = server == "" ? "http://127.0.0.1:8790" : server;
-        Directory.CreateDirectory("plaza-cache");
+        // Started as an app, the program runs in "/", where nothing can be written: pictures go under the home folder.
+        var home = Environment.GetEnvironmentVariable("HOME") ?? "";
+        s.Cache = home == "" ? "plaza-cache" : home + "/Library/Caches/Plaza";
+        Directory.CreateDirectory(s.Cache);
         s.Token = Environment.GetEnvironmentVariable("PLAZA_TOKEN") ?? "";
         if (s.Token != "")
         {
