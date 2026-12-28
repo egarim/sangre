@@ -372,8 +372,9 @@ priv fn sangre_sort_str(mut v: Vec<str>) {
 }
 
 // ---- http
-// One request, the whole answer as text. "" when the server could not be reached. Headers come as name, value, name, value.
-priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+// One request: the status and the whole answer as text. Status 0 when the server could not be reached.
+// Headers come as name, value, name, value.
+priv fn sangre_http_ask(method: str, url: str, headers: [str], body: str) -> (i32, str) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
     try {
         let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else if method == "DELETE" { .Delete } else { .Get }
         let req = http.ClientRequest.new(m, url)
@@ -384,7 +385,12 @@ priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str nee
         }
         if body.len() > 0 { req = req.with_json_body(body) }
         provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-            return http.Client.execute(req)?.text()?
+            let answer = http.Client.execute(req)?
+            return (answer.status.to_i32(), answer.text()?)
         }
-    } catch { _ => { return "" } }
+    } catch { _ => { return (0, "") } }
+}
+
+priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    return sangre_http_ask(method, url, headers, body).1
 }

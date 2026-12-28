@@ -31,7 +31,7 @@ dotnet run --project sample/shop > out/shop/dotnet.txt
 ./out/shop/shop > out/shop/native.txt
 diff out/shop/dotnet.txt out/shop/native.txt && echo "same output ($(wc -l < out/shop/native.txt | tr -d ' ') lines)"
 
-echo "== program: sample/web (JSON by path; Blood's http package), native output vs .NET output"
+echo "== program: sample/web (JSON by path; a document store behind Http.Local; Blood's http package), native output vs .NET output"
 ./sangre.sh build sample/web
 dotnet run --project sample/web > out/web/dotnet.txt
 ./out/web/web > out/web/native.txt

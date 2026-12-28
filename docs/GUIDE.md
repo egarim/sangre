@@ -246,6 +246,14 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - A server: `Http.Get(url)`, `Http.Post(url, json)` and `Http.Send(method, url, headers, body)` from `using Sangre;`
   give the answer's body as text, or `""` when the server could not be reached (`headers` is name, value, name,
   value). They run on Blood's `http` package, with HTTPS. `HttpClient`, `async` and `await` are not supported.
+- `Http.Ask(method, url, headers, body)` gives the status too: `var (status, text) = Http.Ask(...)`. 200, 404, ...
+  and 0 when the server could not be reached.
+- A server inside the program: `Http.Local("app://data", Answer);` once, in `Main`, with
+  `static string Answer(string method, string url, string body)`. Every request to an address that starts with the
+  prefix goes to `Answer` and never leaves the program; `""` from it is status 404. So data on the machine and data
+  on a server are read and written the same way, and moving from one to the other is a change of address. The
+  prefix is a constant and the handler a method's name. [sample/web](../sample/web) has a store of JSON documents
+  behind it: list, read, add, delete, one file for each collection.
 - JSON by path: `Json.Text(json, "lines.0.item")`, `Json.Number`, `Json.Has`, `Json.Count` (items of a list or fields
   of an object), `Json.Keys`, `Json.Raw` (that part, still JSON) and `Json.Quote(text)` to write a string into JSON.
   What is not there is `""`, `0` or empty: nothing throws. `System.Text.Json` and its attributes are not supported.
