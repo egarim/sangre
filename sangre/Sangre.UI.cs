@@ -37,6 +37,7 @@ namespace Sangre
         public void Property<TMsg>(string name, string value, TMsg typed, TMsg entered) where TMsg : Enum { }   // a row whose value can be typed over; Enter sends `entered`
         public void Status(string text) { }                    // the blue strip at the bottom of the window
         public void Dock(int width, Action<View> body) { }     // a docked side column, square and flush
+        public void Page(Action<View> body) { }                // a Pane with room around its content: the page of an edge-to-edge window
         public void Pane(Action<View> body) { }                // a flush column that takes the space that is left
         public void Bar(Action<View> body) { }                 // a toolbar strip
         public void Tool<TMsg>(string label, TMsg msg) where TMsg : Enum { }                 // a flat toolbar button
@@ -81,6 +82,16 @@ namespace Sangre
         public void Fill(Action<View> body) { }    // a column that takes the space that is left
         public void Card(string title, string subtitle, Action<View> body) { }
         public void Switch<TMsg>(string label, bool on, TMsg msg) where TMsg : Enum { }
+        public void Checkbox<TMsg>(string label, bool on, TMsg msg) where TMsg : Enum { }
+        public void Radio<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }                  // one of several, one under the other; a click sends value.Number
+        public void Segments<TMsg>(string[] labels, int selected, int width, TMsg msg) where TMsg : Enum { }    // one of several, side by side in one strip
+        public void Select<TMsg>(string placeholder, string[] options, int selected, bool open, TMsg toggle, TMsg pick) where TMsg : Enum { }   // a dropdown: `toggle` opens and closes it, `pick` carries value.Number; -1 is nothing chosen
+        public void Slider<TMsg>(string label, int value, int min, int max, TMsg msg) where TMsg : Enum { }     // whole numbers; dragging sends value.Number
+        public void Area<TMsg>(string label, string text, int height, TMsg msg) where TMsg : Enum { }           // a Field with a height, for longer text
+        public void Dialog<TMsg>(bool open, string title, TMsg close, Action<View> body) where TMsg : Enum { }  // a box over the dimmed window; Escape or a click outside sends `close`
+        public void Cells<TMsg>(string[] texts, int[] widths, bool header, TMsg msg, int number) where TMsg : Enum { }   // a header row you can click, to sort
+        public void Callout(Tone tone, string title, string message) { }   // a coloured note: Neutral and Accent are "information"
+        public void Spinner() { }                                          // a turning ring, for "working"
         public void Row(Action<View> body) { }
         public void Column(Action<View> body) { }
         public void Space() { }

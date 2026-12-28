@@ -554,7 +554,7 @@ class Translator(Models model, string pkg)
         ["IComparable.CompareTo"] = "sangre_cmp({0}, {1})",
         ["Int32.CompareTo"] = "sangre_cmp({0}, {1})",
         ["Double.CompareTo"] = "sangre_cmp({0}, {1})",
-        ["String.CompareTo"] = "sangre_cmp_str({0}, {1})",
+        ["String.CompareTo"] = "sangre_cmp_str({0}, {1})", ["String.CompareOrdinal"] = "sangre_cmp_str({0}, {1})",
         ["String.Compare/2"] = "sangre_cmp_str({0}, {1})",
         ["String.StartsWith"] = "{0}.starts_with({1})",
         ["String.EndsWith"] = "{0}.ends_with({1})",
@@ -2010,6 +2010,11 @@ class Translator(Models model, string pkg)
                 Line($"let {dockSt} = {v}.style(ui.Style {{ bg: .Some(ui.Color.from_rgb(0x1a1a1du32, 1.0)) }})");
                 Group(1, $"{v}.col({key}, ui.Box {{ w: .Fixed {{ pt: {Pt(a[0])} }}, h: .Fill, style: {dockSt} }})");
                 break;
+            case "Page":
+                var pageSt = $"sangre_st{keys++}";
+                Line($"let {pageSt} = {v}.style(ui.Style {{ pad: ui.Insets.all(16.0) }})");
+                Group(0, $"{v}.col({key}, ui.Box {{ h: .Fill, gap: 10.0, style: {pageSt} }})");
+                break;
             case "Pane": Group(0, $"{v}.col({key}, ui.Box {{ h: .Fill }})"); break;
             case "Layers": Group(0, $"{v}.stack({key}, ui.Box {{ w: .Fill, h: .Fill }})"); break; // children lie over each other: a page, then its Popups
             case "Bar":
@@ -2097,7 +2102,7 @@ class Translator(Models model, string pkg)
                 };
                 var (texts, widths) = (Items(a[0]), Items(a[1]));
                 var (cellSt, cellV) = ($"sangre_st{keys}", $"sangre_r{keys++}");
-                var head = a.Count == 3; // Cells(texts, widths, true) is a header row
+                var head = a.Count is 3 or 5; // Cells(texts, widths, true) is a header row; with a message after it, one you can click
                 Line($"let {cellSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(12.0, 4.0){(head ? ", bg: .Some(ui.Color.from_rgb(0x202024u32, 1.0)), color: .Some(ui.Color.from_rgb(0x8d8d98u32, 1.0))" : a.Count > 3 ? ", hover_bg: .Some(ui.Color.from_rgb(0x26262cu32, 1.0))" : "")} }})");
                 Line($"{v}.row({key}, ui.Box {{ gap: 8.0, style: {cellSt} }}) {{ mut {cellV} =>");
                 for (var c = 0; c < texts.Count; c++)
@@ -2105,7 +2110,7 @@ class Translator(Models model, string pkg)
                         ? $"    {cellV}.col(\"c{c}\", ui.Box {{ w: .Fixed {{ pt: {Pt(widths[c])} }} }}) {{ mut n => n.text(\"t\", {Str(texts[c])}, n.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(head ? "SEMIBOLD" : "REGULAR")})))) }}"
                         : $"    {cellV}.text(\"c{c}\", {Str(texts[c])}, {cellV}.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(head ? "SEMIBOLD" : "REGULAR")}))))");
                 Line("}");
-                if (a.Count > 3) Line($"{v}.on_click({Msg(a[2], $", number: {Expr(a[3])}")})");
+                if (a.Count > 3) Line($"{v}.on_click({Msg(a[^2], $", number: {Expr(a[^1])}")})");
                 break;
             case "Code": Text("ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MONO))"); break;
             case "Scroll" when a.Count == 2: Group(1, $"{v}.scroll({key}, ui.Box {{ h: .Fixed {{ pt: {Pt(a[0])} }}, gap: 4.0 }})"); break;
@@ -2121,6 +2126,22 @@ class Translator(Models model, string pkg)
                 if (a[2] is not SimpleLambdaExpressionSyntax card) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Card");
                 Line($"ui.kit.card_titled(mut {v}, {key}, {Str(a[0])}, {Str(a[1])}, .Elevated, .Dark) {{ mut {Id(card.Parameter.Identifier.Text)} =>");
                 Inside(card, name);
+                Line("}");
+                break;
+            case "Checkbox": Line($"ui.kit.checkbox(mut {v}, {key}, {Str(a[0])}, if {Expr(a[1])} {{ .Checked }} else {{ .Unchecked }}, {Msg(a[2])}, .Dark)"); break;
+            case "Radio": Line($"ui.kit.radio_group(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), .Dark, |picked| {Msg(a[2], ", number: picked.to_i32()")})"); break;
+            case "Segments": Line($"ui.kit.segments(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), {Pt(a[2])}, .Dark, |picked| {Msg(a[3], ", number: picked.to_i32()")})"); break;
+            // Select(placeholder, options, selected, open, toggle, pick): the list drops while `open`; -1 is nothing chosen.
+            case "Select": Line($"ui.kit.select(mut {v}, {key}, {Str(a[0])}, {Expr(a[1])}, if {Atom(Expr(a[2]))} < 0 {{ .None }} else {{ .Some({Atom(Expr(a[2]))}.to_u64()) }}, {Expr(a[3])}, .Dark, {Msg(a[4])}, |picked| {Msg(a[5], ", number: picked.to_i32()")})"); break;
+            // ponytail: whole numbers only, because a message carries an int. A fraction needs a double in the message.
+            case "Slider": Line($"ui.kit.slider(mut {v}, {key}, {Str(a[0])}, {Atom(Expr(a[1]))}.to_f32(), ui.kit.SliderSpec {{ min: {Pt(a[2])}, max: {Pt(a[3])}, step: 1.0 }}, .Dark, |slid| {Msg(a[4], ", number: slid.round().to_i32()")})"); break;
+            case "Callout": Line($"ui.kit.callout(mut {v}, {key}, .{(Member(a[0]) is "Neutral" or "Accent" ? "Info" : Member(a[0]))}, {Str(a[1])}, {Str(a[2])}, .Dark)"); break;
+            case "Spinner": Line($"ui.kit.spinner(mut {v}, {key}, 18.0, ui.Color.from_rgb(0xe5484du32, 1.0))"); break;
+            case "Area": Line($"{v}.field({key}, {Str(a[0])}, {Str(a[1])}, ui.FieldSpec {{ h: .Fixed {{ pt: {Pt(a[2])} }} }}, |move typed| {Msg(a[3], ", text: typed")})"); break;
+            case "Dialog":
+                if (a[3] is not SimpleLambdaExpressionSyntax dialog) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Dialog");
+                Line($"ui.kit.dialog(mut {v}, {key}, {Expr(a[0])}, {Str(a[1])}, .Dark, {Msg(a[2])}) {{ mut {Id(dialog.Parameter.Identifier.Text)} =>");
+                Inside(dialog, name);
                 Line("}");
                 break;
             case "Switch": Line($"ui.kit.switch(mut {v}, {key}, {Str(a[0])}, {Expr(a[1])}, {Msg(a[2])}, .Dark)"); break;
