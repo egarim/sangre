@@ -281,6 +281,15 @@ Only numbers and `bool` can cross between .NET and the library for now.
   safe. The traffic is not encrypted: over the internet put it behind a private network or a proxy with HTTPS.
   One token is the whole sign-in: there are no users or rights yet. A client escapes what it puts in an address:
   `$"{server}/data/customers?where={Http.Escape("team = 'red'")}"`. See `sample/server` and `sample/web`.
+- PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
+  gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
+  texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats
+  and numerics, `true` and `false`, `json` and `jsonb` go into the rows as they are, nothing is `null`, and
+  anything else, a date too, is a text. A statement that returns nothing gives `[]`, and one that failed gives "";
+  `Sql.Ask` gives the error too: `var (error, rows) = Sql.Ask(...)`, with the server's code first (`23505: ...`).
+  Every statement opens its own connection (about 2 ms on the same machine), so there are no transactions across
+  statements yet: put what must happen together in one statement. Under .NET the project needs the `Npgsql`
+  package. See `sample/sql`.
 - Criteria, a filter written as text: `Json.Matches(document, "team = 'red' and (seats >= 10 or not active = true)")`.
   Comparisons `=`, `!=`, `<`, `<=`, `>`, `>=`; `contains`, `startswith`, `endswith`; `and`, `or`, `not` and
   brackets; values are `'text'` (`''` is one quote), a number, `true`, `false`, `null`; a field is a path, in `[ ]`

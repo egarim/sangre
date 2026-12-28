@@ -368,6 +368,67 @@ namespace Sangre
         }
     }
 
+    // PostgreSQL. The rows come back as JSON: [{"id":7,"name":"Ana"}, ...], read with Json.
+    //   var rows = Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" });
+    // $1, $2... take the values, as texts: write $1::int where a number is meant. Whole numbers, floats and numerics,
+    // true and false, json and jsonb go into the rows as they are; anything else, a date too, is a text.
+    // Under .NET this needs the Npgsql package in the project; built by Sangre it uses Blood's pg package.
+    public static class Sql
+    {
+        // The rows, or "" when the statement failed. A statement that returns nothing gives [].
+        public static string Query(string database, string sql, string[] values) => Ask(database, sql, values).Rows;
+        // The same with the error: "" when there is none; for one from the server, its code and message.
+        public static (string Error, string Rows) Ask(string database, string sql, string[] values)
+        {
+            System.Data.Common.DbConnection connection;
+            try
+            {
+                var address = new Uri(database);
+                var user = address.UserInfo.Split(':');
+                var type = Type.GetType("Npgsql.NpgsqlConnection, Npgsql") ?? throw new InvalidOperationException("add the Npgsql package to the project");
+                connection = (System.Data.Common.DbConnection)Activator.CreateInstance(type, $"Host={address.Host};Port={(address.Port < 0 ? 5432 : address.Port)};Username={Uri.UnescapeDataString(user[0])};Password={(user.Length > 1 ? Uri.UnescapeDataString(user[1]) : "")};Database={address.AbsolutePath.TrimStart('/')};Pooling=false")!;
+            }
+            catch (Exception e) { return ("address: " + e.Message, ""); }
+            using (connection)
+            {
+                try { connection.Open(); } catch (Exception) { return ("the database could not be reached", ""); }
+                try
+                {
+                    using var command = connection.CreateCommand();
+                    command.CommandText = sql;
+                    command.GetType().GetProperty("AllResultTypesAreUnknown")!.SetValue(command, true);   // every value as the server writes it
+                    foreach (var value in values)
+                    {
+                        var parameter = command.CreateParameter();
+                        parameter.Value = value;
+                        parameter.GetType().GetProperty("NpgsqlDbType")!.SetValue(parameter, Enum.Parse(parameter.GetType().GetProperty("NpgsqlDbType")!.PropertyType, "Unknown"));
+                        command.Parameters.Add(parameter);
+                    }
+                    using var reader = command.ExecuteReader();
+                    var oidOf = reader.GetType().GetMethod("GetDataTypeOID")!;
+                    var rows = new System.Collections.Generic.List<string>();
+                    while (reader.Read())
+                    {
+                        var cells = new System.Collections.Generic.List<string>();
+                        for (var i = 0; i < reader.FieldCount; i++)
+                        {
+                            var oid = (uint)oidOf.Invoke(reader, new object[] { i })!;
+                            var text = reader.IsDBNull(i) ? null : reader.GetString(i);
+                            cells.Add(Json.Quote(reader.GetName(i)) + ":" + (text == null ? "null"
+                                : oid == 16 ? (text == "t" ? "true" : "false")
+                                : oid is 114 or 3802 ? text
+                                : oid is 20 or 21 or 23 or 26 or 700 or 701 or 1700 && text is not ("NaN" or "Infinity" or "-Infinity") ? text
+                                : Json.Quote(text)));
+                        }
+                        rows.Add("{" + string.Join(",", cells) + "}");
+                    }
+                    return ("", "[" + string.Join(",", rows) + "]");
+                }
+                catch (System.Data.Common.DbException e) { return (e.GetType().GetProperty("SqlState")?.GetValue(e) is string code ? $"{code}: {e.GetType().GetProperty("MessageText")?.GetValue(e)}" : "the database could not be reached", ""); }
+            }
+        }
+    }
+
     // Reads JSON by path: "name", "items.0.price"; "" is the whole text. Nothing here throws: what is not there is "", 0 or empty.
     public static class Json
     {

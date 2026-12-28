@@ -924,6 +924,64 @@ priv fn sangre_store_do(mut db: kv.KvDb, folder: str, method: str, url: str, bod
     return done
 }
 
+// ---- sql
+// Sql.Query: one statement against PostgreSQL, the rows back as JSON. $1, $2... take the values, as texts.
+// Whole numbers, floats and numerics, true and false, json and jsonb go in as they are; anything else is a text.
+// ponytail: a connection for each statement (about 2 ms on the same machine); keep connections open when it shows.
+priv fn sangre_sql_rows(r: pg.QueryResult) -> str {
+    let out = "["
+    let first = true
+    for row in r.rows {
+        if !first { out.push(",") }
+        first = false
+        out.push("{")
+        let at: u64 = 0
+        for cell in row {
+            if at > 0 { out.push(",") }
+            let oid: u32 = if at < r.fields.len() { r.fields[at].type_oid } else { 25u32 }
+            out.push(std.json.encode(if at < r.fields.len() { r.fields[at].name.clone() } else { "" }))
+            out.push(":")
+            match cell {
+                .None => { out.push("null") },
+                .Some(bytes) => {
+                    let text = std.bytes.to_str(bytes) ?? ""
+                    if oid == 16u32 { out.push(if text == "t" { "true" } else { "false" }) }
+                    else if oid == 114u32 || oid == 3802u32 { out.push(text) }
+                    else if (oid == 20u32 || oid == 21u32 || oid == 23u32 || oid == 26u32 || oid == 700u32 || oid == 701u32 || oid == 1700u32) && text != "NaN" && text != "Infinity" && text != "-Infinity" { out.push(text) }
+                    else { out.push(std.json.encode(text)) }
+                }
+            }
+            at += 1
+        }
+        out.push("}")
+    }
+    out.push("]")
+    return out
+}
+
+priv fn sangre_sql_run(url: str, sql: str, values: [str]) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { pg.Error } {
+    let c = pg.connect(pg.Config.from_url(url)?)?
+    let params: Vec<pg.Param> = []
+    for v in values { params.push(pg.Param.text(v)) }
+    let out: str = try { sangre_sql_rows(c.query(sql, params, 0, .None)?) } catch { e => { c.close(); fail e } }
+    c.close()
+    return out
+}
+
+// The error, "" when there is none, and the rows.
+priv fn sangre_sql_ask(url: str, sql: str, values: [str]) -> (str, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    return try { ("", sangre_sql_run(url, sql, values)?) } catch {
+        pg.Error.Server(e) => ("${e.code}: ${e.message}", ""),
+        pg.Error.Config(m) => ("address: ${m}", ""),
+        pg.Error.Auth(m) => ("sign-in: ${m}", ""),
+        _ => ("the database could not be reached", "")
+    }
+}
+
+priv fn sangre_sql(url: str, sql: str, values: [str]) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    return sangre_sql_ask(url, sql, values).1
+}
+
 // ---- serve
 // Http.Serve: every request goes to one method of the program, which gets the method, the address after the
 // host with %XX read back, and the body, and returns the answer; "" is 404. With a token, a request must carry

@@ -57,7 +57,26 @@ for bad in '{' '' '[1]' '{"a":1e999999}'; do curl -s -m 5 -o /dev/null -H "Autho
 for bad in 'limit=abc' 'order=' 'where=((((((((' 'where=not%20not%20not' 'skip=-1' 'after=99999999999999999999999999'; do curl -s -m 5 -o /dev/null -H "Authorization: Bearer test" "http://127.0.0.1:18791/data/crowd?$bad"; done
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer test' http://127.0.0.1:18791/data/crowd/60)" = 200 ] && echo "still answering after bad requests" || { echo "the server stopped"; exit 1; }
 kill $native_server $net_server
+wait $native_server $net_server 2> /dev/null || true
 trap - EXIT
+
+echo "== program: sample/sql (PostgreSQL with Sql.Query: Blood's pg package natively, Npgsql on .NET), native output vs .NET output"
+./sangre.sh build sample/sql
+if command -v initdb > /dev/null && command -v pg_ctl > /dev/null; then
+    # A PostgreSQL of our own for the test, in out/, on a port nobody uses, stopped at the end.
+    pg_ctl -D out/sql/pgdata stop > /dev/null 2>&1 || true
+    rm -rf out/sql/pgdata
+    LC_ALL=C initdb -D out/sql/pgdata -A trust -U sangre > /dev/null
+    LC_ALL=C pg_ctl -D out/sql/pgdata -w -o "-p 54339 -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" -l out/sql/pg.log start > /dev/null
+    trap 'pg_ctl -D out/sql/pgdata stop > /dev/null 2>&1 || true' EXIT
+    SANGRE_PG=postgres://sangre@127.0.0.1:54339/postgres dotnet run --project sample/sql > out/sql/dotnet.txt
+    SANGRE_PG=postgres://sangre@127.0.0.1:54339/postgres ./out/sql/sql > out/sql/native.txt
+    pg_ctl -D out/sql/pgdata stop > /dev/null
+    trap - EXIT
+    diff out/sql/dotnet.txt out/sql/native.txt && echo "same output ($(wc -l < out/sql/native.txt | tr -d ' ') lines)"
+else
+    echo "built; not run: this machine has no PostgreSQL (initdb, pg_ctl) to test against"
+fi
 
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
 ./sangre.sh build sample/Lists.cs

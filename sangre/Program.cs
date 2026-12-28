@@ -97,19 +97,23 @@ for (var i = 0; i < bloodLines.Length; i++)
 }
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), string.Join('\n', bloodLines));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
-var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- serve\n"], StringSplitOptions.None);
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.Served is { } served ? runtime[3].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : ""));
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- serve\n"], StringSplitOptions.None);
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.Served is { } served ? runtime[4].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : ""));
 var UiDeps = "    deps: [\n"
     + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
     + (t.UsesStore ? "        Dep { name: \"kv\", source: .Blood, caps: [.Fs] }\n" : "")
+    + (t.UsesSql ? "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" : "")
     + "    ]\n"
-    + (t.UsesHttp ? "    grants: [\n        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n" : "");
+    + (t.UsesHttp || t.UsesSql ? "    grants: [\n"
+        + (t.UsesHttp ? "        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
+        + (t.UsesSql ? "        Grant { via: [\"pg\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"pg\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
+        + "    ]\n" : "");
 File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
-    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi || t.UsesHttp || t.UsesStore ? UiDeps : "")}}}\n"
+    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql ? UiDeps : "")}}}\n"
     : $"Package {{\n    name: \"{pkg}\"\n    ffi: Ffi {{ symbols: [{string.Join(", ", t.Exports.Select(e => $"\"{e}\""))}] }}\n}}\n");
 if (!t.IsExe) File.WriteAllText(Path.Combine(outDir, "Native.g.cs"), t.Bindings.ToString());
-if (!t.IsUi && !t.UsesHttp && !t.UsesStore) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
+if (!t.IsUi && !t.UsesHttp && !t.UsesStore && !t.UsesSql) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
 
 int Blood(params string[] bloodArgs)
 {
@@ -119,7 +123,7 @@ int Blood(params string[] bloodArgs)
     proc.WaitForExit();
     return proc.ExitCode;
 }
-if ((t.IsUi || t.UsesHttp || t.UsesStore) && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui and http packages
+if ((t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql) && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui and http packages
 var lib = OperatingSystem.IsWindows() ? $"{pkg}.dll" : OperatingSystem.IsMacOS() ? $"lib{pkg}.dylib" : $"lib{pkg}.so";
 if (args[0] == "debug")
 {
@@ -610,6 +614,7 @@ class Translator(Models model, string pkg)
                 throws.Contains(sym) || io.Contains(sym) ? $"try {{ {call}? }} catch {{ _ => \"\" }}" : call);
         }
     }
+    public bool UsesSql => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Sql", ContainingNamespace.Name: "Sangre" } });
     public bool UsesStore => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Store", ContainingNamespace.Name: "Sangre" } });
     public bool UsesHttp => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Http", ContainingNamespace.Name: "Sangre" } });
     public string? OnlyMain; // `sangre test`: the class whose Main runs; any other Main is left out
@@ -661,7 +666,7 @@ class Translator(Models model, string pkg)
         ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})", ["Store.Answer"] = "sangre_store({0}, {1}, {2})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
-        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2})",
+        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
         ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
         ["Directory.Exists"] = "std.sys.Fs.exists({0})?",
@@ -1041,7 +1046,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http" or "Store", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http" or "Store" or "Sql", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
 
     // ---- Lambdas and methods as values (Func, Action, your own delegates).
     // Blood can keep a function in a variable only when it captures nothing. So, as the C# compiler does, each
