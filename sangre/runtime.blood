@@ -197,6 +197,10 @@ priv fn sangre_top(top: i32, count: u64) -> u64 {
     return if top.to_u64() < count { top.to_u64() } else { count }
 }
 
+priv fn sangre_sleep(ms: i32) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
+}
+
 priv fn sangre_exit(code: i32) needs { std.sys.Process } {
     std.sys.Process.exit(code.to_u8())
 }

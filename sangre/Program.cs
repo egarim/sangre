@@ -589,6 +589,10 @@ class Translator(Models model, string pkg)
         ["Math.Max"] = "std.num.max({0}, {1})",
         ["Math.Min"] = "std.num.min({0}, {1})",
         ["Math.Abs"] = "sangre_abs_{T}({0})",
+        ["Math.Sin"] = "std.f64.sin({0})", ["Math.Cos"] = "std.f64.cos({0})", ["Math.Tan"] = "std.f64.tan({0})",
+        ["Math.Atan2"] = "std.f64.atan2({0}, {1})", ["Math.Sqrt"] = "std.f64.sqrt({0})", ["Math.Pow"] = "std.f64.pow({0}, {1})",
+        ["Math.Floor"] = "std.f64.floor({0})", ["Math.Ceiling"] = "std.f64.ceil({0})", ["Math.Exp"] = "std.f64.exp({0})", ["Math.Log"] = "std.f64.ln({0})",
+        ["Thread.Sleep"] = "sangre_sleep({0})",
     };
 
     static string Id(string name) => Keywords.Contains(name) ? "r#" + name : name;
@@ -942,7 +946,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
 
     // ---- Lambdas and methods as values (Func, Action, your own delegates).
     // Blood can keep a function in a variable only when it captures nothing. So, as the C# compiler does, each
@@ -1155,7 +1159,7 @@ class Translator(Models model, string pkg)
     // After everything else: the records, the function of each shape, and the lambdas themselves.
     void EmitFns()
     {
-        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
+        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
         var heapPar = SharedNames.Count > 0 ? "mut sangre_heap: SangreHeap, " : "";
         foreach (var (sig, (pars, ret)) in fnSigs.OrderBy(x => x.Key).ToList())
         {
@@ -1549,7 +1553,7 @@ class Translator(Models model, string pkg)
                 var pars = string.Concat(entry.Parameters.Select(p => $", {(Mut(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
                 var args = string.Join(", ", entry.Parameters.Select(p => $"{(Mut(p) ? "mut " : "")}{Id(p.Name)}"));
                 var onHeap = SharedNames.Contains(fam);
-                var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
+                var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
                 Blood.AppendLine();
                 Line($"priv fn {fam}.{Dispatcher(entry)}{gen}({HeapPar(entry, true)}{(mutThis.Contains(entry) && !onHeap ? "mut " : "")}this: {(onHeap ? "u64" : fam)}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
                 foreach (var t in Concrete(fam))
@@ -1656,7 +1660,7 @@ class Translator(Models model, string pkg)
             if (!sym.IsStatic) name = $"{owner}.{Fn(sym, name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {TyDecl(sym.ReturnType, m)}";
             returnsOpt = !sym.ReturnsVoid && ctor == null && IsNullableType(sym.ReturnType);
-            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
+            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             if (exported && Heapy(sym)) NewHeap();
@@ -1773,7 +1777,7 @@ class Translator(Models model, string pkg)
         Line("    }");
         Line("}");
         Blood.AppendLine();
-        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "")} {{");
+        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
         Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
         if (FollowsCaret)
@@ -2944,7 +2948,8 @@ class Translator(Models model, string pkg)
         var target = info.ConvertedType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } lifted ? lifted.TypeArguments[0] : info.ConvertedType;
         // a HashSet read as a sequence (string.Join, LINQ, a foreach elsewhere): its items, in order
         if (IsSet(info.Type) && !IsSet(target)) return $"{Atom(s)}.keys()";
-        if (info.Type != null && target != null && !Same(info.Type, target) && !IsSeq(info.Type) && !IsNullableType(info.Type) && !IsObj(info.Type) && !info.Type.IsTupleType)
+        if (info.Type != null && target != null && !Same(info.Type, target) && !IsSeq(info.Type) && !IsNullableType(info.Type) && !IsObj(info.Type) && !info.Type.IsTupleType
+            && e is not ParenthesizedExpressionSyntax)   // what is inside the brackets is converted already
             s = $"{Atom(s)}.to_{Ty(target, e)}()";
         return s;
     }

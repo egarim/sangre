@@ -240,7 +240,8 @@ Only numbers and `bool` can cross between .NET and the library for now.
   restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).
 - `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
 - `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
-- `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`.
+- `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`, `Sin`, `Cos`, `Tan`,
+  `Atan2`, `Sqrt`, `Pow`, `Floor`, `Ceiling`, `Exp`, `Log`. `Thread.Sleep(milliseconds)`.
 
 Anything else stops the build with the file and the line.
 
