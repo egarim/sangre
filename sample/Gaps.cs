@@ -113,6 +113,7 @@ static class Gaps
         var grid = new Dictionary<(int, int), string>();
         grid[(1, 2)] = "a";
         grid[(2, 1)] = "b";
+        Console.WriteLine($"{grid.Keys.Count(k => k.Item1 > 1)} {string.Join("", grid.Values.OrderByDescending(v => v))}");
         var who = new Person { Name = "Di", Age = 9, Home = (5, 6) };
         who.Home.X = 50;
         var (n2, _) = who.Pair();

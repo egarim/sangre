@@ -2583,9 +2583,12 @@ class Translator(Models model, string pkg)
         while (IsLinq(src)) { stages.Insert(0, (InvocationExpressionSyntax)src); src = ((MemberAccessExpressionSyntax)((InvocationExpressionSyntax)src).Expression).Expression; }
         Queries(src);
         var setSrc = IsSet(model.GetTypeInfo(src).Type);
-        if (!IsSeq(model.GetTypeInfo(src).Type) && !setSrc) throw new Unsupported(src, "a query over anything but an array, a List or a HashSet");
-        var source = setSrc ? $"{Atom(Core(Unparen(src)))}.keys()" : Expr(src);
-        var type = SeqElem(model.GetTypeInfo(src).Type!);
+        // dictionary.Keys and dictionary.Values are lists in Blood already
+        var part = Unparen(src) is MemberAccessExpressionSyntax { Name.Identifier.Text: "Keys" or "Values" } kv && model.GetTypeInfo(kv.Expression).Type is INamedTypeSymbol dict && IsDict(dict) && !IsSet(dict)
+            ? dict.TypeArguments[kv.Name.Identifier.Text == "Keys" ? 0 : 1] : null;
+        if (!IsSeq(model.GetTypeInfo(src).Type) && !setSrc && part == null) throw new Unsupported(src, "a query over anything but an array, a List, a HashSet or a dictionary's Keys or Values");
+        var source = setSrc ? $"{Atom(Core(Unparen(src)))}.keys()" : part != null ? Core(Unparen(src)) : Expr(src);
+        var type = part ?? SeqElem(model.GetTypeInfo(src).Type!);
 
         ExpressionSyntax Bind(InvocationExpressionSyntax stage, string cur)
         {

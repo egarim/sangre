@@ -4,7 +4,9 @@
 set -eu
 cd "$(dirname "$0")"
 dotnet pack sangre -c Release -o pkg -v q
-dotnet tool update -g Sangre --add-source pkg >/dev/null 2>&1 || dotnet tool install -g Sangre --add-source pkg
+# The version number stays the same between builds, and `tool update` skips a version it already has: take it out first.
+dotnet tool uninstall -g Sangre >/dev/null 2>&1 || true
+dotnet tool install -g Sangre --add-source pkg --no-cache
 ./sangre.sh app sample/Studio.cs out/studio --name "Sangre Studio" --folder SangreProjects
 mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/Sangre Studio.app"
