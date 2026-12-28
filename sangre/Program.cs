@@ -20,9 +20,17 @@ if (args is ["new", var kind and ("console" or "library" or "window"), var name]
 var breaks = new List<string>();
 for (var i = args.Length - 2; i >= 1; i--)
     if (args[i] == "--break") { breaks.Insert(0, args[i + 1]); args = [.. args[..i], .. args[(i + 2)..]]; }
-if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug"))
+// `sangre app Studio.cs --name "Sangre Studio" --folder SangreProjects`: what the .app is called, and the folder under home it starts in.
+string? appName = null, appFolder = null;
+for (var i = args.Length - 2; i >= 1; i--)
+    if (args[i] is "--name" or "--folder")
+    {
+        if (args[i] == "--name") appName = args[i + 1]; else appFolder = args[i + 1];
+        args = [.. args[..i], .. args[(i + 2)..]];
+    }
+if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug" or "app"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 // One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
@@ -148,6 +156,24 @@ if (testing && code == 0)
     using var run = Process.Start(new ProcessStartInfo(Path.GetFullPath(Path.Combine(outDir, pkg))))!;
     run.WaitForExit();
     return run.ExitCode;
+}
+if (code == 0 && args[0] == "app")
+{
+    // A macOS app is a folder: Info.plist, and in MacOS/ a launcher next to the program. Finder starts apps with a bare
+    // PATH and in "/", so the launcher adds where dotnet, blood and sangre live and moves to the folder asked for.
+    if (!t.IsUi || !OperatingSystem.IsMacOS()) { Console.Error.WriteLine("sangre: app needs a window program, on macOS"); return 1; }
+    appName ??= pkg;
+    var bundle = Path.Combine(outDir, appName + ".app");
+    var macos = Path.Combine(bundle, "Contents", "MacOS");
+    if (Directory.Exists(bundle)) Directory.Delete(bundle, true);
+    Directory.CreateDirectory(macos);
+    File.Copy(Path.Combine(outDir, pkg), Path.Combine(macos, pkg + "-bin"));
+    var move = appFolder != null ? $"mkdir -p \"$HOME/{appFolder}\" && cd \"$HOME/{appFolder}\"\n" : "";
+    File.WriteAllText(Path.Combine(macos, pkg), $"#!/bin/sh\nexport PATH=\"$HOME/.dotnet/tools:$HOME/.blood/bin:/opt/homebrew/bin:/usr/local/share/dotnet:/usr/local/bin:$PATH\"\n[ -d /opt/homebrew/share/dotnet ] && export DOTNET_ROOT=/opt/homebrew/share/dotnet\n{move}exec \"$(dirname \"$0\")/{pkg}-bin\" \"$@\"\n");
+    File.SetUnixFileMode(Path.Combine(macos, pkg), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+    File.WriteAllText(Path.Combine(bundle, "Contents", "Info.plist"), $"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleName</key><string>{appName}</string>\n<key>CFBundleDisplayName</key><string>{appName}</string>\n<key>CFBundleIdentifier</key><string>sangre.{pkg}</string>\n<key>CFBundleExecutable</key><string>{pkg}</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleShortVersionString</key><string>1.0</string>\n<key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n");
+    Console.WriteLine($"sangre: {args[1]} -> {bundle}");
+    return 0;
 }
 if (code == 0) Console.WriteLine($"sangre: {args[1]} -> {Path.Combine(outDir, t.IsExe ? pkg : lib)}");
 return code;

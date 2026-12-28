@@ -134,7 +134,9 @@ Properties at the right, files in tabs, Error List and Output below, a menu bar 
 makes a console app, a window app or a class library; Start builds it and runs it. Test > Run All Tests runs the
 `[Test]` methods, a click in the Error List jumps to the line, and Edit has Find, Replace All and Find in Files.
 The Test Explorer lists each test in green or red, the Solution Explorer adds and deletes files, and typing over
-(Name) in Properties renames the file. Every project it makes has a
+(Name) in Properties renames the file. Debug > Set as Startup Project makes Start build that project whatever
+file is in front. `./install-studio.sh` installs the `sangre` tool and puts Sangre Studio.app in ~/Applications; it
+opens ~/SangreProjects. Every project it makes has a
 `.csproj`, so Visual Studio and `dotnet build` open it as well. It is written in C# and built by
 Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
 
@@ -172,6 +174,7 @@ cd MyApp && dotnet build             # also makes the native program, in out/
 sangre check MyApp.cs                # is this file inside what Sangre supports? Builds nothing
 sangre test MyApp                    # build and run its [Test] (or xUnit [Fact]) methods
 sangre debug MyApp --break MyApp.cs:12   # run it; show the variables each time that line is reached
+sangre app MyApp --name "My App"      # a window program as a macOS .app
 ```
 
 `sangre new window MyApp` writes the same files as the template, from the same source in [templates/](templates).

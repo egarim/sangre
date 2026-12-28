@@ -82,12 +82,13 @@ class State
     public int Dialog;                         // 0 = none, 1 = New Project
     public int Template;                       // 0 = Console App, 1 = Window App, 2 = Class Library
     public string NewName = "MyApp";
+    public string Startup = "";                // the project or file Start builds, whatever file is in front; "" = the one in front
     public string Rename = "";                 // what is being typed over (Name) in Properties...
     public string RenameFor = "";              // ...and the file it is for
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Rename, RenameDone, Delete, TestRow, Debug, Dialog, Template, NewName, Create, Refresh }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Rename, RenameDone, Delete, TestRow, Debug, Startup, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -120,12 +121,13 @@ static class Studio
     }
 
     // The colour of a row's icon: projects blue, folders yellow, C# green.
-    static void Row(View tree, Node node, bool active, int at, int depth)
+    static void Row(View tree, Node node, bool active, bool startup, int at, int depth)
     {
-        if (node.Project || Path.GetExtension(node.Path) == ".csproj") tree.Item(Tone.Accent, Icon(node), node.Name, active, Msg.Node, at, depth);
-        else if (node.Folder) tree.Item(Tone.Warn, Icon(node), node.Name, active, Msg.Node, at, depth);
-        else if (Path.GetExtension(node.Path) == ".cs") tree.Item(Tone.Ok, Icon(node), node.Name, active, Msg.Node, at, depth);
-        else tree.Item(Tone.Neutral, Icon(node), node.Name, active, Msg.Node, at, depth);
+        var name = startup ? node.Name + "   ▶ startup" : node.Name;
+        if (node.Project || Path.GetExtension(node.Path) == ".csproj") tree.Item(Tone.Accent, Icon(node), name, active, Msg.Node, at, depth);
+        else if (node.Folder) tree.Item(Tone.Warn, Icon(node), name, active, Msg.Node, at, depth);
+        else if (Path.GetExtension(node.Path) == ".cs") tree.Item(Tone.Ok, Icon(node), name, active, Msg.Node, at, depth);
+        else tree.Item(Tone.Neutral, Icon(node), name, active, Msg.Node, at, depth);
     }
 
     // Directory.GetFiles(".") gives "./name"; the tree and the tabs show it without the "./".
@@ -174,7 +176,7 @@ static class Studio
             {
                 for (int i = 0; i < s.Nodes.Count; i++)
                     if (!s.Nodes[i].Folder && s.Nodes[i].Name.ToLower().Contains(s.Filter.ToLower()))
-                        Row(tree, s.Nodes[i], s.Nodes[i].Path == active, i, 0);
+                        Row(tree, s.Nodes[i], s.Nodes[i].Path == active, s.Nodes[i].Path == s.Startup, i, 0);
                 return;
             }
             tree.Item(Tone.Accent, "▾ ◆", $"Solution '{s.Solution}'", false, Msg.Node, -1, 0);
@@ -183,7 +185,7 @@ static class Studio
             {
                 if (closed >= 0 && s.Nodes[i].Depth > closed) continue;
                 closed = s.Nodes[i].Folder && !s.Nodes[i].Open ? s.Nodes[i].Depth : -1;
-                Row(tree, s.Nodes[i], s.Nodes[i].Path == active, i, s.Nodes[i].Depth + 1);
+                Row(tree, s.Nodes[i], s.Nodes[i].Path == active, s.Nodes[i].Path == s.Startup, i, s.Nodes[i].Depth + 1);
             }
         });
     }
@@ -206,6 +208,7 @@ static class Studio
         dock.Category("▾ Advanced");
         dock.Property("Build Action", Language(doc.Path) == "C#" ? "Sangre → Blood" : "None");
         dock.Property("Language", Language(doc.Path));
+        dock.Property("Startup", s.Startup == "" ? "The file in front" : s.Startup);
         dock.Category("▾ Misc");
         dock.Property("(Name)", s.RenameFor == doc.Path ? s.Rename : Path.GetFileName(doc.Path), Msg.Rename, Msg.RenameDone);
         dock.Property("Full Path", doc.Path);
@@ -333,6 +336,7 @@ static class Studio
             m.MenuItem("Stop", "⇧F5", Msg.Stop);
             m.Divider();
             m.MenuItem("Run to the Marked Line", "⌥F5", Msg.Debug);
+            m.MenuItem(s.Startup == "" ? "Set as Startup Project" : $"Clear Startup Project ({s.Startup})", "", Msg.Startup);
             m.Muted("      Mark a line with Find or a click in the Error List; each time the");
             m.Muted("      program reaches it, Output shows the variables there.");
         });
@@ -582,7 +586,13 @@ static class Studio
     // or the folder holds several C# files.
     static string Target(State s)
     {
-        var path = s.Docs[s.Active].Path;
+        if (s.Startup != "") return s.Startup;
+        return Project(s.Docs[s.Active].Path);
+    }
+
+    // The folder a file is built with: its project, or the file alone.
+    static string Project(string path)
+    {
         if (path.IndexOf("/") < 0) return path;
         var sources = 0;
         var project = false;
@@ -794,7 +804,12 @@ static class Studio
         }
         else if (msg == Msg.Save && s.Active >= 0) Save(s, s.Active);
         else if (msg == Msg.SaveAll) SaveAll(s);
-        else if (msg == Msg.Build && s.Active >= 0) Build(s);
+        else if (msg == Msg.Build && (s.Active >= 0 || s.Startup != "")) Build(s);
+        else if (msg == Msg.Startup)
+        {
+            s.Startup = s.Startup == "" && s.Active >= 0 ? Project(s.Docs[s.Active].Path) : "";
+            s.Status = s.Startup == "" ? "Start builds the file in front" : $"Start builds {s.Startup}";
+        }
         else if (msg == Msg.Test && s.Active >= 0) Test(s);
         else if (msg == Msg.Debug && s.Active >= 0) Debug(s);
         else if (msg == Msg.Stop && s.Running != "")
@@ -804,7 +819,7 @@ static class Studio
             s.Running = "";
             s.Status = "Ready";
         }
-        else if (msg == Msg.Run && s.Active >= 0)
+        else if (msg == Msg.Run && (s.Active >= 0 || s.Startup != ""))
         {
             if (s.Running != "") Shell.Run("/usr/bin/pkill", new[] { "-f", s.Running });   // Start again restarts it
             s.Running = "";
@@ -883,6 +898,7 @@ static class Studio
             else if (parts[0] == "delete") On(ref s, Msg.Delete, value);
             else if (parts[0] == "testrow") On(ref s, Msg.TestRow, value);
             else if (parts[0] == "debug") On(ref s, Msg.Debug, value);
+            else if (parts[0] == "startup") On(ref s, Msg.Startup, value);
             else if (parts[0] == "test") On(ref s, Msg.Test, value);
             else if (parts[0] == "filter") On(ref s, Msg.Filter, value);
         }

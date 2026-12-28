@@ -185,6 +185,9 @@ Only numbers and `bool` can cross between .NET and the library for now.
   See [sample/calc](../sample/calc). xUnit's `[Fact]` and `Assert.Equal/True/False` are read the same way, so an
   ordinary xUnit project runs under `dotnet test` and Visual Studio's Test Explorer, and natively under
   `sangre test`; the test methods must be `static`. See [sample/checks](../sample/checks).
+- An app: `sangre app <file.cs | folder> [outdir] --name "My App" --folder Name` builds a window program and wraps it
+  in `My App.app` (macOS). Finder starts apps with a bare PATH and in `/`, so the app's launcher adds the usual
+  places of dotnet, blood and sangre, and with `--folder` starts in that folder under your home. It has no icon yet.
 - Debugging: `sangre debug <file.cs | folder> --break File.cs:12` (more than one `--break` is fine) builds with
   Blood's line tables, runs the program under `lldb` and prints `-- stopped at File.cs(12)` with the variables each
   time that line is reached; a line without a statement means the next one that has one. It needs `lldb` (Xcode's
