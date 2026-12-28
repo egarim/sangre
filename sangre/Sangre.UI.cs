@@ -22,7 +22,7 @@ namespace Sangre
     // 2 = remove line Number, 3 = nothing changed (the caret moved).
     public struct Value { public int Number; public string Text; public int Change; }
 
-    public enum Layout { Edge }
+    public enum Layout { Edge, Padded }   // Edge: content reaches the window's edges. Padded: the usual margin.
 
     public sealed class View
     {
@@ -95,6 +95,8 @@ namespace Sangre
         public void Dialog<TMsg>(bool open, string title, TMsg close, Action<View> body) where TMsg : Enum { }  // a box over the dimmed window; Escape or a click outside sends `close`
         public void Cells<TMsg>(string[] texts, int[] widths, bool header, TMsg msg, int number) where TMsg : Enum { }   // a header row you can click, to sort
         public void Callout(Tone tone, string title, string message) { }   // a coloured note: Neutral and Accent are "information"
+        public void Image(string file, int width, int height) { }          // a PNG, JPEG, GIF or WebP file; empty until it is loaded
+        public void Avatar(string file, string initials, int size) { }      // a round picture, or the initials when there is no file
         public void Spinner() { }                                          // a turning ring, for "working"
         public void Row(Action<View> body) { }
         public void Column(Action<View> body) { }
@@ -575,5 +577,12 @@ namespace Sangre
             Action<TState, View> draw, UpdateWith<TState, TMsg> update) where TMsg : Enum { }
         public static void Run<TState, TMsg>(string title, int width, int height, TState state,
             Action<TState, View> draw, UpdateWith<TState, TMsg> update, Layout layout) where TMsg : Enum { }
+        // The same, and `tick` is sent to `update` every `everyMs` milliseconds: for a clock, or to ask a server for news.
+        public static void Run<TState, TMsg>(string title, int width, int height, TState state,
+            Action<TState, View> draw, UpdateWith<TState, TMsg> update, Layout layout, TMsg tick, int everyMs) where TMsg : Enum { }
+        public static void Run<TState, TMsg>(string title, int width, int height, TState state,
+            Action<TState, View> draw, Update<TState, TMsg> update, Layout layout, TMsg tick, int everyMs) where TMsg : Enum { }
+        public static void Run<TState, TMsg>(string title, int width, int height, TState state,
+            Action<TState, View> draw, Update<TState, TMsg> update, Layout layout) where TMsg : Enum { }
     }
 }

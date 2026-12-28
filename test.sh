@@ -199,6 +199,9 @@ echo "== window: sample/Form.cs builds (a data form and a grid: dropdown, radio,
 echo "== window: sample/Schema.cs builds (a form drawn from a JSON Schema)"
 ./sangre.sh build sample/Schema.cs
 
+echo "== window: sample/Pictures.cs builds (pictures, avatars, a message from a timer)"
+./sangre.sh build sample/Pictures.cs
+
 echo "== window: sample/Gallery.cs builds (every control; the pictures in docs/CONTROLS.md come from it)"
 ./sangre.sh build sample/Gallery.cs
 
