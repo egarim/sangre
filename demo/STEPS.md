@@ -9,10 +9,10 @@ A click on a LIVE cue copies its command.
 | Slide | Say | Type |
 |---|---|---|
 | 5 · Demo 1 | One file, one command. | `cd 1-hello` then `sangre build Hello.cs` then `./out/hello/hello` then `ls -lh out/hello/hello` |
-| 7 · Demo 2 | This is the C# you write every day. | `cd ../2-real-csharp` then `sangre build Orders.cs` then `./out/orders/orders` |
-| 8 · The proof | The same file on .NET and native. | `../same.sh Orders.cs` |
-| 9 · Demo 3 | A real window, 1.4 MB. | `cd ../3-window` then `sangre app Counter.cs out --name Counter` then `open out/Counter.app` |
-| 10 · Demo 4 | The IDE is written in C# too. | `open -a "Sangre Studio"` |
+| 8 · Demo 2 | This is the C# you write every day. | `cd ../2-real-csharp` then `sangre build Orders.cs` then `./out/orders/orders` |
+| 9 · The proof | The same file on .NET and native. | `../same.sh Orders.cs` |
+| 10 · Demo 3 | A real window, 1.4 MB. | `cd ../3-window` then `sangre app Counter.cs out --name Counter` then `open out/Counter.app` |
+| 11 · Demo 4 | The IDE is written in C# too. | `open -a "Sangre Studio"` |
 
 Good moments to change something live:
 

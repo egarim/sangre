@@ -18,7 +18,8 @@ body { font-family: var(--sans); color: var(--ink); background: var(--bg); overf
 ::selection { background: var(--red); color: #fff; }
 
 /* ---------- the stage ---------- */
-#cells { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; opacity: .55; }
+#cells { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; }
+body::after { content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none; background: radial-gradient(26vw circle at var(--mx, -50%) var(--my, -50%), rgba(229,56,59,.10), transparent 70%); }
 section {
   position: relative; z-index: 1; height: 100vh; min-height: 560px; scroll-snap-align: start; scroll-snap-stop: always;
   display: flex; flex-direction: column; justify-content: center; padding: 7vh 8vw; overflow: hidden;
@@ -77,13 +78,15 @@ pre .l { display: block; opacity: 0; transform: translateX(-14px); transition: o
 .on pre .l { opacity: 1; transform: none; }
 .k { color: var(--pink); } .t { color: var(--blue); } .s { color: var(--pale); } .c { color: #6f6568; font-style: italic; } .f { color: var(--violet); } .n { color: var(--blue); }
 .term { color: #cfc8ca; }
+.term .same::after { content: "✓"; color: var(--green); float: right; animation: pop .3s cubic-bezier(.3,1.6,.4,1); } @keyframes pop { from { transform: scale(0); } }
 .term .p { color: var(--red); } .term .cmd { color: #fff; } .term .ok { color: var(--green); } .term .d { color: var(--faint); }
 .caret { display: inline-block; width: .58em; height: 1.1em; background: var(--red); vertical-align: -0.18em; animation: pulse 1s steps(1) infinite; }
 mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-shadow: 0 0 0 1px rgba(229,56,59,.45); padding: 0 2px; }
 
 /* ---------- 1 hero ---------- */
 #hero { align-items: flex-start; --gx: 22%; --gy: 62%; }
-#hero h1 span.b { color: var(--red); text-shadow: 0 0 90px rgba(229,56,59,.55); }
+#hero h1 span.b { background: linear-gradient(100deg, var(--red) 42%, #ffb3b4 50%, var(--red) 58%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 44px rgba(229,56,59,.5)); animation: shine 6s linear infinite; }
+@keyframes shine { from { background-position: 100% 0; } to { background-position: -50% 0; } }
 #hero .sub { font-size: clamp(17px, 2vw, 34px); color: var(--dim); margin-top: 4.5vh; max-width: 30ch; line-height: 1.3; }
 #hero .down { position: absolute; bottom: 7vh; left: 8vw; font: 500 12px var(--mono); letter-spacing: .26em; color: var(--faint); display: flex; align-items: center; gap: 14px; }
 #hero .down::before { content: ""; width: 1px; height: 46px; background: linear-gradient(var(--red), transparent); animation: drip 2.2s ease-in-out infinite; transform-origin: top; }
@@ -107,6 +110,13 @@ mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-
 .node { border: 1px solid var(--line); background: var(--card); border-radius: 18px; padding: 3.2vh 1.6vw; text-align: center; }
 .node b { display: block; font-size: clamp(20px, 2.5vw, 44px); letter-spacing: -.03em; }
 .node small { display: block; font: 500 clamp(10px, .95vw, 15px) var(--mono); color: var(--dim); margin-top: 10px; letter-spacing: .04em; }
+.node { --d: calc(var(--i, 0) * 130ms + 120ms); transition-property: opacity, transform, filter, border-color, box-shadow, translate; transition-duration: .9s, .9s, .9s, .35s, .35s, .35s; transition-delay: var(--d), var(--d), var(--d), 0s, 0s, 0s; }
+.node.lit { border-color: #fff; box-shadow: 0 0 0 1px #fff, 0 0 70px -8px rgba(229,56,59,.9); translate: 0 -8px; }
+.node.work { animation: work .45s ease-in-out infinite alternate; }
+@keyframes work { to { box-shadow: 0 0 110px 0 rgba(229,56,59,.9); scale: 1.04; } }
+.morph { margin-top: 5vh; display: flex; align-items: center; gap: 1.4vw; font: 500 clamp(13px, 1.7vw, 30px) var(--mono); min-height: 2.4em; white-space: pre; }
+.morph b { font-size: .6em; letter-spacing: .18em; text-transform: uppercase; color: #fff; background: var(--red); border-radius: 999px; padding: .5em 1em; min-width: 7.5em; text-align: center; }
+.morph code { color: var(--pale); text-shadow: 0 0 24px rgba(121,192,255,.35); }
 .node.hot { border-color: var(--red); background: linear-gradient(180deg, rgba(229,56,59,.22), rgba(229,56,59,.04)); box-shadow: 0 0 70px -10px rgba(229,56,59,.6); }
 .arrow { width: 4.4vw; height: 2px; background: var(--line); position: relative; overflow: hidden; }
 .arrow::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--red), transparent); transform: translateX(-100%); }
@@ -119,6 +129,15 @@ mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-
 .num b { display: block; font-size: clamp(40px, 6.8vw, 132px); font-weight: 800; letter-spacing: -.05em; line-height: .95; font-variant-numeric: tabular-nums; }
 .num b sup { font-size: .32em; font-weight: 600; letter-spacing: 0; color: var(--red); margin-left: .25em; vertical-align: top; position: relative; top: .5em; }
 .num span { display: block; margin-top: 2vh; font-size: clamp(13px, 1.3vw, 22px); color: var(--dim); line-height: 1.35; max-width: 18ch; }
+
+/* ---------- how small ---------- */
+.bars { margin-top: 6vh; display: grid; gap: 3.2vh; }
+.bar { display: grid; grid-template-columns: 19vw 1fr; align-items: center; font-size: clamp(14px, 1.6vw, 28px); color: var(--dim); }
+.bar div { display: flex; align-items: center; gap: 1.2vw; }
+.bar i { display: block; height: 6.5vh; width: var(--w); min-width: 5px; border-radius: 6px; background: linear-gradient(90deg, #3a2a2d, #6b5a5d); transform: scaleX(0); transform-origin: left; transition: transform 2s cubic-bezier(.2,.7,.2,1) .9s; }
+.on .bar i { transform: none; }
+.bar b { font: 700 clamp(16px, 2.2vw, 40px) var(--mono); color: var(--ink); }
+.bar.me { color: var(--ink); } .bar.me i { background: var(--red); box-shadow: 0 0 40px 6px rgba(229,56,59,.8); animation: pulse 1.6s infinite; } .bar.me b { color: var(--red); }
 
 /* ---------- chips ---------- */
 .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 3.4vh; max-width: 30vw; }
@@ -168,6 +187,11 @@ mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-
   .pipe { grid-template-columns: 1fr; } .arrow { width: 2px; height: 22px; margin: 0 auto; }
   .live, .thumbs, #hint { display: none; } .chips { max-width: none; }
 }
+/* a slide's parts fade and shrink as they scroll away */
+@supports (animation-timeline: view()) { @media (prefers-reduced-motion: no-preference) {
+  section > * { animation: away linear; animation-timeline: view(); animation-range: exit 0% exit 80%; }
+  @keyframes away { to { opacity: 0; scale: .9; filter: blur(8px); } }
+} }
 @media (prefers-reduced-motion: reduce) { .r, .w, pre .l, .trio div { transition: none !important; opacity: 1; transform: none; filter: none; } html { scroll-behavior: auto; } }
 </style>
 </head>
@@ -180,7 +204,7 @@ mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-
 <div id="hint"><kbd>↓</kbd><kbd>space</kbd> next · <kbd>↑</kbd> back · <kbd>C</kbd> hide cues</div>
 
 <!-- 1 -->
-<section id="hero">
+<section id="hero" data-shape="drop">
   <div class="kicker r">C# for Blood</div>
   <h1><span class="w" style="--i:0">Write</span> <span class="w" style="--i:1">C#.</span><br><span class="w b" style="--i:3">Ship</span> <span class="w b" style="--i:4">Blood.</span></h1>
   <p class="sub r" style="--i:6">The language you already know.<br>A native program with no runtime to install.</p>
@@ -196,13 +220,13 @@ mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-
 </section>
 
 <!-- 3 -->
-<section id="know">
+<section id="know" data-shape="ring">
   <div class="sharp">C#</div>
   <p class="lead r" style="--i:5">You already know a language. It is well defined, it has great tools, and <b>you have used it for years.</b></p>
 </section>
 
 <!-- 4 -->
-<section style="--gx:50%;--gy:70%">
+<section style="--gx:50%;--gy:70%" data-shape="stream">
   <div class="kicker r">The product</div>
   <h2 class="r" style="--i:1">Keep C#. <span class="red">Sangre</span> does the rest.</h2>
   <div class="pipe">
@@ -214,7 +238,7 @@ mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-
     <div class="arrow" style="--i:2"></div>
     <div class="node r" style="--i:9"><b>hello</b><small>a native program</small></div>
   </div>
-  <p class="lead r" style="--i:11;max-width:40ch">C# is the language. Blood is only where it lands.</p>
+  <div class="morph r" style="--i:11"><b></b><code></code></div>
 </section>
 
 <!-- 5 live: hello -->
@@ -247,6 +271,19 @@ static class Hello
     <div class="num r" style="--i:5"><b><i data-to="0">0</i></b><span>Runtimes your user has to install</span></div>
     <div class="num r" style="--i:6"><b><i data-to="0">0</i></b><span>New languages you have to learn</span></div>
   </div>
+</section>
+
+<!-- how small -->
+<section style="--gx:60%;--gy:55%">
+  <div class="kicker r">The same Hello.cs, published three ways</div>
+  <h2 class="r" style="--i:1;max-width:none">How small is <span class="red">149 KB</span>?</h2>
+  <div class="bars">
+    <div class="bar r" style="--i:3;--w:84%"><span>.NET, self-contained</span><div><i></i><b>83 MB</b></div></div>
+    <div class="bar r" style="--i:4;--w:1.2%"><span>.NET, Native AOT</span><div><i></i><b>1.2 MB</b></div></div>
+    <div class="bar me r" style="--i:5;--w:.15%"><span>Sangre</span><div><i></i><b>149 KB</b></div></div>
+  </div>
+  <p class="lead r" style="--i:7;max-width:60ch"><b>570 times</b> smaller than the self-contained app. <b>8 times</b> smaller than Native AOT.</p>
+  <div class="fine r" style="--i:8">MEASURED ON THIS MAC · .NET 10 · OSX-ARM64 · RELEASE</div>
 </section>
 
 <!-- 7 live: real C# -->
@@ -351,7 +388,7 @@ r.Button("+", Msg.Up);</pre></div>
 </section>
 
 <!-- 13 end -->
-<section id="end">
+<section id="end" data-shape="heart">
   <h2><span class="w" style="--i:0">You</span> <span class="w" style="--i:1">do</span> <span class="w" style="--i:2">not</span> <span class="w" style="--i:3">learn</span> <span class="w" style="--i:4">Blood.</span><br><span class="w red" style="--i:7">Your</span> <span class="w red" style="--i:8">C#</span> <span class="w red" style="--i:9">does.</span></h2>
   <a class="cta r" style="--i:12" href="https://github.com/egarim/sangre">github.com/egarim/sangre</a>
   <div class="fine r" style="--i:13">SANGRE · C# FOR BLOOD · MIT</div>
@@ -415,11 +452,45 @@ function enter(s) {
   const terms = [...s.querySelectorAll('pre.term')];
   const stamp = s.querySelector('.stamp');
   if (stamp) stamp.classList.remove('hit');
-  setTimeout(() => Promise.all(terms.map(type)).then(() => stamp && s.classList.contains('on') && stamp.classList.add('hit')), 900);
+  setTimeout(() => Promise.all(terms.map(type)).then(() => {
+    if (!stamp || !s.classList.contains('on')) return;
+    const rows = terms.map(t => [...t.querySelectorAll('div')]);   // tick the lines off, pair by pair, then stamp
+    rows[0].forEach((_, i) => setTimeout(() => rows.forEach(r => r[i].classList.add('same')), i * 170));
+    setTimeout(() => s.classList.contains('on') && stamp.classList.add('hit'), rows[0].length * 170 + 250);
+  }), 900);
+  shape = s.dataset.shape || null;
+  if (s.querySelector('.morph')) morph(s);
 }
 function leave(s) {
   s.classList.remove('on');
   s.querySelectorAll('pre.term').forEach(p => { p.run = null; });
+  s.morph = null;
+}
+
+// ---- one line of Hello.cs goes down the pipe: C#, then Blood, then the first bytes of the program
+const STAGES = [[0, 'C#', 'Console.WriteLine("Hello from C#.");'], [2, 'Blood', 'std.sys.Stdio.write_out("Hello from C#.\\n")?'], [3, 'native', 'cf fa ed fe 0c 00 00 01  ...  149 KB']];
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function scramble(el, to, ms) {
+  const from = el.textContent, n = Math.max(from.length, to.length), t0 = performance.now(), G = '01{}<>/=;#$_[]';
+  return new Promise(done => (function f(t) {
+    const k = Math.min(1, (t - t0) / ms); let out = '';
+    for (let i = 0; i < n; i++) { const e = i / n * .7; out += k >= e + .3 ? (to[i] || '') : k > e ? G[Math.random() * G.length | 0] : (from[i] || ''); }
+    el.textContent = out; k < 1 ? requestAnimationFrame(f) : done();
+  })(t0));
+}
+async function morph(s) {
+  const run = s.morph = Symbol(), nodes = s.querySelectorAll('.node'), tag = s.querySelector('.morph b'), text = s.querySelector('.morph code');
+  const live = () => s.morph === run;
+  text.textContent = ''; await wait(1700);
+  for (let i = 0; live(); i = (i + 1) % STAGES.length) {
+    const [node, name, line] = STAGES[i];
+    nodes[1].classList.toggle('work', i === 1);                 // Sangre works while C# turns into Blood
+    await scramble(text, line, 800); if (!live()) break;
+    nodes[1].classList.remove('work');
+    nodes.forEach((n, j) => n.classList.toggle('lit', j === node)); tag.textContent = name;
+    await wait(1700);
+  }
+  nodes.forEach(n => n.classList.remove('lit', 'work'));
 }
 
 sections.forEach((s, i) => {
@@ -465,29 +536,71 @@ for (const t of document.querySelectorAll('.thumbs img')) t.onclick = () => {
   big.style.opacity = 0; setTimeout(() => { big.src = t.src; big.style.opacity = ''; }, 220);
 };
 
-// ---- the background: red cells drifting, slower than anything else on the page
-const cv = document.getElementById('cells'), cx = cv.getContext('2d');
-let cells = [];
+// ---- a panel leans toward the pointer
+for (const el of document.querySelectorAll('.panel, .way')) {
+  el.addEventListener('pointermove', e => {
+    const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+    el.style.transition = 'transform .12s'; el.style.transform = `perspective(1100px) rotateY(${x * 7}deg) rotateX(${-y * 7}deg) scale(1.015)`;
+  });
+  el.addEventListener('pointerleave', () => { el.style.transition = 'transform .5s'; el.style.transform = ''; setTimeout(() => el.style.transition = '', 500); });
+}
+
+// ---- the background: big red cells drifting, and dust that gathers into a shape on some slides
+const cv = document.getElementById('cells'), cx = cv.getContext('2d'), D = devicePixelRatio;
+let cells = [], dust = [], W = 0, H = 0, shape = null, mouse = [-1e5, -1e5];
+const DROP = (() => {   // points inside a drop, -0.5 to 0.5
+  const c = Object.assign(document.createElement('canvas'), { width: 100, height: 100 }), g = c.getContext('2d');
+  g.beginPath(); g.moveTo(50, 4); g.bezierCurveTo(50, 4, 14, 46, 14, 66); g.bezierCurveTo(14, 86, 30, 98, 50, 98); g.bezierCurveTo(70, 98, 86, 86, 86, 66); g.bezierCurveTo(86, 46, 50, 4, 50, 4); g.fill();
+  const d = g.getImageData(0, 0, 100, 100).data, pts = [];
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 128) pts.push([(i / 4 % 100) / 100 - .5, (i / 400 | 0) / 100 - .5]);
+  return pts;
+})();
 function size() {
-  cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio;
+  W = cv.width = innerWidth * D; H = cv.height = innerHeight * D;
   cells = Array.from({ length: Math.round(innerWidth / 42) }, () => ({
-    x: Math.random() * cv.width, y: Math.random() * cv.height, r: (6 + Math.random() * 26) * devicePixelRatio,
-    vx: (.08 + Math.random() * .25) * devicePixelRatio, vy: (Math.random() - .5) * .12 * devicePixelRatio, a: .05 + Math.random() * .16, t: Math.random() * 6.28,
+    x: Math.random() * W, y: Math.random() * H, r: (6 + Math.random() * 26) * D,
+    vx: (.08 + Math.random() * .25) * D, vy: (Math.random() - .5) * .12 * D, a: .03 + Math.random() * .09, t: Math.random() * 6.28,
   }));
+  dust = Array.from({ length: Math.min(1200, Math.round(innerWidth * innerHeight / 1300)) }, () => {
+    const [dx, dy] = DROP[Math.random() * DROP.length | 0];
+    return { x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0, r: (.7 + Math.random() * 1.6) * D, a: .25 + Math.random() * .6, u: Math.random(), k: Math.random(), dx, dy };
+  });
+}
+function target(p, t) {   // where this grain of dust belongs in the current shape
+  if (shape === 'drop') return [W * .77 + p.dx * H * .62, H * .5 + p.dy * H * .62];
+  if (shape === 'heart') { const ph = t % 1200 / 1200, s = H * .86 * (1 + .05 * Math.exp(-((ph - .1) ** 2) / .002) + .03 * Math.exp(-((ph - .32) ** 2) / .003)); return [W * .5 + p.dx * s, H * .5 + p.dy * s]; }
+  if (shape === 'ring') { const a = p.u * 6.283 + t * .00016 * (p.k > .5 ? 1 : -.7), r = Math.min(W, H) * (.5 + p.k * .09); return [W * .5 + Math.cos(a) * r * 1.3, H * .47 + Math.sin(a) * r * .5]; }
+  const pipe = sections[at].querySelector('.pipe'), y = pipe ? (pipe.getBoundingClientRect().top + pipe.offsetHeight / 2) * D : H * .6;
+  const x = (p.u + t * .00005 * (.5 + p.k)) % 1 * W;
+  return [x, y + Math.sin(x / W * 10 + p.k * 6.3) * H * .02 + (p.k - .5) * H * .08];
 }
 size(); addEventListener('resize', size);
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) (function draw() {
-  cx.clearRect(0, 0, cv.width, cv.height);
+addEventListener('pointermove', e => { mouse = [e.clientX * D, e.clientY * D]; document.body.style.setProperty('--mx', e.clientX + 'px'); document.body.style.setProperty('--my', e.clientY + 'px'); });
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) (function draw(t) {
+  cx.clearRect(0, 0, W, H);
   for (const c of cells) {
-    c.x += c.vx; c.y += c.vy + Math.sin(c.t += .008) * .12; if (c.x - c.r > cv.width) { c.x = -c.r; c.y = Math.random() * cv.height; }
+    c.x += c.vx; c.y += c.vy + Math.sin(c.t += .008) * .12; if (c.x - c.r > W) { c.x = -c.r; c.y = Math.random() * H; }
     const squash = .55 + .45 * Math.abs(Math.sin(c.t * .6)); // a disc turning over
     cx.save(); cx.translate(c.x, c.y); cx.scale(1, squash);
     const g = cx.createRadialGradient(0, 0, c.r * .15, 0, 0, c.r);
     g.addColorStop(0, `rgba(193,18,31,${c.a * .35})`); g.addColorStop(.7, `rgba(229,56,59,${c.a})`); g.addColorStop(1, 'rgba(229,56,59,0)');
     cx.fillStyle = g; cx.beginPath(); cx.arc(0, 0, c.r, 0, 6.3); cx.fill(); cx.restore();
   }
+  const dim = shape === 'heart' ? .55 : shape ? .8 : .3;   // loose dust stays quiet; behind text it stays quieter
+  for (const p of dust) {
+    if (shape) {
+      const [tx, ty] = target(p, t);
+      if (Math.abs(tx - p.x) > W * .6) p.x = tx;             // the stream wraps round: jump, do not fly back
+      p.vx += (tx - p.x) * .014; p.vy += (ty - p.y) * .014;
+    } else { p.vx += (.25 + p.k * .5) * D * .03; p.vy += Math.sin(t * .0004 + p.u * 40) * .004 * D; }
+    const mx = p.x - mouse[0], my = p.y - mouse[1], m2 = mx * mx + my * my, R = 130 * D;
+    if (m2 < R * R) { const f = (1 - Math.sqrt(m2) / R) * 1.6 * D / (Math.sqrt(m2) + 1); p.vx += mx * f; p.vy += my * f; }   // dust moves out of the pointer's way
+    p.vx *= .9; p.vy *= .9; p.x += p.vx; p.y += p.vy;
+    if (!shape) { if (p.x > W + 9) p.x = -9; if (p.y < -9) p.y = H + 9; if (p.y > H + 9) p.y = -9; }
+    cx.fillStyle = `rgba(229,56,59,${p.a * dim})`; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 6.3); cx.fill();
+  }
   requestAnimationFrame(draw);
-})();
+})(0);
 </script>
 </body>
 </html>
