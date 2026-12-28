@@ -88,6 +88,7 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Editor(lines, msg)` | A `List<string>` you can type in, one line each; see below |
 | `v.Property(name, value, typed, entered)` | A property grid row whose value can be typed over; Enter sends `entered` |
 | `v.Editor(lines, msg, mark, tone, top, caret, Pieces)` | The same in colour. Only line `caret` is a field you type in; the others are drawn from `Pieces(line)`, a static method of yours that gives kind, text, kind, text... (`k` keyword, `t` type, `s` string, `c` comment, `n` number, `""` plain). A click on a line or an arrow key sends `msg` with `Change` 3 and the line in `Number`: put it in `caret` |
+| `v.Editor(lines, msg, mark, tone, top, caret, Pieces, opens)` | The same for comments and strings over several lines: `opens[i]` says what line `i` starts inside (your own numbers), and it is handed on as `Pieces(line, open)`. When the program moves `caret` (a jump to an error), the keyboard goes to that line |
 | `v.Editor(lines, msg, mark, tone, top)` | The same, with line `mark` tinted (`-1` for none) and drawing started at line `top`, for a jump to an error or a search hit |
 | `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
 | `v.Scroll(height, s => { ... })` | Content that scrolls, in a fixed height |

@@ -33,6 +33,7 @@ class Doc
     public string Path;
     public List<string> Lines = new List<string>();
     public bool Modified;
+    public List<int> Opens = new List<int>();   // what each line starts inside: 0 code, 1 comment, 2 and 3 a long string
 
     public Doc(string path) { Path = path; }
 }
@@ -133,14 +134,40 @@ static class Studio
         pieces.Add(line.Substring(from, to - from));
     }
 
-    // One line of C# as pieces for the editor: kind, text, kind, text... k keyword, t type, s string, c comment, n number.
-    // ponytail: line by line, so a /* */ comment or a string over several lines is not seen as one.
-    static List<string> Pieces(string line)
+    // Where `mark` ends when looked for from `from` on, or -1 when the line ends first.
+    static int Close(string line, int from, string mark)
     {
-        var pieces = new List<string>();
+        var i = from;
+        while (i + mark.Length <= line.Length)
+        {
+            if (line.Substring(i, mark.Length) == mark) return i + mark.Length;
+            i++;
+        }
+        return -1;
+    }
+
+    // One line of C# as pieces for the editor: kind, text, kind, text... k keyword, t type, s string, c comment, n number.
+    // `open` says what the line starts inside: 0 code, 1 a /* */ comment, 2 a """ string, 3 a @" string.
+    // Gives back what the next line starts inside.
+    static int Scan(string line, int open, List<string> pieces)
+    {
         var n = line.Length;
         var i = 0;
         var plain = 0;
+        if (open > 0)
+        {
+            var end = Close(line, 0, open == 1 ? "*/" : open == 2 ? "\"\"\"" : "\"");
+            pieces.Add(open == 1 ? "c" : "s");
+            if (end < 0)
+            {
+                pieces.Add(line);
+                return open;
+            }
+            pieces.Add(line.Substring(0, end));
+            i = end;
+            plain = end;
+        }
+        var left = 0;
         while (i < n)
         {
             var c = line.Substring(i, 1);
@@ -150,6 +177,24 @@ static class Studio
             {
                 kind = "c";
                 j = n;
+            }
+            else if (c == "/" && j < n && line.Substring(j, 1) == "*")
+            {
+                kind = "c";
+                j = Close(line, i + 2, "*/");
+                if (j < 0) { j = n; left = 1; }
+            }
+            else if (c == "\"" && i + 2 < n && line.Substring(i, 3) == "\"\"\"")
+            {
+                kind = "s";
+                j = Close(line, i + 3, "\"\"\"");
+                if (j < 0) { j = n; left = 2; }
+            }
+            else if (c == "@" && j < n && line.Substring(j, 1) == "\"")
+            {
+                kind = "s";
+                j = Close(line, i + 2, "\"");
+                if (j < 0) { j = n; left = 3; }
             }
             else if (c == "\"")
             {
@@ -182,7 +227,29 @@ static class Studio
             i = j;
         }
         Plain(pieces, line, plain, n);
+        return left;
+    }
+
+    static List<string> Pieces(string line, int open)
+    {
+        var pieces = new List<string>();
+        Scan(line, open, pieces);
         return pieces;
+    }
+
+    // What each line of the file starts inside, for comments and strings that run over several lines.
+    // ponytail: the whole file after every message; from the changed line on when files get long.
+    static void Opens(Doc doc)
+    {
+        doc.Opens.Clear();
+        var open = 0;
+        var unused = new List<string>();
+        foreach (var line in doc.Lines)
+        {
+            doc.Opens.Add(open);
+            unused.Clear();
+            open = Scan(line, open, unused);
+        }
     }
 
     // The colour of a row's icon: projects blue, folders yellow, C# green.
@@ -312,8 +379,8 @@ static class Studio
             main.Scroll(code =>
             {
                 if (s.Top > 0) code.Item($"⋯   {s.Top} lines above. Click to show them.", false, Msg.Above, 0);
-                if (s.MarkError) code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Danger, s.Top, s.Caret, Pieces);
-                else code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Accent, s.Top, s.Caret, Pieces);
+                if (s.MarkError) code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Danger, s.Top, s.Caret, Pieces, s.Docs[s.Active].Opens);
+                else code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Accent, s.Top, s.Caret, Pieces, s.Docs[s.Active].Opens);
             });
         }
     }
@@ -788,6 +855,12 @@ static class Studio
     }
 
     static void On(ref State s, Msg msg, Value value)
+    {
+        Handle(ref s, msg, value);
+        if (s.Active >= 0) Opens(s.Docs[s.Active]);
+    }
+
+    static void Handle(ref State s, Msg msg, Value value)
     {
         // Any choice closes the open menu; a click on a menu title opens that one.
         s.Menu = msg == Msg.Menu ? value.Number : -1;

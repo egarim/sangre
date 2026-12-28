@@ -71,6 +71,8 @@ namespace Sangre
         public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top) where TMsg : Enum { }   // drawn from line `top` on
         // Coloured: only line `caret` is typed in, the rest are drawn from pieces(line): kind, text, kind, text... (k t s c n or "")
         public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top, int caret, Func<string, System.Collections.Generic.List<string>> pieces) where TMsg : Enum { }
+        // The same for comments and strings over several lines: opens[i] is what line i starts inside, handed to pieces(line, open)
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top, int caret, Func<string, int, System.Collections.Generic.List<string>> pieces, System.Collections.Generic.List<int> opens) where TMsg : Enum { }
         public void Code(string text) { }   // text in a fixed-width font
         public void Scroll(Action<View> body) { }
         public void Scroll(int height, Action<View> body) { }   // the same, with a fixed height   // its content scrolls; takes the space that is left
