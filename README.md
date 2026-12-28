@@ -2,7 +2,7 @@
 
 <h1 align="center">Sangre</h1>
 <p align="center"><b>Write C#. Ship Blood. The language you already know, a native program with no runtime to install.</b></p>
-<p align="center"><a href="#try-it">Try it</a> · <a href="#what-you-get">What you get</a> · <a href="#translate-bridge-face">Translate, bridge, face</a> · <a href="#a-window-in-c">A window in C#</a> · <a href="#what-it-cannot-do-yet">What it cannot do yet</a> · <a href="docs/GUIDE.md">Guide</a> · <a href="docs/ROADMAP.md">Roadmap</a></p>
+<p align="center"><a href="#try-it">Try it</a> · <a href="#what-you-get">What you get</a> · <a href="#translate-bridge-face">Translate, bridge, face</a> · <a href="#a-window-in-c">A window in C#</a> · <a href="#what-it-cannot-do-yet">What it cannot do yet</a> · <a href="docs/GUIDE.md">Guide</a> · <a href="docs/CONTROLS.md">Controls</a> · <a href="docs/ROADMAP.md">Roadmap</a></p>
 
 **The problem.** A new language arrives. It is fast, its programs are small, and they need no runtime. Everybody is
 talking about it. To use it, you have to learn it: new words, new rules, new habits. And [Blood](https://github.com/anomalyco/blood),
@@ -208,7 +208,7 @@ sangre app MyApp --name "My App"      # a window program as a macOS .app
 | `sangre/Sangre.UI.cs` | The face: Blood's windows, as C# |
 | `sample/` | A library, a console program and a window app |
 | `host/` | Calls the native library from .NET and compares 10,260 results |
-| `docs/` | The [guide](docs/GUIDE.md), the [roadmap](docs/ROADMAP.md) and the [posts](docs/press/README.md) |
+| `docs/` | The [guide](docs/GUIDE.md), the [controls](docs/CONTROLS.md), the [roadmap](docs/ROADMAP.md) and the [posts](docs/press/README.md) |
 
 ```bash
 ./test.sh        # every sample, native against .NET

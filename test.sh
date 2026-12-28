@@ -143,6 +143,9 @@ echo "== window: sample/Team.cs builds (a window whose state holds shared object
 echo "== window: sample/Browser.cs builds (run out/browser/browser from this folder to see it)"
 ./sangre.sh build sample/Browser.cs
 
+echo "== window: sample/Gallery.cs builds (every control; the pictures in docs/CONTROLS.md come from it)"
+./sangre.sh build sample/Gallery.cs
+
 echo "== window: sample/Studio.cs builds (run out/studio/studio from this folder to see it)"
 ./sangre.sh build sample/Studio.cs
 echo "== tools: doctor, and check accepts a sample and refuses a list with two owners"

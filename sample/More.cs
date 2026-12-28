@@ -57,6 +57,8 @@ static class More
         foreach (var score in new[] { 95, 80, 50, 10, 120 }) Console.Write(Grade(score) + " ");
         Console.WriteLine();
         Console.WriteLine($"{Name(Level.Low, true)} {Name(Level.Mid, true)} {Name(Level.Mid, false)} {Name(Level.High, true)}");
+        var top = Level.High;
+        Console.WriteLine($"{top} beats {Level.Low}; " + top);
         Console.WriteLine($"{Weight("leaf")} {Weight("brick")} {Weight("chair")}");
 
         var n = 7;
