@@ -179,7 +179,7 @@ sangre test MyApp                    # build and run its [Test] methods
 - **Classes have one owner.** Fields, properties, one constructor, methods, objects inside objects and in lists work.
   A local second name for an object works (`var doc = docs[i]`). One object in two lists or fields, `null`,
   inheritance and interfaces do not: Sangre stops with the line.
-- No exceptions.
+- Exceptions work (`throw`, `try`, `catch`, `finally`), with the type name and the message. An index out of range or a division by zero still stops the program without one.
 - No debugger yet: Start runs the program, and a crash shows where it stopped in the output.
 - A window app runs only as a native build. On .NET the window calls do nothing.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.

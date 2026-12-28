@@ -103,17 +103,19 @@ priv fn sangre_substring(s: str, start: i32, count: i32) -> str {
     return s[start.to_u64()..(start + count).to_u64()].clone()
 }
 
-// A failed Assert: says where and what, and ends the test run.
-priv fn sangre_fail(what: str) needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("  FAILED  ${what}\n")?
-    std.sys.Process.exit(1u8)
+// A C# exception on its way up: the name of its type and its message.
+pub struct SangreError { kind: str = "", message: str = "" }
+
+// int.Parse: text that is not a whole number throws, as in C#.
+priv fn sangre_parse_i32(s: str) -> i32 fails { SangreError } {
+    let n: i64 = std.num.parse_i64(s.trim()) ?? 9223372036854775807
+    if n == 9223372036854775807 { fail SangreError { kind: "FormatException", message: "The input string '${s}' was not in a correct format." } }
+    if n < -2147483648 || n > 2147483647 { fail SangreError { kind: "OverflowException", message: "Value was either too large or too small for an Int32." } }
+    return n.to_i32()
 }
 
-// Text that is not a whole number stops the program; C# throws.
-priv fn sangre_parse_i32(s: str) -> i32 {
-    let n: i64 = std.num.parse_i64(s.trim()) ?? 9223372036854775807
-    assert n >= -2147483648 && n <= 2147483647
-    return n.to_i32()
+priv fn sangre_exit(code: i32) needs { std.sys.Process } {
+    std.sys.Process.exit(code.to_u8())
 }
 
 priv fn sangre_list_dirs(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {

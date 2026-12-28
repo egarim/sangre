@@ -150,9 +150,15 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
+- Exceptions: `throw new SomeException("message")`, `try` / `catch (Type e)` / `catch when (...)` / `finally`, `throw;`,
+  your own `class TooHeavy : Exception`. `e.Message` is there; other members of the exception are not. An exception
+  nobody catches prints `Unhandled exception. System.X: message` and ends with exit code 134, as .NET does.
+  `int.Parse` throws `FormatException` or `OverflowException`. A file that cannot be read is an `IOException` inside
+  a `try`. Still a stop without an exception: an index out of range, a missing dictionary key, division by zero.
+  `return`, `break` and `continue` are not allowed inside a `try` that has a `finally`. See [Exceptions.cs](../sample/Exceptions.cs).
 - Tests: `[Test] public static void Name()` with `Assert.Equal(expected, actual)`, `Assert.True`, `Assert.False`
   from `Sangre`. `sangre test <file.cs | folder>` builds them natively, runs each one and prints `ok` or
-  `FAILED file(line): expected 4, got 5`; the exit code is 1 when one fails. The first failed `Assert` ends the run.
+  `FAILED file(line): expected 4, got 5  in Class.Test`; the exit code is 1 when one fails. Every test runs, also after a failure.
   See [sample/calc](../sample/calc).
 - A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
   The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later

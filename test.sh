@@ -43,6 +43,13 @@ dotnet run sample/Names.cs > out/names/dotnet.txt
 ./out/names/names > out/names/native.txt
 diff out/names/dotnet.txt out/names/native.txt && echo "same output ($(wc -l < out/names/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Exceptions.cs (throw, try, catch, finally, uncaught), native output and exit code vs .NET"
+./sangre.sh build sample/Exceptions.cs
+dotnet run sample/Exceptions.cs > out/exceptions/dotnet.txt 2> out/exceptions/dotnet.err && exit 1 || echo $? > out/exceptions/dotnet.code
+./out/exceptions/exceptions > out/exceptions/native.txt 2> out/exceptions/native.err && exit 1 || echo $? > out/exceptions/native.code
+diff out/exceptions/dotnet.txt out/exceptions/native.txt && diff out/exceptions/dotnet.code out/exceptions/native.code && echo "same output ($(wc -l < out/exceptions/native.txt | tr -d ' ') lines), same exit code"
+head -1 out/exceptions/dotnet.err > out/exceptions/dotnet.first; diff out/exceptions/dotnet.first out/exceptions/native.err && echo "same message for the uncaught exception"
+
 echo "== tests: sample/calc ([Test] methods), run natively"
 ./sangre.sh test sample/calc
 

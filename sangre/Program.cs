@@ -34,7 +34,6 @@ var trees = sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), 
 if (testing)
 {
     // `sangre test`: a Main that calls every [Test] method takes the place of the program's own Main.
-    // ponytail: the first failed Assert ends the run; all failures in one run once Sangre has exceptions.
     var tests = trees.SelectMany(tr => tr.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
         .Where(m => m.AttributeLists.SelectMany(l => l.Attributes).Any(a => a.Name.ToString() is "Test" or "Sangre.Test")).ToList();
     if (tests.Count == 0) { Console.Error.WriteLine($"sangre: no [Test] methods in {args[1]}"); return 1; }
@@ -44,8 +43,13 @@ if (testing)
             Console.Error.WriteLine($"{m.SyntaxTree.FilePath}({m.GetLocation().GetLineSpan().StartLinePosition.Line + 1}): a [Test] method is `public static void Name()` in a class");
             return 1;
         }
-    var calls = string.Concat(tests.Select(m => $"        {((ClassDeclarationSyntax)m.Parent!).Identifier.Text}.{m.Identifier.Text}();\n        Console.WriteLine(\"  ok  {((ClassDeclarationSyntax)m.Parent!).Identifier.Text}.{m.Identifier.Text}\");\n"));
-    trees.Add(CSharpSyntaxTree.ParseText($"static class SangreTests\n{{\n    static void Main()\n    {{\n{calls}        Console.WriteLine(\"{tests.Count} of {tests.Count} tests passed\");\n    }}\n}}\n", path: "SangreTests.cs"));
+    // Each test runs inside its own try: a failed Assert (or any exception) is reported and the next test still runs.
+    var calls = string.Concat(tests.Select(m =>
+    {
+        var full = $"{((ClassDeclarationSyntax)m.Parent!).Identifier.Text}.{m.Identifier.Text}";
+        return $"        try {{ {full}(); Console.WriteLine(\"  ok  {full}\"); }}\n        catch (Exception e) {{ failed++; Console.WriteLine(\"  FAILED  \" + e.Message + \"  in {full}\"); }}\n";
+    }));
+    trees.Add(CSharpSyntaxTree.ParseText($"using System;\nstatic class SangreTests\n{{\n    static void Main()\n    {{\n        var failed = 0;\n{calls}        Console.WriteLine($\"{{{tests.Count} - failed}} of {tests.Count} tests passed\");\n        if (failed > 0) Environment.Exit(1);\n    }}\n}}\n", path: "SangreTests.cs"));
 }
 var comp = CSharpCompilation.Create(pkg, [.. trees, CSharpSyntaxTree.ParseText("global using System;"),
      CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs")), path: "Sangre.UI.cs")],
@@ -146,6 +150,7 @@ class Models(CSharpCompilation comp, List<SyntaxTree> trees)
     public IEnumerable<SyntaxNode> Nodes => trees.SelectMany(t => t.GetRoot().DescendantNodes());
     public string Files => string.Join(", ", trees.Select(t => Path.GetFileName(t.FilePath)));
     public bool Has(SyntaxTree t) => models.ContainsKey(t);
+    public INamedTypeSymbol? Type(string fullName) => comp.GetTypeByMetadataName(fullName);
     public SymbolInfo GetSymbolInfo(SyntaxNode n) => models[n.SyntaxTree].GetSymbolInfo(n);
     public TypeInfo GetTypeInfo(SyntaxNode n) => models[n.SyntaxTree].GetTypeInfo(n);
     public Optional<object?> GetConstantValue(SyntaxNode n) => models[n.SyntaxTree].GetConstantValue(n);
@@ -164,6 +169,7 @@ class Translator(Models model, string pkg)
     IMethodSymbol? appRun; // the Sangre.App.Run<State, Msg> call, when this is a UI program
     int keys;
     readonly Stack<ForStatementSyntax?> loops = new(); // innermost loop; non-null when it is a `for`
+    readonly HashSet<ISymbol> throws = new(SymbolEqualityComparer.Default);    // methods an exception can leave
     readonly HashSet<ISymbol> io = new(SymbolEqualityComparer.Default);        // methods that (transitively) write to the console
     readonly HashSet<ISymbol> mutParams = new(SymbolEqualityComparer.Default); // parameters whose array, list or object gets changed
     readonly HashSet<ISymbol> mutThis = new(SymbolEqualityComparer.Default);   // instance methods that change their own object
@@ -185,7 +191,8 @@ class Translator(Models model, string pkg)
         ["String.Replace"] = "{0}.replace({1}, {2})",
         ["String.Split"] = "{0}.split({1})",
         ["String.Substring"] = "sangre_substring({0}, {1}, {2})",
-        ["Int32.Parse"] = "sangre_parse_i32({0})",
+        ["Int32.Parse"] = "sangre_parse_i32({0})?", // throws FormatException or OverflowException, as in C#
+        ["Environment.Exit"] = "sangre_exit({0})",
         // Files. A file that cannot be read or written ends the program with the system's message; C# would throw.
         ["File.ReadAllText"] = "sangre_read_text({0})?",
         ["File.ReadAllLines"] = "sangre_read_text({0})?.lines()",
@@ -319,6 +326,181 @@ class Translator(Models model, string pkg)
             if (mutParams.Contains(callee.Parameters[i])) yield return Root(args.Arguments[i].Expression);
     }
 
+    // ---- Exceptions. C# `throw` is Blood `fail SangreError { kind, message }`; `try`/`catch` is Blood's own.
+    // ponytail: an exception is its type name and its message; own fields on an exception class when someone needs them.
+    static readonly string[] KnownExceptions = ["System.Exception", "System.InvalidOperationException", "System.ArgumentException", "System.ArgumentNullException",
+        "System.ArgumentOutOfRangeException", "System.FormatException", "System.OverflowException", "System.NotSupportedException", "System.NotImplementedException",
+        "System.IndexOutOfRangeException", "System.DivideByZeroException", "System.IO.IOException", "System.IO.FileNotFoundException", "System.Collections.Generic.KeyNotFoundException"];
+    static readonly HashSet<string> ThrowingBridge = ["Int32.Parse"];
+    readonly Dictionary<ISymbol, (string Kind, string Message)> caught = new(SymbolEqualityComparer.Default);
+    readonly Stack<(string Kind, string Message)> catching = new();
+    int tryIds;
+
+    static bool IsException(ITypeSymbol? t)
+    {
+        for (; t != null; t = t.BaseType) if (t is { Name: "Exception", ContainingNamespace.Name: "System" }) return true;
+        return false;
+    }
+    static bool Derives(ITypeSymbol? t, ITypeSymbol from)
+    {
+        for (; t != null; t = t.BaseType) if (SymbolEqualityComparer.Default.Equals(t, from)) return true;
+        return false;
+    }
+    bool CatchesAll(CatchClauseSyntax c) => c.Filter == null && (c.Declaration == null || model.GetTypeInfo(c.Declaration.Type).Type is { Name: "Exception", ContainingNamespace.Name: "System" });
+
+    // Can a file error (Io) or an exception (Thrown) leave this piece of code?
+    (bool Io, bool Thrown) Raises(SyntaxNode n)
+    {
+        if (n is TryStatementSyntax t)
+        {
+            var body = Raises(t.Block);
+            var left = t.Catches.Count == 0 ? body : (false, !t.Catches.Any(CatchesAll) && (body.Io || body.Thrown));
+            foreach (var part in t.Catches.Select(c => (SyntaxNode)c).Append(t.Finally).Where(x => x != null && x != t.Block))
+            {
+                var r = (false, false);
+                foreach (var child in part!.ChildNodes()) { var c = Raises(child); r = (r.Item1 || c.Io, r.Item2 || c.Thrown); }
+                left = (left.Item1 || r.Item1, left.Item2 || r.Item2);
+            }
+            return left;
+        }
+        var io = n is InvocationExpressionSyntax inv && (IsConsole(inv) || IsFile(inv));
+        var thrown = n is ThrowStatementSyntax or ThrowExpressionSyntax;
+        if (n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(n).Symbol is IMethodSymbol callee)
+        {
+            io |= this.io.Contains(callee);
+            thrown |= throws.Contains(callee) || callee.ContainingType is { Name: "Assert", ContainingNamespace.Name: "Sangre" } || ThrowingBridge.Contains($"{callee.ContainingType.Name}.{callee.Name}");
+        }
+        foreach (var child in n.ChildNodes())
+        {
+            if (io && thrown) break;
+            var c = Raises(child);
+            io |= c.Io; thrown |= c.Thrown;
+        }
+        return (io, thrown);
+    }
+
+    string Throw(ExpressionSyntax? what, SyntaxNode at)
+    {
+        if (what == null)
+            return catching.Count > 0 ? $"fail SangreError {{ kind: {catching.Peek().Kind}, message: {catching.Peek().Message} }}" : throw new Unsupported(at, "`throw;` outside a catch");
+        if (Unparen(what) is IdentifierNameSyntax again && caught.TryGetValue(model.GetSymbolInfo(again).Symbol!, out var same))
+            return $"fail SangreError {{ kind: {same.Kind}, message: {same.Message} }}";
+        if (Unparen(what) is not BaseObjectCreationExpressionSyntax made || model.GetTypeInfo(made).Type is not { } type || !IsException(type))
+            throw new Unsupported(at, "throwing anything but `new SomeException(message)` or the caught exception");
+        // The message as .NET builds it: `message`, then "(Parameter 'x')" when the constructor takes a parameter name.
+        var ctor = model.GetSymbolInfo(made).Symbol as IMethodSymbol;
+        var given = made.ArgumentList?.Arguments.ToList() ?? [];
+        if (made.Initializer != null || ctor == null || given.Count > ctor.Parameters.Length || ctor.Parameters.Take(given.Count).Any(p => p.Name is not ("message" or "paramName")) || given.Any(a => a.NameColon != null))
+            throw new Unsupported(at, "an exception made with anything but a message and a parameter name");
+        string? Given(string name) => ctor.Parameters.Take(given.Count).Select((p, i) => (p, i)).Where(x => x.p.Name == name).Select(x => Parts(given[x.i].Expression)).FirstOrDefault();
+        var text = Given("message") ?? type.Name switch
+        {
+            "ArgumentNullException" => "Value cannot be null.",
+            "ArgumentOutOfRangeException" => "Specified argument was out of the range of valid values.",
+            "InvalidOperationException" => "Operation is not valid due to the current state of the object.",
+            "NotImplementedException" => "The method or operation is not implemented.",
+            "NotSupportedException" => "Specified method is not supported.",
+            "ArgumentException" => "Value does not fall within the expected range.",
+            _ => $"Exception of type '{type.ToDisplayString()}' was thrown.",
+        };
+        if (Given("paramName") is { } param) text += $" (Parameter '{param}')";
+        return $"fail SangreError {{ kind: \"{type.Name}\", message: \"{text}\" }}";
+    }
+
+    // `kind == "A" || kind == "B"`: every exception type that a `catch (T)` takes.
+    string CatchCondition(ITypeSymbol wanted, string kind)
+    {
+        var names = KnownExceptions.Select(model.Type).Where(x => x != null).Cast<ITypeSymbol>()
+            .Concat(model.Nodes.OfType<ClassDeclarationSyntax>().Select(c => (ITypeSymbol)model.GetDeclaredSymbol(c)!).Where(IsException))
+            .Where(x => Derives(x, wanted)).Select(x => x.Name).Distinct().ToList();
+        if (names.Count == 0) names.Add(wanted.Name);
+        return string.Join(" || ", names.Select(x => $"{kind} == \"{x}\""));
+    }
+
+    void Try(TryStatementSyntax t)
+    {
+        var parts = t.Catches.Select(c => (SyntaxNode)c.Block).Prepend(t.Block);
+        if (t.Finally != null && parts.Any(b => b.DescendantNodes().Any(x => x is ReturnStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax)))
+            throw new Unsupported(t, "return, break or continue inside a try that has a finally");
+        var id = tryIds++;
+        var (kind, message) = ($"sangre_kind{id}", $"sangre_message{id}");
+        var body = Raises(t.Block);
+        var escapes = Raises(t); // what still leaves the try and its catches; the finally cannot be skipped by it
+        var guard = t.Finally != null && (t.Catches.Count == 0 ? body.Io || body.Thrown : escapes.Io || escapes.Thrown);
+        if (guard) { Line("try {"); depth++; }
+
+        void Handlers()
+        {
+            depth++;
+            var first = true;
+            var closed = false;
+            foreach (var c in t.Catches)
+            {
+                if (c.Declaration is { Identifier.ValueText: not "" } named) caught[model.GetDeclaredSymbol(named)!] = (kind, message);
+                var cond = c.Declaration == null || model.GetTypeInfo(c.Declaration.Type).Type is { Name: "Exception", ContainingNamespace.Name: "System" } ? null : CatchCondition(model.GetTypeInfo(c.Declaration.Type).Type!, kind);
+                if (c.Filter != null) cond = cond == null ? Expr(c.Filter.FilterExpression) : $"({cond}) && {Atom(Expr(c.Filter.FilterExpression))}";
+                Line(cond == null ? (first ? "if true {" : "} else {") : $"{(first ? "" : "} else ")}if {cond} {{");
+                depth++;
+                catching.Push((kind, message));
+                foreach (var st in c.Block.Statements) Stmt(st);
+                catching.Pop();
+                depth--;
+                first = false;
+                if (cond == null) { closed = true; break; }
+            }
+            if (!closed) { Line("} else {"); Line($"    fail SangreError {{ kind: {kind}, message: {message} }}"); }
+            Line("}");
+            depth--;
+        }
+
+        if (t.Catches.Count == 0 || !body.Io && !body.Thrown)
+        {
+            Line("if true {"); // nothing to catch: only the scope of the block is kept
+            depth++;
+            foreach (var st in t.Block.Statements) Stmt(st);
+            depth--;
+            Line("}");
+        }
+        else
+        {
+            Line("try {");
+            depth++;
+            foreach (var st in t.Block.Statements) Stmt(st);
+            depth--;
+            Line("} catch {");
+            depth++;
+            if (body.Thrown)
+            {
+                Line($"SangreError {{ kind: {kind}, message: {message} }} => {{");
+                Handlers();
+                Line("}");
+            }
+            if (body.Io) // a file that cannot be read or written is an IOException for the catch
+            {
+                Line($"std.sys.IoError {{ path: sangre_path{id}, .. }} => {{");
+                Line($"    let {kind}: str = \"IOException\"");
+                Line($"    let {message}: str = \"Could not read or write '${{sangre_path{id}}}'\"");
+                Handlers();
+                Line("}");
+            }
+            depth--;
+            Line("}");
+        }
+        if (guard)
+        {
+            depth--;
+            Line("} catch {");
+            Line("    sangre_leaving => {");
+            depth += 2;
+            foreach (var st in t.Finally!.Block.Statements) Stmt(st);
+            Line("fail sangre_leaving");
+            depth -= 2;
+            Line("    }");
+            Line("}");
+        }
+        if (t.Finally != null) foreach (var st in t.Finally.Block.Statements) Stmt(st);
+    }
+
     bool Mine(ISymbol? s) => s != null && s.DeclaringSyntaxReferences.Any(r => model.Has(r.SyntaxTree));
     static bool IsView(ITypeSymbol? t) => t is { Name: "View", ContainingNamespace.Name: "Sangre" };
     static bool IsValue(ITypeSymbol? t) => t is { Name: "Value", ContainingNamespace.Name: "Sangre" };
@@ -353,7 +535,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Assert", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } };
 
     public void Run()
     {
@@ -372,7 +554,7 @@ class Translator(Models model, string pkg)
         foreach (var td in all.OfType<TypeDeclarationSyntax>())
         {
             var type = model.GetDeclaredSymbol(td)!;
-            if (td is not (StructDeclarationSyntax or ClassDeclarationSyntax) || type.IsStatic) continue;
+            if (td is not (StructDeclarationSyntax or ClassDeclarationSyntax) || type.IsStatic || IsException(type)) continue;
             if (td is StructDeclarationSyntax && td.Members.Any(x => x is not FieldDeclarationSyntax)) throw new Unsupported(td, "struct members other than fields");
             if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } || type.Interfaces.Length > 0) throw new Unsupported(td, "inheritance and interfaces");
             if (Inside(type, type)) throw new Unsupported(td, $"'{type.Name}' holding a '{type.Name}' directly (put it in a List)");
@@ -466,6 +648,7 @@ class Translator(Models model, string pkg)
                     if (node is InvocationExpressionSyntax inv && (IsConsole(inv) || IsFile(inv))) changed |= io.Add(self);
                     else if (node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(node).Symbol is IMethodSymbol callee && io.Contains(callee)) changed |= io.Add(self);
                 }
+                if (Raises((SyntaxNode?)m.Body ?? m.ExpressionBody!).Thrown) changed |= throws.Add(self);
             }
         }
     }
@@ -473,6 +656,7 @@ class Translator(Models model, string pkg)
     void Method(BaseMethodDeclarationSyntax m)
     {
         var sym = model.GetDeclaredSymbol(m)!;
+        if (IsException(sym.ContainingType)) return;
         var ctor = m as ConstructorDeclarationSyntax;
         var owner = sym.ContainingType.Name;
         if (ctor is { Initializer: not null }) throw new Unsupported(m, "a constructor that calls another constructor");
@@ -487,6 +671,8 @@ class Translator(Models model, string pkg)
         var exported = !IsExe && sym.IsStatic && ctor == null && sym.DeclaredAccessibility == Accessibility.Public;
         if (isMain && !sym.ReturnsVoid) throw new Unsupported(m, "a Main that returns a value");
         if (exported && io.Contains(sym)) throw new Unsupported(m, "console output from a library function");
+        if (exported && throws.Contains(sym)) throw new Unsupported(m, "an exception that can leave a public library function (catch it inside)");
+        if (drawing && throws.Contains(sym)) throw new Unsupported(m, "a drawing method that can throw (do the work in the update method)");
         if (exported && (sym.Parameters.Any(p => p.RefKind != RefKind.None) || sym.Parameters.Select(p => p.Type).Append(sym.ReturnType).Any(x => x.SpecialType is SpecialType.None or SpecialType.System_String)))
             throw new Unsupported(m, "anything but numbers and bool in the signature of a public library function");
         if (isMain && IsUi) { UiMain((MethodDeclarationSyntax)m); return; }
@@ -500,6 +686,7 @@ class Translator(Models model, string pkg)
             Line("provide { std.sys.Host } {");
             depth++;
             if (sym.Parameters.Length == 1) Line($"let {Id(sym.Parameters[0].Name)}: Vec<str> = std.os.args()");
+            if (throws.Contains(sym)) { Line("try {"); depth++; }
         }
         else
         {
@@ -507,7 +694,7 @@ class Translator(Models model, string pkg)
             if (!sym.IsStatic && ctor == null) pars = $"{(mutThis.Contains(sym) ? "mut " : "")}this: {owner}{(pars == "" ? "" : ", ")}{pars}";
             if (!sym.IsStatic) name = $"{owner}.{Id(name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {Ty(sym.ReturnType, m)}";
-            var fx = io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError }" : "";
+            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             // Blood parameters are read-only; C# ones are plain locals. Shadow the ones that get assigned.
@@ -522,6 +709,18 @@ class Translator(Models model, string pkg)
         if (m.Body != null) foreach (var s in m.Body.Statements) Stmt(s);
         else Line(sym.ReturnsVoid || ctor != null ? Effect(m.ExpressionBody!.Expression) : $"return {Owned(m.ExpressionBody!.Expression)}");
         if (ctor != null) Line("return this");
+        if (isMain && throws.Contains(sym))
+        {
+            // An exception nobody caught: the message .NET prints, and its exit code.
+            depth--;
+            Line("} catch {");
+            Line("    SangreError { kind, message } => {");
+            Line("        std.sys.Stdio.eprintln(\"Unhandled exception. System.${kind}: ${message}\")");
+            Line("        std.sys.Process.exit(134u8)");
+            Line("    }");
+            if (Raises((SyntaxNode?)m.Body ?? m.ExpressionBody!).Io) Line("    _ => ?");
+            Line("}");
+        }
         if (isMain) { depth--; Line("}"); }
         depth--;
         Line("}");
@@ -538,6 +737,9 @@ class Translator(Models model, string pkg)
             ? $"    public static void {name}({plain}) {{ {name}__({argList}); Check(); }}"
             : $"    public static {Cs(sym.ReturnType)} {name}({plain}) {{ var r = {name}__({argList}); Check(); return r; }}");
     }
+
+    static string FailsRow(bool io, bool thrown) => io || thrown ? $" fails {{ {(io ? "std.sys.IoError" : "")}{(io && thrown ? ", " : "")}{(thrown ? "SangreError" : "")} }}" : "";
+    bool Fails(ISymbol s) => io.Contains(s) || throws.Contains(s);
 
     // Main of a UI program is exactly one App.Run(title, width, height, state, draw, update).
     void UiMain(MethodDeclarationSyntax m)
@@ -564,10 +766,11 @@ class Translator(Models model, string pkg)
         Line($"priv fn sangre_on(mut s: {state}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
         Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
-        Line(io.Contains(handler) ? $"    try {{ {handle}? }} catch {{ std.sys.IoError {{ .. }} => {{}} }}" : $"    {handle}");
+        // An exception that leaves the handler is dropped too. ponytail: show it somewhere once the kit has a place for it.
+        Line(Fails(handler) ? $"    try {{ {handle}? }} catch {{ {(io.Contains(handler) ? "std.sys.IoError { .. } => {}" : "")}{(io.Contains(handler) && throws.Contains(handler) ? ", " : "")}{(throws.Contains(handler) ? "SangreError { .. } => {}" : "")} }}" : $"    {handle}");
         Line("}");
         Blood.AppendLine();
-        Line(io.Count > 0 ? "pub fn main() -> u8 fails { std.sys.IoError } {" : "pub fn main() -> u8 {");
+        Line($"pub fn main() -> u8{FailsRow(io.Count > 0, throws.Count > 0)} {{");
         Line(io.Count > 0 ? "    provide { ui.WindowHost, std.sys.Host } {" : "    provide { ui.WindowHost } {");
         Line($"        ui.app.run({Str(a[0])}, {Size(a[1])}, {Size(a[2])}, {Expr(a[3])}, sangre_draw, sangre_on)");
         Line("    }");
@@ -913,6 +1116,12 @@ class Translator(Models model, string pkg)
                 Line("}");
                 depth--; Line("}");
                 break;
+            case ThrowStatementSyntax th:
+                Line(Throw(th.Expression, th));
+                break;
+            case TryStatementSyntax tr:
+                Try(tr);
+                break;
             case ReturnStatementSyntax r:
                 Line(r.Expression != null ? $"return {Owned(r.Expression)}" : "return");
                 break;
@@ -1122,9 +1331,9 @@ class Translator(Models model, string pkg)
                 var given = inv.ArgumentList.Arguments.Select(x => Owned(x.Expression)).ToList();
                 return check.Name switch
                 {
-                    "Equal" => $"{{ let sangre_want = {given[0]}; let sangre_got = {given[1]}; if sangre_want != sangre_got {{ sangre_fail(\"{where}: expected ${{sangre_want}}, got ${{sangre_got}}\")? }} }}",
-                    "True" => $"if !({given[0]}) {{ sangre_fail(\"{where}: expected true, got false\")? }}",
-                    "False" => $"if {given[0]} {{ sangre_fail(\"{where}: expected false, got true\")? }}",
+                    "Equal" => $"{{ let sangre_want = {given[0]}; let sangre_got = {given[1]}; if sangre_want != sangre_got {{ fail SangreError {{ kind: \"Exception\", message: \"{where}: expected ${{sangre_want}}, got ${{sangre_got}}\" }} }} }}",
+                    "True" => $"if !({given[0]}) {{ fail SangreError {{ kind: \"Exception\", message: \"{where}: expected true, got false\" }} }}",
+                    "False" => $"if {given[0]} {{ fail SangreError {{ kind: \"Exception\", message: \"{where}: expected false, got true\" }} }}",
                     _ => throw new Unsupported(inv, $"Assert.{check.Name}"),
                 };
             case InvocationExpressionSyntax inv when IsConsole(inv):
@@ -1231,6 +1440,10 @@ class Translator(Models model, string pkg)
     {
         switch (e)
         {
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Message", Expression: IdentifierNameSyntax ex } when caught.TryGetValue(model.GetSymbolInfo(ex).Symbol!, out var held):
+                return held.Message;
+            case IdentifierNameSyntax ex when model.GetSymbolInfo(ex).Symbol is ILocalSymbol exLocal && caught.ContainsKey(exLocal):
+                throw new Unsupported(e, "a caught exception used for anything but .Message or `throw`");
             case BinaryExpressionSyntax { OperatorToken.Text: "??", Left: InvocationExpressionSyntax env } orElse
                 when model.GetSymbolInfo(env).Symbol is IMethodSymbol { Name: "GetEnvironmentVariable", ContainingType.Name: "Environment" }:
                 return $"(match std.sys.Env.var({Expr(env.ArgumentList.Arguments[0].Expression)}) {{ .Some(sangre_set) => sangre_set, .None => {Expr(orElse.Right)} }})";
@@ -1277,7 +1490,7 @@ class Translator(Models model, string pkg)
                     ? $"{f.Identifier.Text.ToLowerInvariant()}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"))) + " }";
             case BaseObjectCreationExpressionSyntax made0 when model.GetSymbolInfo(made0).Symbol is IMethodSymbol { IsImplicitlyDeclared: false } declared && Mine(declared):
                 if (made0.Initializer != null) throw new Unsupported(made0, "an initializer after a constructor call");
-                return $"{declared.ContainingType.Name}.create({Args(declared, made0.ArgumentList!)}){(io.Contains(declared) ? "?" : "")}";
+                return $"{declared.ContainingType.Name}.create({Args(declared, made0.ArgumentList!)}){(Fails(declared) ? "?" : "")}";
             case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct or TypeKind.Class } made && Mine(made):
                 var sets = (oc.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
                     ? $"{Id(f.Identifier.Text)}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"));
@@ -1356,7 +1569,7 @@ class Translator(Models model, string pkg)
                 if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol callee || !Mine(callee))
                     throw new Unsupported(inv, $"'{inv.Expression}': it is not in this file and not in the bridge table");
                 var on = callee.IsStatic ? "" : inv.Expression is MemberAccessExpressionSyntax target ? Atom(Expr(target.Expression)) + "." : "this.";
-                return Call($"{on}{Id(callee.Name)}", callee, inv.ArgumentList, io.Contains(callee) ? "?" : "");
+                return Call($"{on}{Id(callee.Name)}", callee, inv.ArgumentList, Fails(callee) ? "?" : "");
             default:
                 throw new Unsupported(e, $"'{e.Kind()}'");
         }
