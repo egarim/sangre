@@ -31,10 +31,11 @@ dotnet run --project sample/shop > out/shop/dotnet.txt
 ./out/shop/shop > out/shop/native.txt
 diff out/shop/dotnet.txt out/shop/native.txt && echo "same output ($(wc -l < out/shop/native.txt | tr -d ' ') lines)"
 
-echo "== program: sample/web (JSON by path; a document store behind Http.Local; Blood's http package), native output vs .NET output"
+echo "== program: sample/web (JSON by path, criteria as text, Http.Local, the kv document store), native output vs .NET output"
 ./sangre.sh build sample/web
-dotnet run --project sample/web > out/web/dotnet.txt
-./out/web/web > out/web/native.txt
+rm -rf out/web/store-net out/web/store-native
+SANGRE_STORE=out/web/store-net dotnet run --project sample/web > out/web/dotnet.txt
+SANGRE_STORE=out/web/store-native ./out/web/web > out/web/native.txt
 diff out/web/dotnet.txt out/web/native.txt && echo "same output ($(wc -l < out/web/native.txt | tr -d ' ') lines)"
 
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"

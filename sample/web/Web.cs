@@ -18,17 +18,39 @@ static class Web
         Console.WriteLine(body);
         Console.WriteLine($"round trip: {Json.Text(body, "name")}, {Json.Number(body, "age")}; bad JSON: '{Json.Text("{ not json", "a")}'");
 
-        // A server inside the program: requests to app://data never leave it. Store.Answer keeps each collection in a file.
-        Http.Local("app://data", Store.Answer);
-        File.WriteAllText(Store.File("customers"), "[]");
-        Console.WriteLine(Http.Post("app://data/customers", "{\"name\":\"Ana\",\"seats\":12}"));
-        Console.WriteLine(Http.Post("app://data/customers", "{\"name\":\"Bruno\",\"seats\":3}"));
-        var all = Http.Get("app://data/customers");
+        // A server inside the program: requests to app://data never leave it. FileStore.Answer, below, is written by hand and keeps each collection in one file.
+        Http.Local("app://files", FileStore.Answer);
+        File.WriteAllText(FileStore.File("customers"), "[]");
+        Console.WriteLine(Http.Post("app://files/customers", "{\"name\":\"Ana\",\"seats\":12}"));
+        Console.WriteLine(Http.Post("app://files/customers", "{\"name\":\"Bruno\",\"seats\":3}"));
+        var all = Http.Get("app://files/customers");
         Console.WriteLine($"{Json.Count(all, "")} customers: {all}");
-        Console.WriteLine($"number 2 is {Json.Text(Http.Get("app://data/customers/2"), "name")}");
-        Http.Send("DELETE", "app://data/customers/1", new string[0], "");
-        var (status, gone) = Http.Ask("GET", "app://data/customers/1", new string[0], "");
-        Console.WriteLine($"after the delete: status {status}, body '{gone}', left: {Http.Get("app://data/customers")}");
+        Console.WriteLine($"number 2 is {Json.Text(Http.Get("app://files/customers/2"), "name")}");
+        Http.Send("DELETE", "app://files/customers/1", new string[0], "");
+        var (status, gone) = Http.Ask("GET", "app://files/customers/1", new string[0], "");
+        Console.WriteLine($"after the delete: status {status}, body '{gone}', left: {Http.Get("app://files/customers")}");
+
+        // The ready store: Sangre's own handler, on Blood's kv store. Documents stay on disk; a page is read from its place.
+        // SANGRE_STORE names its folder; test.sh gives each side an empty one.
+        Http.Local("app://data", Store.Answer);
+        for (var i = 1; i <= 30; i++)
+            Http.Post("app://data/people", $"{{\"name\":\"Person {i}\",\"team\":\"{(i % 3 == 0 ? "red" : "blue")}\"}}");
+        Console.WriteLine(Http.Get("app://data/people/7"));
+        Console.WriteLine($"a page: {Http.Get("app://data/people?after=10&limit=3")}");
+        Console.WriteLine($"red, two of them: {Http.Get("app://data/people?team=red&limit=2")}");
+        Console.WriteLine(Http.Send("PUT", "app://data/people/7", new string[0], "{\"name\":\"Seven\",\"team\":\"red\"}"));
+        Http.Send("DELETE", "app://data/people/8", new string[0], "");
+        var (code, none) = Http.Ask("GET", "app://data/people/8", new string[0], "");
+        Console.WriteLine($"8 is gone: status {code}; {Json.Count(Http.Get("app://data/people"), "")} left; red now: {Json.Count(Http.Get("app://data/people?team=red"), "")}");
+        Console.WriteLine($"next is number {Json.Text(Http.Post("app://data/people", "{}"), "id")}; no such collection: {Http.Get("app://data/nobody")}");
+
+        // Criteria: a filter written as text, in the address or against one document.
+        Console.WriteLine($"where: {Http.Get("app://data/people?limit=2&where=team = 'red' and id > 20")}");
+        Console.WriteLine($"where, with or and not: {Json.Count(Http.Get("app://data/people?where=(id <= 3 or name endswith '30') and not team = 'red'"), "")}");
+        var doc = "{ \"name\": \"Ana O'Neil\", \"seats\": 12.5, \"active\": true, \"boss\": null, \"address\": { \"city\": \"San Salvador\" } }";
+        foreach (var criteria in new[] { "seats > 12 and seats < 13", "name = 'Ana O''Neil'", "[address.city] startswith 'San' AND active = true",
+            "boss = null", "boss != null", "age > 5", "age != 5", "name contains 'x' or not (seats >= 13)", "seats = 'twelve'", "name >= 'Am' and name < 'Ao'", "" })
+            Console.WriteLine($"  {criteria} -> {Json.Matches(doc, criteria)}");
 
         // The network part prints the same on .NET and native only while the server answers the same; test.sh leaves it out.
         var live = Environment.GetEnvironmentVariable("SANGRE_WEB") ?? "";
@@ -44,13 +66,13 @@ static class Web
 // Collections of JSON documents, one file each. GET /name lists, GET /name/id reads one, POST /name adds (and numbers
 // it), DELETE /name/id removes. "" is "not found".
 // ponytail: the whole file is read and written on every request; fine for hundreds of documents, SQLite after that.
-static class Store
+static class FileStore
 {
     public static string File(string collection) => $"out/store-{collection}.json";
 
     public static string Answer(string method, string url, string body)
     {
-        var parts = url.Substring("app://data".Length).Split('/');   // "", "customers", "2"
+        var parts = url.Substring("app://files".Length).Split('/');   // "", "customers", "2"
         if (parts.Length < 2 || parts[1] == "") return "";
         var file = File(parts[1]);
         var all = System.IO.File.Exists(file) ? System.IO.File.ReadAllText(file) : "[]";
