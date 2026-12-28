@@ -161,6 +161,12 @@ Only numbers and `bool` can cross between .NET and the library for now.
   becomes a loop written before the statement that uses it, so it runs where it is written. A query behind `&&`,
   `||`, `??` or `?:`, or in a loop condition, is refused: give its result a name first. A query result of objects
   can be looped over with `foreach` or read (`First(...).Name`), not kept in a list. See [Queries.cs](../sample/Queries.cs).
+- Switch expressions and patterns: `x switch { < 0 or > 100 => ..., >= 90 => ..., Level.Mid when loud => ..., _ => ... }`
+  (the last arm must be `_`), `x is > 5 and < 10`, `x is not 7`, and the same patterns in `case`.
+- `StringBuilder`: `Append`, `AppendLine`, `Clear`, `ToString`, `Length`, as a local, a field or a parameter.
+- A lambda in a variable: `Func<int, int> twice = x => x * 2;` and `Action<string> say = m => Console.WriteLine(m);`.
+  Each call becomes the expression itself, so the lambda cannot be handed to another method or replaced later.
+  See [More.cs](../sample/More.cs).
 - `null`: a local, field, parameter or result declared with `?` (`string?`, `int?`, `Customer?`) can be null.
   `x == null`, `x is null`, `x is not null`, `x ?? other`, `x ??= value`, `x?.Field`, `text?.Length`, `x!`,
   `.HasValue` and `.Value` work. A null prints as nothing in a string. Using a null where a value is needed stops

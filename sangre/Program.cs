@@ -230,6 +230,8 @@ class Translator(Models model, string pkg)
     static bool Same(ITypeSymbol? a, ITypeSymbol? b) => SymbolEqualityComparer.Default.Equals(a, b);
     static bool Same2(ISymbol? a, ISymbol? b) => a != null && SymbolEqualityComparer.Default.Equals(a, b);
     static bool IsString(ITypeSymbol? t) => t?.SpecialType == SpecialType.System_String;
+    // A StringBuilder is a Blood str that gets pushed to.
+    static bool IsBuilder(ITypeSymbol? t) => t is { Name: "StringBuilder", ContainingNamespace.Name: "Text" };
     static ExpressionSyntax Unparen(ExpressionSyntax e) => e is ParenthesizedExpressionSyntax p ? Unparen(p.Expression) : e;
 
     static bool IsList(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "List", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
@@ -311,6 +313,11 @@ class Translator(Models model, string pkg)
         if (node is InvocationExpressionSyntax inv)
         {
             var recv = (inv.Expression as MemberAccessExpressionSyntax)?.Expression;
+            if (recv != null && IsBuilder(model.GetTypeInfo(recv).Type))
+            {
+                if (recv is not InvocationExpressionSyntax && ((MemberAccessExpressionSyntax)inv.Expression).Name.Identifier.Text is "Append" or "AppendLine" or "Clear") yield return Root(recv);
+                yield break;
+            }
             if (recv != null && model.GetTypeInfo(recv).Type is var rt && (IsList(rt) || IsDict(rt)))
             {
                 if ((IsList(rt) ? ListWrites : DictWrites).Contains(((MemberAccessExpressionSyntax)inv.Expression).Name.Identifier.Text)) yield return Root(recv);
@@ -522,6 +529,7 @@ class Translator(Models model, string pkg)
         INamedTypeSymbol d when IsDict(d) => $"std.OrderedMap{DictArgs(d, at)}",
         _ when IsView(t) && appRun != null => "ui.View<SangreMsg>",
         _ when IsValue(t) => "SangreMsg",
+        _ when IsBuilder(t) => "str",
         INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Struct or TypeKind.Class or TypeKind.Interface, IsStatic: false, SpecialType: SpecialType.None } n when Mine(n) => TypeName(n),
         _ => t?.SpecialType switch
         {
@@ -622,6 +630,7 @@ class Translator(Models model, string pkg)
     {
         INamedTypeSymbol { TypeKind: TypeKind.Enum } e when Mine(e) => $"{e.Name}.{e.GetMembers().OfType<IFieldSymbol>().First().Name}",
         _ when IsDict(t) => $"std.OrderedMap.new{DictArgs(t, at)}()",
+        _ when IsBuilder(t) => "\"\"",
         _ when IsSeq(t) => "[]", // ponytail: an unset list or array field is empty where C# has null
         INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface, SpecialType: SpecialType.None } o when Mine(o) => $"{TypeName(o)} {{}}", // and an unset object is an empty one
         _ => t.SpecialType switch
@@ -796,7 +805,7 @@ class Translator(Models model, string pkg)
                     foreach (var (v, isThis) in Touched(node).ToList())
                     {
                         // A struct parameter is a copy in C#; only arrays, lists and objects are changed for the caller too.
-                        if (v is IParameterSymbol p && (IsSeq(p.Type) || IsObj(p.Type) || IsDict(p.Type))) changed |= mutParams.Add(p);
+                        if (v is IParameterSymbol p && (IsSeq(p.Type) || IsObj(p.Type) || IsDict(p.Type) || IsBuilder(p.Type))) changed |= mutParams.Add(p);
                         if (isThis && self is { IsStatic: false, MethodKind: MethodKind.Ordinary }) changed |= mutThis.Add(self);
                     }
                     if (node is InvocationExpressionSyntax inv && (IsConsole(inv) || IsFile(inv))) changed |= io.Add(self);
@@ -1268,7 +1277,9 @@ class Translator(Models model, string pkg)
                 var open = false;
                 foreach (var sec in sw.Sections.Where(x => !x.Labels.Any(l => l is DefaultSwitchLabelSyntax)))
                 {
-                    var tests = sec.Labels.Select(l => l is CaseSwitchLabelSyntax c ? $"{subject} == {Atom(Expr(c.Value))}" : throw new Unsupported(l, "pattern cases"));
+                    var tests = sec.Labels.Select(l => l is CaseSwitchLabelSyntax c ? $"{subject} == {Atom(Expr(c.Value))}"
+                        : l is CasePatternSwitchLabelSyntax cp ? Pattern(sw.Expression, cp.Pattern) + (cp.WhenClause != null ? $" && {Atom(Expr(cp.WhenClause.Condition))}" : "")
+                        : throw new Unsupported(l, "this case"));
                     Line($"{(open ? "} else " : "")}if {string.Join(" || ", tests)} {{");
                     open = true;
                     Section(sw, sec);
@@ -1305,7 +1316,14 @@ class Translator(Models model, string pkg)
                 var item = model.GetDeclaredSymbol(fe);
                 var edits = fe.Statement.DescendantNodesAndSelf().SelectMany(Touched).Any(r => Same2(r.Var, item));
                 if (edits && queried && IsObj(((ILocalSymbol)item!).Type)) throw new Unsupported(fe, "changing the objects a query gives (loop over the list itself and test inside)");
-                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{Expr(fe.Expression)}{(IsDict(over) ? ".entries()" : "")} {{");
+                var overText = Expr(fe.Expression);
+                if (Unparen(fe.Expression) is ImplicitArrayCreationExpressionSyntax or ArrayCreationExpressionSyntax)
+                {
+                    // an array written in place needs a name: Blood cannot tell the type of its numbers otherwise
+                    Line($"let sangre_a{hoists}: {Ty(over, fe)} = {overText}");
+                    overText = $"sangre_a{hoists++}";
+                }
+                Line($"for {Id(fe.Identifier.Text)} in {(edits ? "mut " : "")}{overText}{(IsDict(over) ? ".entries()" : "")} {{");
                 Tick(fk); loops.Push(null); Body(fe.Statement); loops.Pop(); Untick(fk);
                 Line("}");
                 break;
@@ -1462,6 +1480,16 @@ class Translator(Models model, string pkg)
     {
         if (v.Initializer == null) throw new Unsupported(v, "locals without an initial value");
         var type = ((ILocalSymbol)model.GetDeclaredSymbol(v)!).Type;
+        if (type.TypeKind == TypeKind.Delegate)
+        {
+            // `Func<int, int> twice = x => x * 2;` writes nothing: each `twice(n)` becomes the expression itself.
+            if (v.Initializer.Value is not LambdaExpressionSyntax { ExpressionBody: not null } fn) throw new Unsupported(v, "a delegate variable that is not `x => expression`");
+            var me = model.GetDeclaredSymbol(v)!;
+            var again = v.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>()!.DescendantNodes().OfType<AssignmentExpressionSyntax>().FirstOrDefault(a => Same2(model.GetSymbolInfo(a.Left).Symbol, me));
+            if (again != null) throw new Unsupported(again, "giving a delegate variable a second lambda");
+            lambdas[me] = fn;
+            return;
+        }
         var written = ((VariableDeclarationSyntax)v.Parent!).Type;
         if (written.IsVar && IsNull(v.Initializer.Value)) throw new Unsupported(v, "`var` with null (write the type: `string? name = null`)");
         if (written is NullableTypeSyntax || written.IsVar && IsOpt(v.Initializer.Value))
@@ -1544,6 +1572,51 @@ class Translator(Models model, string pkg)
 
     string Unwrap(string option, ITypeSymbol type, SyntaxNode at) =>
         $"(match {option} {{ .Some(sangre_v) => sangre_v, .None => {{ assert false; {Zero(Bare(type), at)}{(Bare(type).SpecialType is >= SpecialType.System_SByte and <= SpecialType.System_Double ? Ty(Bare(type), at) : "")} }} }})";
+
+    readonly Dictionary<ISymbol, LambdaExpressionSyntax> lambdas = new(SymbolEqualityComparer.Default);
+
+    // `twice(n + 1)`: the lambda's expression with the arguments in the place of its parameters.
+    string Inline(InvocationExpressionSyntax call, LambdaExpressionSyntax fn)
+    {
+        var pars = fn is SimpleLambdaExpressionSyntax one ? [one.Parameter] : ((ParenthesizedLambdaExpressionSyntax)fn).ParameterList.Parameters.ToList();
+        for (var i = 0; i < pars.Count; i++)
+        {
+            var arg = call.ArgumentList.Arguments[i].Expression;
+            var sym = model.GetDeclaredSymbol(pars[i])!;
+            var uses = fn.ExpressionBody!.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Count(x => Same2(model.GetSymbolInfo(x).Symbol, sym));
+            if (uses > 1 && arg.DescendantNodesAndSelf().Any(x => x is InvocationExpressionSyntax or AssignmentExpressionSyntax or PostfixUnaryExpressionSyntax or PrefixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" }))
+                throw new Unsupported(arg, "this argument to a lambda that uses it more than once (put it in a variable first)");
+            var text = Atom(Expr(arg));
+            // a bare number has no type once it stands alone in the expression: 21 becomes 21i32
+            aliases[sym] = text.All(ch => char.IsDigit(ch) || ch == '.') ? text + Ty(((IParameterSymbol)sym).Type, arg) : text;
+        }
+        var result = ((IMethodSymbol)model.GetSymbolInfo(fn).Symbol!).ReturnsVoid ? Effect(fn.ExpressionBody!) : $"({Expr(fn.ExpressionBody!)})";
+        return result;
+    }
+
+    // A pattern as a test: `> 5`, `1 or 2`, `not null`, `Circle c`.
+    string Pattern(ExpressionSyntax subject, PatternSyntax p)
+    {
+        switch (p)
+        {
+            case DiscardPatternSyntax: return "true";
+            case ParenthesizedPatternSyntax q: return Pattern(subject, q.Pattern);
+            case ConstantPatternSyntax c when IsNull(c.Expression): return $"{Atom(OptOf(subject))}.is_none()";
+            case ConstantPatternSyntax c when model.GetSymbolInfo(c.Expression).Symbol is INamedTypeSymbol named && family.ContainsKey(named): return TagTest(Atom(Expr(subject)), named);
+            case ConstantPatternSyntax c: return $"({Atom(Expr(subject))} == {Atom(Expr(c.Expression))})";
+            case RelationalPatternSyntax r: return $"({Atom(Expr(subject))} {r.OperatorToken.Text} {Atom(Expr(r.Expression))})";
+            case BinaryPatternSyntax b: return $"({Pattern(subject, b.Left)} {(b.OperatorToken.Text == "or" ? "||" : "&&")} {Pattern(subject, b.Right)})";
+            case UnaryPatternSyntax n: return $"!{Pattern(subject, n.Pattern)}";
+            case TypePatternSyntax t when model.GetTypeInfo(t.Type).Type is { } wanted && family.ContainsKey(wanted): return TagTest(Atom(Expr(subject)), wanted);
+            case DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax named } d when model.GetTypeInfo(d.Type).Type is { } wanted && family.ContainsKey(wanted):
+                if (Shape(subject) is not { } known) throw new Unsupported(p, "`Type name` on anything but a variable, field or list element");
+                var spot = AliasPath(subject);
+                aliases[model.GetDeclaredSymbol(named)!] = spot;
+                aliasShapes[model.GetDeclaredSymbol(named)!] = known;
+                return TagTest(Atom(spot), wanted);
+            default: throw new Unsupported(p, "this pattern");
+        }
+    }
 
     // ---- LINQ. Blood has no lambdas to hand to a library, so a query becomes a loop written just before the
     // statement that uses it; the statement then reads the loop's result. C# runs a query when it is read, this
@@ -1944,6 +2017,7 @@ class Translator(Models model, string pkg)
         var value = hoisted.TryGetValue(e, out var asked) ? asked : Core(e); // no implicit conversion: C# boxes the value here, Blood formats it directly
         return type?.SpecialType switch
         {
+            _ when IsBuilder(type) => $"${{{value}}}",
             SpecialType.System_Boolean => $"${{if {value} {{ \"True\" }} else {{ \"False\" }}}}",
             SpecialType.System_Single or SpecialType.System_Double => Num(value),
             SpecialType.None when type is { TypeKind: TypeKind.Class or TypeKind.Struct } || IsSeq(type) => throw new Unsupported(e, "an object or list in a string (print its fields)"),
@@ -2003,6 +2077,47 @@ class Translator(Models model, string pkg)
                 return $"{Atom(OptOf(has.Expression))}.is_some()";
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Value" } val when IsOpt(val.Expression) && model.GetTypeInfo(val.Expression).Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }:
                 return Unwrap(OptOf(val.Expression), model.GetTypeInfo(val).Type!, val);
+            case InvocationExpressionSyntax { Expression: IdentifierNameSyntax held } run when model.GetSymbolInfo(held).Symbol is ILocalSymbol fnVar && lambdas.TryGetValue(fnVar, out var lambda0):
+                return Inline(run, lambda0);
+            case SwitchExpressionSyntax sx:
+            {
+                if (Unparen(sx.GoverningExpression) is not (IdentifierNameSyntax or MemberAccessExpressionSyntax)) throw new Unsupported(sx, "a switch expression on anything but a variable or a field");
+                if (sx.Arms.Last() is not { Pattern: DiscardPatternSyntax, WhenClause: null }) throw new Unsupported(sx, "a switch expression whose last arm is not `_ => value`");
+                var chain = string.Concat(sx.Arms.Take(sx.Arms.Count - 1).Select(arm =>
+                {
+                    var test = Pattern(sx.GoverningExpression, arm.Pattern) + (arm.WhenClause != null ? $" && {Atom(Expr(arm.WhenClause.Condition))}" : "");
+                    return $"if {test} {{ {Owned(arm.Expression)} }} else ";
+                }));
+                return $"({chain}{{ {Owned(sx.Arms.Last().Expression)} }})";
+            }
+            case IsPatternExpressionSyntax { Pattern: RelationalPatternSyntax or BinaryPatternSyntax or ParenthesizedPatternSyntax or UnaryPatternSyntax { Pattern: not ConstantPatternSyntax { Expression: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } } } or ConstantPatternSyntax { Expression: LiteralExpressionSyntax { RawKind: not (int)SyntaxKind.NullLiteralExpression } } } ip:
+                return Pattern(ip.Expression, ip.Pattern);
+            case BaseObjectCreationExpressionSyntax text when IsBuilder(model.GetTypeInfo(text).Type):
+                return text.ArgumentList is { Arguments: [var start] } ? Owned(start.Expression) : "\"\"";
+            case MemberAccessExpressionSyntax { Name.Identifier.Text: "Length" } size when IsBuilder(model.GetTypeInfo(size.Expression).Type):
+                return $"{Atom(Expr(size.Expression))}.len().to_i32()";
+            case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax built } textCall when IsBuilder(model.GetTypeInfo(built.Expression).Type):
+            {
+                if (built.Name.Identifier.Text == "ToString") return $"{Atom(Expr(built.Expression))}.clone()";
+                // sb.Append(a).AppendLine(b): one push after another, on the builder at the start of the chain
+                var steps = new List<string>();
+                ExpressionSyntax at = textCall;
+                while (at is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax link } step && IsBuilder(model.GetTypeInfo(link.Expression).Type))
+                {
+                    var given = step.ArgumentList.Arguments;
+                    steps.InsertRange(0, link.Name.Identifier.Text switch
+                    {
+                        "Append" when given.Count == 1 => [$".push({Str(given[0].Expression)})"],
+                        "AppendLine" when given.Count == 0 => [".push(\"\\n\")"],
+                        "AppendLine" when given.Count == 1 => [$".push({Str(given[0].Expression)})", ".push(\"\\n\")"],
+                        "Clear" => [" = \"\""],
+                        var other => throw new Unsupported(step, $"StringBuilder.{other}"),
+                    });
+                    at = link.Expression;
+                }
+                var builder = Place(at);
+                return steps.Count == 1 ? builder + steps[0] : $"{{ {string.Join("; ", steps.Select(x => builder + x))} }}";
+            }
             case InvocationExpressionSyntax query when IsLinq(query):
                 throw new Unsupported(e, "a query in this place (give its result a name first: `var found = list.Where(...).ToList();`)");
             case IdentifierNameSyntax ex when model.GetSymbolInfo(ex).Symbol is ILocalSymbol exLocal && caught.ContainsKey(exLocal):

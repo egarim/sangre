@@ -55,6 +55,12 @@ dotnet run sample/Queries.cs > out/queries/dotnet.txt
 ./out/queries/queries > out/queries/native.txt
 diff out/queries/dotnet.txt out/queries/native.txt && echo "same output ($(wc -l < out/queries/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/More.cs (switch expressions, patterns, StringBuilder, lambdas in variables), native output vs .NET output"
+./sangre.sh build sample/More.cs
+dotnet run sample/More.cs > out/more/dotnet.txt
+./out/more/more > out/more/native.txt
+diff out/more/dotnet.txt out/more/native.txt && echo "same output ($(wc -l < out/more/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt
