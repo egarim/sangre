@@ -120,20 +120,30 @@ namespace Sangre
     public static class Http
     {
         static readonly System.Net.Http.HttpClient client = new System.Net.Http.HttpClient();
+        static readonly System.Collections.Generic.List<(string Prefix, Func<string, string, string, string> Handler)> locals = new();
+        // Requests to an address that starts with `prefix` never leave the program: `handler(method, url, body)` answers
+        // them. "" from the handler is status 404. Write it once, in Main, with the prefix as a constant and the handler
+        // as a method's name: `Http.Local("app://data", Answer);`
+        public static void Local(string prefix, Func<string, string, string, string> handler) => locals.Add((prefix, handler));
         public static string Get(string url) => Send("GET", url, new string[0], "");
         public static string Post(string url, string json) => Send("POST", url, new string[0], json);
         // headers: name, value, name, value. A body is sent as JSON.
-        public static string Send(string method, string url, string[] headers, string body)
+        public static string Send(string method, string url, string[] headers, string body) => Ask(method, url, headers, body).Body;
+        // The same with the status: 200, 404, ... and 0 when the server could not be reached.
+        public static (int Status, string Body) Ask(string method, string url, string[] headers, string body)
         {
+            foreach (var local in locals)
+                if (url.StartsWith(local.Prefix)) { var answer = local.Handler(method, url, body); return (answer == "" ? 404 : 200, answer); }
             try
             {
                 var request = new System.Net.Http.HttpRequestMessage(new System.Net.Http.HttpMethod(method), url);
                 request.Headers.TryAddWithoutValidation("User-Agent", "blood");
                 for (var i = 0; i + 1 < headers.Length; i += 2) request.Headers.TryAddWithoutValidation(headers[i], headers[i + 1]);
                 if (body != "") request.Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json");
-                return client.Send(request).Content.ReadAsStringAsync().Result;
+                var reply = client.Send(request);
+                return ((int)reply.StatusCode, reply.Content.ReadAsStringAsync().Result);
             }
-            catch (Exception) { return ""; }
+            catch (Exception) { return (0, ""); }
         }
     }
 

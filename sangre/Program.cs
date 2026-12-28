@@ -42,7 +42,7 @@ if (sources.Count == 0) { Console.Error.WriteLine($"sangre: no .cs files in {arg
 var pkg = new string(Path.GetFileNameWithoutExtension(Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 var testing = args[0] == "test";
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", testing ? pkg + "-tests" : pkg);
-var trees = sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList();
+var trees = LocalHttp.Apply(sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList());
 if (testing)
 {
     // `sangre test`: a Main that calls every [Test] method takes the place of the program's own Main.
@@ -236,6 +236,65 @@ int New(string kind, string name)
 }
 
 // One object got a second reference: its class has to live on the heap (see Translator.SharedNames).
+// Http.Local(prefix, Handler) answers requests inside the program. It is done in C#, before translation: every
+// Http call goes through a method written into the class that called Http.Local, which asks the handler when the
+// address starts with the prefix and the network otherwise. So a handler is translated like any other method.
+// Nothing here adds a line break, so the line numbers in messages stay those of the file.
+sealed class LocalHttp(string owner) : CSharpSyntaxRewriter
+{
+    static bool IsHttp(InvocationExpressionSyntax inv, out string name)
+    {
+        name = inv.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Http" } } m ? m.Name.Identifier.Text : "";
+        return name is "Get" or "Post" or "Send" or "Ask" or "Local";
+    }
+
+    public static List<SyntaxTree> Apply(List<SyntaxTree> trees)
+    {
+        var locals = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n == "Local" && i.ArgumentList.Arguments.Count == 2).ToList();
+        if (locals.Count == 0) return trees;
+        if (locals[0].Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is not { } home) return trees;
+        var owner = home.Identifier.Text;
+        var asks = string.Concat(locals.Select(l => $"if (url.StartsWith({l.ArgumentList.Arguments[0]})) {{ var sangreLocal = {l.ArgumentList.Arguments[1]}(method, url, body); return (sangreLocal == \"\" ? 404 : 200, sangreLocal); }} "));
+        var sends = string.Concat(locals.Select(l => $"if (url.StartsWith({l.ArgumentList.Arguments[0]})) return {l.ArgumentList.Arguments[1]}(method, url, body); "));
+        var added = new[]
+        {
+            $" internal static (int, string) SangreAsk(string method, string url, string[] headers, string body) {{ {asks}return Sangre.Http.Ask(method, url, headers, body); }}",
+            $" internal static string SangreSend(string method, string url, string[] headers, string body) {{ {sends}return Sangre.Http.Send(method, url, headers, body); }} ",
+        };
+        return trees.Select(t =>
+        {
+            var root = new LocalHttp(owner).Visit(t.GetRoot());
+            if (t == home.SyntaxTree)
+            {
+                var now = root.DescendantNodes().OfType<ClassDeclarationSyntax>().First(c => c.Identifier.Text == owner);
+                root = root.ReplaceNode(now, now.AddMembers(added.Select(a => SyntaxFactory.ParseMemberDeclaration(a)!).ToArray()));
+            }
+            return CSharpSyntaxTree.ParseText(root.ToFullString(), path: t.FilePath);
+        }).ToList();
+    }
+
+    public override SyntaxNode? VisitExpressionStatement(ExpressionStatementSyntax node) =>
+        node.Expression is InvocationExpressionSyntax inv && IsHttp(inv, out var n) && n == "Local"
+            ? SyntaxFactory.ParseStatement("{ }").WithTriviaFrom(node)   // the registration is now the method above
+            : base.VisitExpressionStatement(node);
+
+    public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
+    {
+        var inv = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
+        if (!IsHttp(inv, out var n) || n == "Local") return inv;
+        var a = inv.ArgumentList.Arguments.Select(x => x.ToString()).ToList();
+        var call = n switch
+        {
+            "Get" when a.Count == 1 => $"{owner}.SangreSend(\"GET\", {a[0]}, new string[0], \"\")",
+            "Post" when a.Count == 2 => $"{owner}.SangreSend(\"POST\", {a[0]}, new string[0], {a[1]})",
+            "Send" when a.Count == 4 => $"{owner}.SangreSend({string.Join(", ", a)})",
+            "Ask" when a.Count == 4 => $"{owner}.SangreAsk({string.Join(", ", a)})",
+            _ => null,
+        };
+        return call == null ? inv : SyntaxFactory.ParseExpression(call).WithTriviaFrom(inv);
+    }
+}
+
 class NeedsSharing(SyntaxNode at, string what, string typeName) : Unsupported(at, what)
 {
     public string TypeName => typeName;
@@ -575,7 +634,7 @@ class Translator(Models model, string pkg)
         ["Directory.GetFiles"] = "sangre_list_files({0})?",
         ["Shell.Run"] = "sangre_run({0}, {1})?",
         ["Http.Get"] = "sangre_http(\"GET\", {0}, [], \"\")", ["Http.Post"] = "sangre_http(\"POST\", {0}, [], {1})",
-        ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})",
+        ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
         ["Json.Quote"] = "std.json.encode({0})",
