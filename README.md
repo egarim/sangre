@@ -144,6 +144,9 @@ Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
 
 ## Try it
 
+An agent (Claude Code, Codex and the like) can do all of this for you: point it at [AGENTS.md](AGENTS.md), which has
+the install steps, the checks and the rules for writing C# that Sangre takes.
+
 You need a Mac with Apple silicon, the .NET 10 SDK, the Xcode Command Line Tools and
 [Blood](https://github.com/anomalyco/blood#get-started). Then:
 
@@ -164,7 +167,7 @@ They are not on NuGet yet; until then, pack them from this repo:
 ```bash
 dotnet pack sangre -c Release -o pkg && dotnet pack templates -o pkg
 dotnet tool install -g Sangre --add-source pkg
-dotnet new install pkg/Sangre.Templates.0.2.0.nupkg
+dotnet new install pkg/Sangre.Templates.0.3.0.nupkg
 ```
 
 ```bash
