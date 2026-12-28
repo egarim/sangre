@@ -101,6 +101,9 @@ echo "== tests: sample/calc ([Test] methods), run natively"
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
 
+echo "== window: sample/Team.cs builds (a window whose state holds shared objects)"
+./sangre.sh build sample/Team.cs
+
 echo "== window: sample/Browser.cs builds (run out/browser/browser from this folder to see it)"
 ./sangre.sh build sample/Browser.cs
 

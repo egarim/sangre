@@ -23,4 +23,11 @@ public static class CalcTests
         Assert.Equal("JO", Calc.Initials("joche ojeda"));
         Assert.False(Calc.Initials("a b") == "ab");
     }
+
+    [Test]
+    public static void WalksALinkedList()
+    {
+        Assert.Equal(55, Calc.SumTo(10));
+        Assert.Equal(0, Calc.SumTo(0));
+    }
 }

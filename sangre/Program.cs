@@ -293,9 +293,6 @@ class Translator(Models model, string pkg)
     {
         if (t == null || !IsObj(Bare(t)) || IsShared(t)) return new Unsupported(at, what);
         var type = (INamedTypeSymbol)Bare(t);
-        if (IsUi) return new Unsupported(at, what + " (shared objects are not there yet in a window program)");
-        if (!IsExe) return new Unsupported(at, what + " (shared objects are not there yet in a library)");
-        if (family.ContainsKey(type)) return new Unsupported(at, what + " (shared objects are not there yet for classes with a base class or an interface)");
         return new NeedsSharing(at, what, TypeName(type));
     }
     // Does this method, constructor or computed property touch the heap, itself or through what it calls?
@@ -319,12 +316,70 @@ class Translator(Models model, string pkg)
                             || n is ExpressionSyntax y && model.GetSymbolInfo(y).Symbol is { } used && heapy.Contains(used is IMethodSymbol { AssociatedSymbol: { } prop } ? prop : used)))
                         changed |= heapy.Add(me);
                 }
+                // one virtual method, one signature: all the classes' versions take the heap or none does
+                foreach (var slot in slots.Where(sl => sl.Any(heapy.Contains))) foreach (var m in slot) changed |= heapy.Add(m);
             }
         }
         return heapy.Contains(member);
     }
-    string Heap(ISymbol? member, bool more) => Heapy(member) ? "mut sangre_heap" + (more ? ", " : "") : "";
-    string HeapPar(ISymbol? member, bool more) => Heapy(member) ? "mut sangre_heap: SangreHeap" + (more ? ", " : "") : "";
+    // Does it change the heap: make a shared object, or change one (or something kept inside one)? Only those get
+    // the heap as `mut`; the others read it, which is all a drawing method of a window is allowed to do.
+    HashSet<ISymbol>? heapWriters;
+    static readonly HashSet<string> Mutators = ["Add", "Insert", "RemoveAt", "Remove", "Clear", "Sort", "Reverse", "TryAdd", "Append", "AppendLine", "AddRange"];
+    bool Writes(ISymbol? member)
+    {
+        if (!Heapy(member)) return false;
+        if (heapWriters == null)
+        {
+            heapWriters = new(ByDefinition.It);
+            var code = model.Nodes.Where(n => n is BaseMethodDeclarationSyntax || n is PropertyDeclarationSyntax { ExpressionBody: not null }).ToList();
+            bool Through(ExpressionSyntax e) => e.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(x => IsShared(model.GetTypeInfo(x).Type));
+            for (var changed = true; changed;)
+            {
+                changed = false;
+                foreach (var m in code)
+                {
+                    var me = model.GetDeclaredSymbol(m)!;
+                    if (heapWriters.Contains(me)) continue;
+                    var inShared = !me.IsStatic && m is not ConstructorDeclarationSyntax && IsShared(me.ContainingType);
+                    // is this place inside a shared object?
+                    bool Inside(ExpressionSyntax place) => Unparen(place) switch
+                    {
+                        MemberAccessExpressionSyntax ma => Through(ma.Expression) || inShared && Unparen(ma.Expression) is ThisExpressionSyntax || Inside(ma.Expression),
+                        ElementAccessExpressionSyntax el => Through(el.Expression) || Inside(el.Expression),
+                        IdentifierNameSyntax id => inShared && IsData(model.GetSymbolInfo(id).Symbol),
+                        _ => false,
+                    };
+                    bool Changes(SyntaxNode n) => n switch
+                    {
+                        BaseObjectCreationExpressionSyntax made => IsShared(model.GetTypeInfo(made).Type) || model.GetSymbolInfo(made).Symbol is { } ctor && heapWriters.Contains(ctor),
+                        AssignmentExpressionSyntax set => Inside(set.Left),
+                        PrefixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" } pre => Inside(pre.Operand),
+                        PostfixUnaryExpressionSyntax { OperatorToken.Text: "++" or "--" } post => Inside(post.Operand),
+                        InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee =>
+                            heapWriters.Contains(callee)
+                            || inv.Expression is MemberAccessExpressionSyntax call && Inside(call.Expression) && (Mine(callee) ? mutThis.Contains(callee) : Mutators.Contains(callee.Name))
+                            || Mine(callee) && inv.ArgumentList.Arguments.Where((a, i) => i < callee.Parameters.Length && Mut(callee.Parameters[i])).Any(a => Inside(a.Expression)),
+                        ExpressionSyntax read => model.GetSymbolInfo(read).Symbol is IPropertySymbol prop && heapWriters.Contains(prop),
+                        _ => false,
+                    };
+                    if (m.DescendantNodes().Any(Changes)) changed |= heapWriters.Add(me);
+                }
+                foreach (var slot in slots.Where(sl => sl.Any(heapWriters.Contains))) foreach (var m in slot) changed |= heapWriters.Add(m);
+            }
+        }
+        return heapWriters.Contains(member!);
+    }
+    // A public function of a library takes numbers only, so it starts with a heap of its own.
+    bool Exported(ISymbol? m) => !IsExe && m is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public };
+    bool TakesHeap(ISymbol? member) => Heapy(member) && !Exported(member);
+    string Heap(ISymbol? member, bool more) => TakesHeap(member) ? (Writes(member) ? "mut sangre_heap" : "sangre_heap") + (more ? ", " : "") : "";
+    string HeapPar(ISymbol? member, bool more) => TakesHeap(member) ? (Writes(member) ? "mut " : "") + "sangre_heap: SangreHeap" + (more ? ", " : "") : "";
+    void NewHeap()
+    {
+        Line("let sangre_heap: SangreHeap = SangreHeap {}");
+        foreach (var shared in SharedNames.Order()) Line($"sangre_heap.{shared}.push({shared} {{}})");
+    }
     bool Mut(IParameterSymbol p) => mutParams.Contains(p) && !IsShared(p.Type);
 
     // ---- Generics in your own classes. Blood gets one struct per use: Box<int> is Box_i32, Box<string> is Box_str,
@@ -922,7 +977,7 @@ class Translator(Models model, string pkg)
     string Zero(ITypeSymbol t, SyntaxNode at) => t switch
     {
         _ when typeArgs.Count > 0 && Open(t) && !Open(Real(t)) => Zero(Real(t)!, at),
-        _ when IsShared(t) => "0", // slot 0 of each heap is a blank object: what a field holds before it is given one
+        _ when IsShared(t) => "0u64", // slot 0 of each heap is a blank object: what a field holds before it is given one
         INamedTypeSymbol { TypeKind: TypeKind.Enum } e when Mine(e) => $"{e.Name}.{e.GetMembers().OfType<IFieldSymbol>().First().Name}",
         _ when IsDict(t) => $"std.OrderedMap.new{DictArgs(t, at)}()",
         _ when IsBuilder(t) => "\"\"",
@@ -972,6 +1027,15 @@ class Translator(Models model, string pkg)
                 for (var up = m; up != null; up = up.OverriddenMethod)
                     if (SymbolEqualityComparer.Default.Equals(up, first)) return m.IsAbstract ? null : m;
         return null;
+    }
+
+    // `shape is Circle c` on a shared object: c is the same number, and the heap says what class it is.
+    string SharedAs(ExpressionSyntax subject, SingleVariableDesignationSyntax named, ITypeSymbol wanted)
+    {
+        var held = $"sangre_is{hoists++}";
+        Line($"let {held}: u64 = {Expr(subject)}");
+        aliases[model.GetDeclaredSymbol(named)!] = held;
+        return TagTest($"sangre_heap.{TypeName(wanted)}[{held}]", wanted);
     }
 
     string TagTest(string value, ITypeSymbol wanted)
@@ -1040,8 +1104,8 @@ class Translator(Models model, string pkg)
                 : Data(t).Select(f => (f.Name, f.Type));
             foreach (var (name, type) in members)
             {
-                if (Bare(type) is INamedTypeSymbol inner && family.TryGetValue(inner, out var same) && same == fam)
-                    throw new Unsupported(at, $"'{t.Name}' holding a '{inner.Name}' directly (put it in a List)");
+                if (Bare(type) is INamedTypeSymbol inner && family.TryGetValue(inner, out var same) && same == fam && !IsShared(inner))
+                    throw Share(at, inner, $"'{t.Name}' holding a '{inner.Name}' directly (put it in a List)");
                 var blood = TyDecl(type, at);
                 if (fields.TryGetValue(name, out var other) && other != blood)
                     throw new Unsupported(at, $"'{name}' with two different types in classes that share a base class or an interface");
@@ -1074,14 +1138,15 @@ class Translator(Models model, string pkg)
             {
                 var fam = family[entry.ContainingType];
                 var at = entry.DeclaringSyntaxReferences[0].GetSyntax();
-                var pars = string.Concat(entry.Parameters.Select(p => $", {(mutParams.Contains(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
-                var args = string.Join(", ", entry.Parameters.Select(p => $"{(mutParams.Contains(p) ? "mut " : "")}{Id(p.Name)}"));
+                var pars = string.Concat(entry.Parameters.Select(p => $", {(Mut(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
+                var args = string.Join(", ", entry.Parameters.Select(p => $"{(Mut(p) ? "mut " : "")}{Id(p.Name)}"));
+                var onHeap = SharedNames.Contains(fam);
                 var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
                 Blood.AppendLine();
-                Line($"priv fn {fam}.{Dispatcher(entry)}({(mutThis.Contains(entry) ? "mut " : "")}this: {fam}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
+                Line($"priv fn {fam}.{Dispatcher(entry)}({HeapPar(entry, true)}{(mutThis.Contains(entry) && !onHeap ? "mut " : "")}this: {(onHeap ? "u64" : fam)}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
                 foreach (var t in Concrete(fam))
                     if (Implementation(t, entry) is { } impl)
-                        Line($"    if this.sangre_type == {tags[t]} {{ {(entry.ReturnsVoid ? "" : "return ")}this.{Fn(impl)}({args}){(Fails(impl) ? "?" : "")}{(entry.ReturnsVoid ? "; return" : "")} }}");
+                        Line($"    if {(onHeap ? $"sangre_heap.{fam}[this]" : "this")}.sangre_type == {tags[t]} {{ {(entry.ReturnsVoid ? "" : "return ")}{(onHeap ? $"{fam}.{Fn(impl)}({Heap(impl, true)}this{(args == "" ? "" : ", ")}" : $"this.{Fn(impl)}({Heap(impl, args != "")}")}{args}){(Fails(impl) ? "?" : "")}{(entry.ReturnsVoid ? "; return" : "")} }}");
                 Line("    assert false"); // an object of no class: a field that was never set
                 if (!entry.ReturnsVoid) Line($"    return {(IsNullableType(entry.ReturnType) ? ".None" : Zero(entry.ReturnType, at))}");
                 Line("}");
@@ -1161,8 +1226,7 @@ class Translator(Models model, string pkg)
             Line("provide { std.sys.Host } {");
             depth++;
             if (sym.Parameters.Length == 1) Line($"let {Id(sym.Parameters[0].Name)}: Vec<str> = std.os.args()");
-            if (SharedNames.Count > 0) Line("let sangre_heap: SangreHeap = SangreHeap {}");
-            foreach (var shared in SharedNames.Order()) Line($"sangre_heap.{shared}.push({shared} {{}})");
+            if (SharedNames.Count > 0) NewHeap();
             if (throws.Contains(sym)) { Line("try {"); depth++; }
         }
         else
@@ -1176,6 +1240,8 @@ class Translator(Models model, string pkg)
             var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
+            if (exported && Heapy(sym)) NewHeap();
+            if (drawing && Writes(sym)) throw new Unsupported(m, "a drawing method that makes or changes shared objects (do that in the update method)");
             // Blood parameters are read-only; C# ones are plain locals. Shadow the ones that get assigned.
             var flow = m.Body != null ? model.AnalyzeDataFlow(m.Body)! : model.AnalyzeDataFlow(m.ExpressionBody!.Expression)!;
             foreach (var p in sym.Parameters.Where(p => flow.WrittenInside.Contains(p) && !Mut(p)))
@@ -1192,6 +1258,7 @@ class Translator(Models model, string pkg)
             if (baseCtor != null)
             {
                 var given = ctor.Initializer != null ? Args(baseCtor, ctor.Initializer.ArgumentList) : "";
+                given = Heap(baseCtor, given != "") + given;
                 Line($"let this: {owner} = {owner}.{Fn(baseCtor, "create")}({given}){(Fails(baseCtor) ? "?" : "")}");
                 Line($"this.sangre_type = {(tags.TryGetValue(sym.ContainingType, out var tag) ? tag : 0)}");
                 foreach (var f in Data(sym.ContainingType).Where(f => f.Init != null)) Line($"this.{Id(f.Name)} = {Stored(f.Init!, IsNullableType(f.Type))}");
@@ -1247,19 +1314,27 @@ class Translator(Models model, string pkg)
         if (a[4] is not IdentifierNameSyntax draw || a[5] is not IdentifierNameSyntax update) throw new Unsupported(call, "anything but method names for draw and update");
         string state = appRun!.TypeArguments[0].Name, msg = "SangreMsg";
         var handler = (IMethodSymbol)model.GetSymbolInfo(update).Symbol!;
-        var handle = $"{Id(update.Identifier.Text)}(mut s, msg.kind{(handler.Parameters.Length == 3 ? ", msg" : "")})";
+        // With shared objects the window keeps two things: the heap and the state.
+        var heaped = SharedNames.Count > 0;
+        var stateType = appRun!.TypeArguments[0];
+        var st = heaped ? "sangre_app.state" : "s";
+        var stObj = IsShared(stateType) ? $"sangre_app.heap.{TypeName(stateType)}[sangre_app.state]" : st;
+        var stPar = heaped ? "sangre_app: SangreApp" : $"s: {state}";
+        string HeapOf(ISymbol fn) => !TakesHeap(fn) ? "" : Writes(fn) ? "mut sangre_app.heap, " : "sangre_app.heap, ";
+        if (heaped) Blood.AppendLine().AppendLine($"pub struct SangreApp {{\n    heap: SangreHeap = SangreHeap {{}}\n    state: {Ty(stateType, m)} = {Zero(stateType, m)}\n}}");
+        var handle = $"{Id(update.Identifier.Text)}({HeapOf(handler)}{(IsShared(stateType) ? "" : "mut ")}{st}, msg.kind{(handler.Parameters.Length == 3 ? ", msg" : "")})";
         Blood.AppendLine();
-        Line($"priv fn sangre_draw(s: {state}, mut v: ui.View<{msg}>) {{");
+        Line($"priv fn sangre_draw({stPar}, mut v: ui.View<{msg}>) {{");
         // Layout.Edge: content reaches the window's edges, as a tool with docked panels wants.
         if (io.Contains(model.GetSymbolInfo(a[4]).Symbol!)) throw new Unsupported(a[4], "a drawing method that reads files, folders or the environment; do that in the update method and keep the result in the state");
         var edge = a.Count > 6;
         Line($"    let root = v.style(ui.Style {{ pad: ui.Insets.all({(edge ? "0.0" : "24.0")}){(edge ? ", bg: .Some(ui.Color.from_rgb(0x161618u32, 1.0))" : "")} }})");
         Line($"    v.col(\"root\", ui.Box {{ h: .Fill, gap: {(edge ? "0.0" : "12.0")}, style: root }}) {{ mut v =>");
-        Line($"        {Id(draw.Identifier.Text)}(s, mut v)");
+        Line($"        {Id(draw.Identifier.Text)}({HeapOf(model.GetSymbolInfo(a[4]).Symbol!)}{st}, mut v)");
         Line("    }");
         Line("}");
         Blood.AppendLine();
-        Line($"priv fn sangre_on(mut s: {state}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "")} {{");
+        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env }" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
         Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
         if (FollowsCaret)
@@ -1267,8 +1342,8 @@ class Translator(Models model, string pkg)
             // After each message the window is drawn again, and the drawing says where the caret's line went. A moment
             // later this asks for it. ponytail: one timer message per message; ask the kit for "focus after draw" instead.
             Line("    if msg.poll {");
-            Line("        let want: u64 = s.sangre_want.load(.SeqCst)");
-            Line("        if want != 0 { s.sangre_want.store(0u64, .SeqCst); cmds.focus(ui.Id { bits: want }) }");
+            Line($"        let want: u64 = {stObj}.sangre_want.load(.SeqCst)");
+            Line($"        if want != 0 {{ {stObj}.sangre_want.store(0u64, .SeqCst); cmds.focus(ui.Id {{ bits: want }}) }}");
             Line("        return");
             Line("    }");
             Line($"    cmds.after(std.time.millis(30), {msg} {{ poll: true }})");
@@ -1279,7 +1354,11 @@ class Translator(Models model, string pkg)
         Blood.AppendLine();
         Line($"pub fn main() -> u8{FailsRow(io.Count > 0, throws.Count > 0)} {{");
         Line(io.Count > 0 ? "    provide { ui.WindowHost, std.sys.Host } {" : "    provide { ui.WindowHost } {");
-        Line($"        ui.app.run({Str(a[0])}, {Size(a[1])}, {Size(a[2])}, {Expr(a[3])}, sangre_draw, sangre_on)");
+        if (heaped)
+        {
+            depth += 2; NewHeap(); Line($"let sangre_state: {Ty(stateType, m)} = {Expr(a[3])}"); depth -= 2;
+        }
+        Line($"        ui.app.run({Str(a[0])}, {Size(a[1])}, {Size(a[2])}, {(heaped ? "SangreApp { heap: sangre_heap, state: sangre_state }" : Expr(a[3]))}, sangre_draw, sangre_on)");
         Line("    }");
         Line("}");
     }
@@ -1511,7 +1590,10 @@ class Translator(Models model, string pkg)
                     Line("} else {");
                     depth++;
                     if (Root(a[0]).Var is IParameterSymbol holder && SymbolEqualityComparer.Default.Equals(holder.Type, appRun!.TypeArguments[0]))
-                        Line($"if {Id(holder.Name)}.sangre_seen.load(.SeqCst) != {at} + 1 {{ {Id(holder.Name)}.sangre_seen.store({at} + 1, .SeqCst); {Id(holder.Name)}.sangre_want.store({Line2("")}, .SeqCst) }}");
+                    {
+                        var held = IsShared(holder.Type) ? $"sangre_heap.{TypeName(holder.Type)}[{Id(holder.Name)}]" : Id(holder.Name);
+                        Line($"if {held}.sangre_seen.load(.SeqCst) != {at} + 1 {{ {held}.sangre_seen.store({at} + 1, .SeqCst); {held}.sangre_want.store({Line2("")}, .SeqCst) }}");
+                    }
                 }
                 string Move(string by) => coloured ? Msg(a[1], $", number: {at}.to_i32() {by}, change: 3, focus: {Line2(by)}") : Edit($", change: 3, focus: {Line2(by)}");
                 Line($"r.field(\"f\", \" \", {lines}[{at}], ui.FieldSpec {{ h: .Fixed {{ pt: 20.0 }}, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }}, |move typed| {Edit(", text: typed")})");
@@ -1964,13 +2046,14 @@ class Translator(Models model, string pkg)
             case DiscardPatternSyntax: return "true";
             case ParenthesizedPatternSyntax q: return Pattern(subject, q.Pattern);
             case ConstantPatternSyntax c when IsNull(c.Expression): return $"{Atom(OptOf(subject))}.is_none()";
-            case ConstantPatternSyntax c when model.GetSymbolInfo(c.Expression).Symbol is INamedTypeSymbol named && family.ContainsKey(named): return TagTest(Atom(Expr(subject)), named);
+            case ConstantPatternSyntax c when model.GetSymbolInfo(c.Expression).Symbol is INamedTypeSymbol named && family.ContainsKey(named): return TagTest(Obj(subject), named);
             case ConstantPatternSyntax c: return $"({Atom(Expr(subject))} == {Atom(Expr(c.Expression))})";
             case RelationalPatternSyntax r: return $"({Atom(Expr(subject))} {r.OperatorToken.Text} {Atom(Expr(r.Expression))})";
             case BinaryPatternSyntax b: return $"({Pattern(subject, b.Left)} {(b.OperatorToken.Text == "or" ? "||" : "&&")} {Pattern(subject, b.Right)})";
             case UnaryPatternSyntax n: return $"!{Pattern(subject, n.Pattern)}";
-            case TypePatternSyntax t when model.GetTypeInfo(t.Type).Type is { } wanted && family.ContainsKey(wanted): return TagTest(Atom(Expr(subject)), wanted);
+            case TypePatternSyntax t when model.GetTypeInfo(t.Type).Type is { } wanted && family.ContainsKey(wanted): return TagTest(Obj(subject), wanted);
             case DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax named } d when model.GetTypeInfo(d.Type).Type is { } wanted && family.ContainsKey(wanted):
+                if (IsShared(wanted)) return SharedAs(subject, named, wanted);
                 if (Shape(subject) is not { } known) throw new Unsupported(p, "`Type name` on anything but a variable, field or list element");
                 var spot = AliasPath(subject);
                 aliases[model.GetDeclaredSymbol(named)!] = spot;
@@ -2404,18 +2487,19 @@ class Translator(Models model, string pkg)
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Message", Expression: IdentifierNameSyntax ex } when caught.TryGetValue(model.GetSymbolInfo(ex).Symbol!, out var held):
                 return held.Message;
             case BinaryExpressionSyntax { OperatorToken.Text: "is" } isA when model.GetTypeInfo(isA.Right).Type is { } wanted && family.ContainsKey(wanted):
-                return TagTest(Atom(Expr(isA.Left)), wanted);
+                return TagTest(Obj(isA.Left), wanted);
             case IsPatternExpressionSyntax { Pattern: DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax named } dp } isP when model.GetTypeInfo(dp.Type).Type is { } wanted && family.ContainsKey(wanted):
                 // `shape is Circle c`: c is a second name for the same object
+                if (IsShared(wanted)) return SharedAs(isP.Expression, named, wanted);
                 if (Shape(isP.Expression) is not { } known) throw new Unsupported(isP, "`is Type name` on anything but a variable, field or list element");
                 var spot = AliasPath(isP.Expression);
                 aliases[model.GetDeclaredSymbol(named)!] = spot;
                 aliasShapes[model.GetDeclaredSymbol(named)!] = known;
                 return TagTest(Atom(spot), wanted);
             case IsPatternExpressionSyntax { Pattern: TypePatternSyntax tp } isT when model.GetTypeInfo(tp.Type).Type is { } wanted && family.ContainsKey(wanted):
-                return TagTest(Atom(Expr(isT.Expression)), wanted);
+                return TagTest(Obj(isT.Expression), wanted);
             case IsPatternExpressionSyntax { Pattern: ConstantPatternSyntax { Expression: var named } } isC when model.GetSymbolInfo(named).Symbol is INamedTypeSymbol wanted && family.ContainsKey(wanted):
-                return TagTest(Atom(Expr(isC.Expression)), wanted);
+                return TagTest(Obj(isC.Expression), wanted);
             case CastExpressionSyntax toClass when model.GetTypeInfo(toClass.Type).Type is { } wanted && family.ContainsKey(wanted):
                 return Expr(toClass.Expression); // the object is the same one; C# would throw InvalidCastException on the wrong class
             case BinaryExpressionSyntax { OperatorToken.Text: "??" } co when IsOpt(co.Left) && !IsOpt(co.Right):
@@ -2427,7 +2511,9 @@ class Translator(Models model, string pkg)
                     var same = eq.OperatorToken.Text == "==";
                     return IsNull(other) ? (same ? "true" : "false") : $"{Atom(OptOf(other))}.{(same ? "is_none" : "is_some")}()";
                 }
-                return $"({Stored(eq.Left, true)} {eq.OperatorToken.Text} {Stored(eq.Right, true)})";
+                // `.Some(x)` on its own has no type to name: Option.Some(x) does
+                string Side(ExpressionSyntax x) => IsOpt(x) ? Stored(x, true) : $"Option.Some({Owned(x)})";
+                return $"({Side(eq.Left)} {eq.OperatorToken.Text} {Side(eq.Right)})";
             case BinaryExpressionSyntax { OperatorToken.Text: "==" or "!=" } never when IsNull(never.Left) || IsNull(never.Right):
                 return never.OperatorToken.Text == "==" ? "false" : "true"; // something that cannot be null, compared with null
             case IsPatternExpressionSyntax { Pattern: ConstantPatternSyntax { Expression: var nothing } } isNull when IsNull(nothing):
@@ -2634,7 +2720,7 @@ class Translator(Models model, string pkg)
                     if (structThis && recv == "this") throw new Unsupported(inv, "calling a method of the object from its own constructor, in a class whose objects are shared (do it after `new`)");
                     return Call($"{TypeName(callee.ContainingType)}.{fn}", callee, inv.ArgumentList, Fails(callee) ? "?" : "", recv);
                 }
-                if (Heapy(callee) && recv.Contains("sangre_heap"))
+                if (Writes(callee) && recv.Contains("sangre_heap"))
                     throw new Unsupported(inv, $"calling {callee.Name} on an object that is kept inside a shared object, while {callee.Name} itself works with shared objects");
                 return Call($"{(callee.IsStatic ? "" : recv + ".")}{fn}", callee, inv.ArgumentList, Fails(callee) ? "?" : "");
             default:
@@ -2648,8 +2734,8 @@ class Translator(Models model, string pkg)
     {
         if (IsShared(type))
             return structThis && recv == "this" ? throw new Unsupported(at, "reading a computed property of the object in its own constructor, in a class whose objects are shared")
-                : $"{TypeName(Bare(type!))}.{Fn(prop)}(mut sangre_heap, {recv})";
-        if (Heapy(prop) && recv.Contains("sangre_heap")) throw new Unsupported(at, $"reading {prop.Name} of an object that is kept inside a shared object, while {prop.Name} itself works with shared objects");
+                : $"{TypeName(Bare(type!))}.{Fn(prop)}({Heap(prop, true)}{recv})";
+        if (Writes(prop) && recv.Contains("sangre_heap")) throw new Unsupported(at, $"reading {prop.Name} of an object that is kept inside a shared object, while {prop.Name} itself works with shared objects");
         return $"{recv}.{Fn(prop)}({Heap(prop, false)})";
     }
 
@@ -2678,10 +2764,10 @@ class Translator(Models model, string pkg)
         var args = list.Arguments.Select((a, i) =>
         {
             if (Mut(callee.Parameters[i]))
-                return Place(a.Expression) is var spot && Heapy(callee) && spot.Contains("sangre_heap")
+                return Place(a.Expression) is var spot && TakesHeap(callee) && spot.Contains("sangre_heap")
                     ? throw new Unsupported(a, $"handing '{a}' to {callee.Name}, which changes it: it is kept inside a shared object, and {callee.Name} works with shared objects too")
                     : $"mut {spot}";
-            if (Heapy(callee) && !model.GetConstantValue(a.Expression).HasValue && (IsOptSym(callee.Parameters[i]) ? Stored(a.Expression, true) : Owned(a.Expression)) is var read && read.Contains("sangre_heap"))
+            if (Writes(callee) && !model.GetConstantValue(a.Expression).HasValue && (IsOptSym(callee.Parameters[i]) ? Stored(a.Expression, true) : Owned(a.Expression)) is var read && read.Contains("sangre_heap"))
             {
                 // the callee gets the whole heap, so what an argument reads from it is read first
                 lets.Add($"let sangre_arg{hoists}: {TyDecl(callee.Parameters[i].Type, a)} = {read}; ");
@@ -2695,7 +2781,7 @@ class Translator(Models model, string pkg)
             return name;
         }).ToList();
         if (handle != null) args.Insert(0, handle);
-        if (Heapy(callee)) args.Insert(0, "mut sangre_heap");
+        if (TakesHeap(callee)) args.Insert(0, Heap(callee, false));
         var call = $"{head}({string.Join(", ", args)}){tail}";
         return lets.Count == 0 ? call : $"{{ {string.Concat(lets)}{call} }}";
     }

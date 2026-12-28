@@ -84,8 +84,79 @@ class Account
     }
 }
 
+interface INamed { string Name { get; } }
+
+abstract class Shape : INamed
+{
+    public string Name { get; set; } = "";
+    public Shape? Parent;
+    public int Hits;
+    public abstract double Area();
+    public virtual string Describe() => $"{Name} {Area()}";
+    public void Hit() { Hits++; if (Parent != null) Parent.Hit(); }
+}
+
+class Circle : Shape
+{
+    public double Radius;
+    public Circle(string name, double radius) { Name = name; Radius = radius; }
+    public override double Area() => 3 * Radius * Radius;
+}
+
+class Square : Shape
+{
+    public double Side;
+    public Square(string name, double side) { Name = name; Side = side; }
+    public override double Area() => Side * Side;
+    public override string Describe() => "square " + base.Describe();
+}
+
+class Group : Shape
+{
+    public List<Shape> Parts = new List<Shape>();
+    public Group(string name) { Name = name; }
+    public void Add(Shape s) { Parts.Add(s); s.Parent = this; }
+    public override double Area()
+    {
+        var sum = 0.0;
+        foreach (var p in Parts) sum += p.Area();
+        return sum;
+    }
+}
+
 static class Shared
 {
+    static string Kind(Shape s) => s switch
+    {
+        Circle c => $"circle r{c.Radius}",
+        Square q when q.Side > 2 => "big square",
+        Square => "square",
+        _ => "group",
+    };
+
+    static string NameOf(INamed n) => n.Name;
+
+    // shared objects with a base class, an interface and virtual methods: a tree of shapes
+    static void Families()
+    {
+        var c = new Circle("c", 1);
+        var q = new Square("q", 2);
+        var inner = new Group("inner");
+        var outer = new Group("outer");
+        inner.Add(c);
+        inner.Add(q);
+        outer.Add(inner);
+        outer.Add(new Square("big", 3));
+        var all = new List<Shape> { c, q, inner, outer };
+        q.Side = 4;
+        c.Hit();
+        c.Hit();
+        q.Hit();
+        foreach (var s in all) Console.WriteLine($"{s.Describe()} hits {s.Hits} {Kind(s)} {NameOf(s)}");
+        if (all[0] is Circle round) round.Radius = 2;
+        Console.WriteLine($"{outer.Area()} {c.Parent == inner} {inner.Parent!.Name} {outer.Parts[1] is Square}");
+    }
+
     static int Sum(Node? head)
     {
         var sum = 0;
@@ -196,5 +267,6 @@ static class Shared
         everyone.Remove(beto);
         Console.WriteLine($"{everyone.Count} {beto.Label} {team.Members[1].Name}");
         Links();
+        Families();
     }
 }
