@@ -146,6 +146,35 @@ Pass `Layout.Edge` as the last argument of `App.Run` and the content reaches the
 The editor sends its message for every change: `value.Number` is the line, and `value.Change` is 0 when the line now
 reads `value.Text`, 1 to add an empty line after it, 2 to remove it, 3 when only the caret moved.
 
+## Forms
+
+[Form.cs](../sample/Form.cs) is a data form next to a grid you can sort and page, with a dialog that asks before it
+removes anything.
+
+![A form and a grid](media/form-plain.jpg)
+
+| Call | What it does |
+| --- | --- |
+| `v.Checkbox(label, on, msg)` | A tick box |
+| `v.Radio(labels, selected, msg)` | One of several, one under the other. A click sends `value.Number` |
+| `v.Segments(labels, selected, width, msg)` | One of several, side by side in one strip |
+| `v.Select(placeholder, options, selected, open, toggle, pick)` | A dropdown. `toggle` opens and closes it; `pick` carries `value.Number`; -1 is nothing chosen |
+| `v.Slider(label, value, min, max, msg)` | Whole numbers. Dragging sends `value.Number` |
+| `v.Area(label, text, height, msg)` | A `Field` with a height, for longer text. Enter does not start a new line yet |
+| `v.Cells(texts, widths, true, msg, number)` | A table header you can click, to sort |
+| `v.Callout(tone, title, message)` | A coloured note under a form |
+| `v.Spinner()` | A turning ring, for "working" |
+| `v.Dialog(open, title, close, d => { ... })` | A box over the dimmed window. Put it after the page inside `v.Layers` |
+| `v.Page(p => { ... })` | A `Pane` with room around its content: the page of a `Layout.Edge` window |
+
+The dropdown open, and the dialog:
+
+![Dropdown](media/form-select.jpg)
+![Dialog](media/form-dialog.jpg)
+
+A date is a `Field` for now: there is no calendar control yet. Sorting and paging are yours to write, as in
+[Form.cs](../sample/Form.cs): the grid draws the rows you give it.
+
 ## Making the pictures again
 
 ```bash
@@ -153,4 +182,5 @@ reads `value.Text`, 1 to add an empty line after it, 2 to remove it, 3 when only
 ```
 
 `GALLERY_PAGE` picks the page the window opens on, and `GALLERY_MENU=0` opens the File menu. `shot.sh` renders the
-window to a file without showing it.
+window to a file without showing it. The form's pictures: `FORM_SHOW=select ./shot.sh form out/f.png` (or `dialog`,
+or nothing).

@@ -152,6 +152,9 @@ echo "== window: sample/Browser.cs builds (run out/browser/browser from this fol
 echo "== window: sample/Fetch.cs builds (a window that asks a server for JSON)"
 ./sangre.sh build sample/Fetch.cs
 
+echo "== window: sample/Form.cs builds (a data form and a grid: dropdown, radio, checkbox, slider, dialog)"
+./sangre.sh build sample/Form.cs
+
 echo "== window: sample/Gallery.cs builds (every control; the pictures in docs/CONTROLS.md come from it)"
 ./sangre.sh build sample/Gallery.cs
 
