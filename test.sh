@@ -31,6 +31,12 @@ dotnet run --project sample/shop > out/shop/dotnet.txt
 ./out/shop/shop > out/shop/native.txt
 diff out/shop/dotnet.txt out/shop/native.txt && echo "same output ($(wc -l < out/shop/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/web (JSON by path; Blood's http package), native output vs .NET output"
+./sangre.sh build sample/web
+dotnet run --project sample/web > out/web/dotnet.txt
+./out/web/web > out/web/native.txt
+diff out/web/dotnet.txt out/web/native.txt && echo "same output ($(wc -l < out/web/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
 ./sangre.sh build sample/Lists.cs
 dotnet run sample/Lists.cs > out/lists/dotnet.txt
@@ -142,6 +148,9 @@ echo "== window: sample/Team.cs builds (a window whose state holds shared object
 
 echo "== window: sample/Browser.cs builds (run out/browser/browser from this folder to see it)"
 ./sangre.sh build sample/Browser.cs
+
+echo "== window: sample/Fetch.cs builds (a window that asks a server for JSON)"
+./sangre.sh build sample/Fetch.cs
 
 echo "== window: sample/Gallery.cs builds (every control; the pictures in docs/CONTROLS.md come from it)"
 ./sangre.sh build sample/Gallery.cs

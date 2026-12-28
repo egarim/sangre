@@ -96,13 +96,19 @@ for (var i = 0; i < bloodLines.Length; i++)
     bloodLines[i] = bloodLines[i][..cut];
 }
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), string.Join('\n', bloodLines));
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")));
-const string UiDeps = "    deps: [\n        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n    ]\n";
+// The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split("// ---- http\n");
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : ""));
+var UiDeps = "    deps: [\n"
+    + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
+    + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
+    + "    ]\n"
+    + (t.UsesHttp ? "    grants: [\n        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n" : "");
 File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
-    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi ? UiDeps : "")}}}\n"
+    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi || t.UsesHttp ? UiDeps : "")}}}\n"
     : $"Package {{\n    name: \"{pkg}\"\n    ffi: Ffi {{ symbols: [{string.Join(", ", t.Exports.Select(e => $"\"{e}\""))}] }}\n}}\n");
 if (!t.IsExe) File.WriteAllText(Path.Combine(outDir, "Native.g.cs"), t.Bindings.ToString());
-if (!t.IsUi) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
+if (!t.IsUi && !t.UsesHttp) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
 
 int Blood(params string[] bloodArgs)
 {
@@ -112,7 +118,7 @@ int Blood(params string[] bloodArgs)
     proc.WaitForExit();
     return proc.ExitCode;
 }
-if (t.IsUi && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui packages
+if ((t.IsUi || t.UsesHttp) && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui and http packages
 var lib = OperatingSystem.IsWindows() ? $"{pkg}.dll" : OperatingSystem.IsMacOS() ? $"lib{pkg}.dylib" : $"lib{pkg}.so";
 if (args[0] == "debug")
 {
@@ -522,6 +528,7 @@ class Translator(Models model, string pkg)
     public readonly StringBuilder Blood = new(), Bindings = new();
     public readonly List<string> Exports = [];
     public bool IsExe, IsUi;
+    public bool UsesHttp => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Http", ContainingNamespace.Name: "Sangre" } });
     public string? OnlyMain; // `sangre test`: the class whose Main runs; any other Main is left out
     IMethodSymbol? appRun; // the Sangre.App.Run<State, Msg> call, when this is a UI program
     int keys;
@@ -567,6 +574,11 @@ class Translator(Models model, string pkg)
         ["File.Move"] = "std.sys.Fs.rename({0}, {1})?",
         ["Directory.GetFiles"] = "sangre_list_files({0})?",
         ["Shell.Run"] = "sangre_run({0}, {1})?",
+        ["Http.Get"] = "sangre_http(\"GET\", {0}, [], \"\")", ["Http.Post"] = "sangre_http(\"POST\", {0}, [], {1})",
+        ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})",
+        ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
+        ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
+        ["Json.Quote"] = "std.json.encode({0})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
         ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
         ["Directory.Exists"] = "std.sys.Fs.exists({0})?",
@@ -946,7 +958,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
 
     // ---- Lambdas and methods as values (Func, Action, your own delegates).
     // Blood can keep a function in a variable only when it captures nothing. So, as the C# compiler does, each
@@ -1159,7 +1171,7 @@ class Translator(Models model, string pkg)
     // After everything else: the records, the function of each shape, and the lambdas themselves.
     void EmitFns()
     {
-        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
+        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
         var heapPar = SharedNames.Count > 0 ? "mut sangre_heap: SangreHeap, " : "";
         foreach (var (sig, (pars, ret)) in fnSigs.OrderBy(x => x.Key).ToList())
         {
@@ -1553,7 +1565,7 @@ class Translator(Models model, string pkg)
                 var pars = string.Concat(entry.Parameters.Select(p => $", {(Mut(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
                 var args = string.Join(", ", entry.Parameters.Select(p => $"{(Mut(p) ? "mut " : "")}{Id(p.Name)}"));
                 var onHeap = SharedNames.Contains(fam);
-                var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
+                var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
                 Blood.AppendLine();
                 Line($"priv fn {fam}.{Dispatcher(entry)}{gen}({HeapPar(entry, true)}{(mutThis.Contains(entry) && !onHeap ? "mut " : "")}this: {(onHeap ? "u64" : fam)}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
                 foreach (var t in Concrete(fam))
@@ -1660,7 +1672,7 @@ class Translator(Models model, string pkg)
             if (!sym.IsStatic) name = $"{owner}.{Fn(sym, name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {TyDecl(sym.ReturnType, m)}";
             returnsOpt = !sym.ReturnsVoid && ctor == null && IsNullableType(sym.ReturnType);
-            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
+            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             if (exported && Heapy(sym)) NewHeap();
@@ -1777,7 +1789,7 @@ class Translator(Models model, string pkg)
         Line("    }");
         Line("}");
         Blood.AppendLine();
-        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }" : "")} {{");
+        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
         Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
         if (FollowsCaret)
@@ -3005,7 +3017,7 @@ class Translator(Models model, string pkg)
         if (e is InterpolatedStringExpressionSyntax interp)
             return string.Concat(interp.Contents.Select(c => c switch
             {
-                InterpolatedStringTextSyntax text => Escape(text.TextToken.ValueText),
+                InterpolatedStringTextSyntax text => Escape(text.TextToken.ValueText.Replace("{{", "{").Replace("}}", "}")),   // {{ is how C# writes one brace here
                 InterpolationSyntax { AlignmentClause: null, FormatClause: null } hole => Parts(hole.Expression),
                 _ => throw new Unsupported(c, "format or alignment in string interpolation"),
             }));

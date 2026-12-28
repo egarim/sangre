@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- `sangre build sample/web` makes it native; `dotnet run` runs the same file on .NET, with Sangre's Http and Json from Sangre.UI.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../sangre/Sangre.UI.cs" />
+  </ItemGroup>
+</Project>
