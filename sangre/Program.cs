@@ -764,7 +764,7 @@ class Translator(Models model, string pkg)
                     case MethodDeclarationSyntax { Body: null, ExpressionBody: null }:
                         break; // abstract: the classes below say what it does
                     case MethodDeclarationSyntax m:
-                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{TypeName(type)}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
+                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{(family.ContainsKey(type) ? type.Name : TypeName(type))}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
                         Method(m);
                         break;
                     case ConstructorDeclarationSyntax c when !sym!.IsStatic:
