@@ -2022,7 +2022,7 @@ class Translator(Models model, string pkg)
                 Line($"let {barSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.from_rgb(0x202024u32, 1.0)) }})");
                 Group(0, $"{v}.row({key}, ui.Box {{ gap: 2.0, align: .Center, style: {barSt} }})");
                 break;
-            case "Field": Line($"{v}.field({key}, {Str(a[0])}, {Str(a[1])}, ui.FieldSpec {{}}, |move typed| {Msg(a[2], ", text: typed")})"); break;
+            case "Field": Line($"{v}.field({key}, {Str(a[0])}, {Str(a[1])}, ui.FieldSpec {{}}, |move typed| {Msg(a[2], ", text: typed" + (a.Count > 3 ? $", number: {Expr(a[3])}" : ""))})"); break;
             case "Tabs": Line($"ui.kit.tabs(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), .Underline, .Dark, |picked| {Msg(a[2], ", number: picked.to_i32()")})"); break;
             case "Editor":
                 // ponytail: one single-line field per line, because Blood's own multi-line editor needs a hand-written
@@ -2128,11 +2128,11 @@ class Translator(Models model, string pkg)
                 Inside(card, name);
                 Line("}");
                 break;
-            case "Checkbox": Line($"ui.kit.checkbox(mut {v}, {key}, {Str(a[0])}, if {Expr(a[1])} {{ .Checked }} else {{ .Unchecked }}, {Msg(a[2])}, .Dark)"); break;
+            case "Checkbox": Line($"ui.kit.checkbox(mut {v}, {key}, {Str(a[0])}, if {Expr(a[1])} {{ .Checked }} else {{ .Unchecked }}, {Msg(a[2], a.Count > 3 ? $", number: {Expr(a[3])}" : "")}, .Dark)"); break;
             case "Radio": Line($"ui.kit.radio_group(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), .Dark, |picked| {Msg(a[2], ", number: picked.to_i32()")})"); break;
             case "Segments": Line($"ui.kit.segments(mut {v}, {key}, {Expr(a[0])}, {Atom(Expr(a[1]))}.to_u64(), {Pt(a[2])}, .Dark, |picked| {Msg(a[3], ", number: picked.to_i32()")})"); break;
             // Select(placeholder, options, selected, open, toggle, pick): the list drops while `open`; -1 is nothing chosen.
-            case "Select": Line($"ui.kit.select(mut {v}, {key}, {Str(a[0])}, {Expr(a[1])}, if {Atom(Expr(a[2]))} < 0 {{ .None }} else {{ .Some({Atom(Expr(a[2]))}.to_u64()) }}, {Expr(a[3])}, .Dark, {Msg(a[4])}, |picked| {Msg(a[5], ", number: picked.to_i32()")})"); break;
+            case "Select": Line($"ui.kit.select(mut {v}, {key}, {Str(a[0])}, {Expr(a[1])}, if {Atom(Expr(a[2]))} < 0 {{ .None }} else {{ .Some({Atom(Expr(a[2]))}.to_u64()) }}, {Expr(a[3])}, .Dark, {Msg(a[4], a.Count > 6 ? $", number: {Expr(a[6])}" : "")}, |picked| {Msg(a[5], ", number: picked.to_i32()" + (a.Count > 6 ? $", change: {Expr(a[6])}" : ""))})"); break;
             // ponytail: whole numbers only, because a message carries an int. A fraction needs a double in the message.
             case "Slider": Line($"ui.kit.slider(mut {v}, {key}, {Str(a[0])}, {Atom(Expr(a[1]))}.to_f32(), ui.kit.SliderSpec {{ min: {Pt(a[2])}, max: {Pt(a[3])}, step: 1.0 }}, .Dark, |slid| {Msg(a[4], ", number: slid.round().to_i32()")})"); break;
             case "Callout": Line($"ui.kit.callout(mut {v}, {key}, .{(Member(a[0]) is "Neutral" or "Accent" ? "Info" : Member(a[0]))}, {Str(a[1])}, {Str(a[2])}, .Dark)"); break;

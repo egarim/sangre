@@ -172,6 +172,19 @@ The dropdown open, and the dialog:
 ![Dropdown](media/form-select.jpg)
 ![Dialog](media/form-dialog.jpg)
 
+### A form from a schema
+
+[Schema.cs](../sample/Schema.cs) holds no field of its own. It reads a JSON Schema with `Json`, draws one control for
+each property (a text field, a dropdown for an `enum`, a tick box for a `boolean`), checks `required` and `integer`
+on Save, and shows the JSON document a server would get. Change the schema text and the form changes.
+
+![A form drawn from a JSON Schema](media/schema-filled.jpg)
+
+Controls drawn in a loop take one more argument, a number, so the message says which one it was:
+`v.Field(label, text, msg, i)`, `v.Checkbox(label, on, msg, i)` and
+`v.Select(placeholder, options, selected, open, toggle, pick, i)`, where `toggle` carries it in `value.Number` and
+`pick` in `value.Change`.
+
 A date is a `Field` for now: there is no calendar control yet. Sorting and paging are yours to write, as in
 [Form.cs](../sample/Form.cs): the grid draws the rows you give it.
 
