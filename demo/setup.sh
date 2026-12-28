@@ -6,7 +6,7 @@ set -eu
 to="${1:-$HOME/Desktop/Sangre-Demo}"
 cd "$(dirname "$0")"
 mkdir -p "$to"
-for item in 1-hello 2-real-csharp 3-window 4-animation presentation same.sh STEPS.md Start.command; do
+for item in 1-hello 2-real-csharp 3-window 4-animation 5-controls presentation same.sh STEPS.md Start.command; do
     rm -rf "${to:?}/$item"
     rsync -aL --exclude out "$item" "$to/"   # -L: the pictures are a link into docs/media here, real files there
 done

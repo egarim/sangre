@@ -1819,6 +1819,19 @@ class Translator(Models model, string pkg)
     // A window whose Editor has a caret line: the keyboard follows that line when the program moves it (a jump to an error).
     bool FollowsCaret => IsUi && model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => i.ArgumentList.Arguments.Count >= 7 && i.Expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "Editor" });
 
+    // What a Card, Row or other container holds: `x => { ... }`, or one control as `x => x.Label("...")`.
+    void Inside(SimpleLambdaExpressionSyntax group, string name)
+    {
+        if (group.Block is { } block) Body(block);
+        else if (group.ExpressionBody is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax one } call && IsView(model.GetTypeInfo(one.Expression).Type))
+        {
+            depth++;
+            ViewCall(one, call);
+            depth--;
+        }
+        else throw new Unsupported(group, $"anything but `x => {{ ... }}` or one control, `x => x.Label(...)`, as the body of a {name}");
+    }
+
     void ViewCall(MemberAccessExpressionSyntax ma, InvocationExpressionSyntax inv)
     {
         var v = Expr(ma.Expression);
@@ -1827,9 +1840,9 @@ class Translator(Models model, string pkg)
         var name = ma.Name.Identifier.Text;
         void Group(int bodyAt, string open)
         {
-            if (a[bodyAt] is not SimpleLambdaExpressionSyntax { Block: { } block } group) throw new Unsupported(inv, $"anything but `x => {{ ... }}` as the body of a {name}");
+            if (a[bodyAt] is not SimpleLambdaExpressionSyntax group) throw new Unsupported(inv, $"anything but `x => {{ ... }}` as the body of a {name}");
             Line($"{open} {{ mut {Id(group.Parameter.Identifier.Text)} =>");
-            Body(block);
+            Inside(group, name);
             Line("}");
         }
         string Pt(ExpressionSyntax size) => model.GetConstantValue(size) is { HasValue: true, Value: int n } ? $"{n}.0" : $"{Atom(Expr(size))}.to_f32()";
@@ -1847,7 +1860,7 @@ class Translator(Models model, string pkg)
             case "Hero": Text("ui.Style.plain().with_font(ui.Font.sized(56.0, ui.FACE_SEMIBOLD))"); break;
             case "Muted": Text("ui.Style { opacity: 0.6, font: ui.Font.sized(12.0, ui.FACE_REGULAR) }"); break;
             case "Badge": Line($"ui.kit.badge(mut {v}, {key}, {Str(a[0])}, .{Member(a[1])}, .Dark)"); break;
-            case "Progress": Line($"ui.kit.progress_bar(mut {v}, {key}, {Atom(Expr(a[0]))}.to_f32(), {Atom(Expr(a[1]))}.to_f32(), .Dark)"); break;
+            case "Progress": Line($"ui.kit.progress_bar(mut {v}, {key}, {Atom(Expr(a[0]))}.to_f32(), {Pt(a[1])}, .Dark)"); break;
             case "Divider": Line($"ui.kit.divider_h(mut {v}, {key}, .Dark)"); break;
             case "Space": Line($"{v}.space()"); break;
             case "Button":
@@ -2093,16 +2106,16 @@ class Translator(Models model, string pkg)
                 Group(1, $"{v}.col({key}, ui.Box {{ w: .Fixed {{ pt: {Pt(a[0])} }}, h: .Fill, gap: 4.0, style: {st} }})");
                 break;
             case "Card":
-                if (a[2] is not SimpleLambdaExpressionSyntax { Block: { } inside } card) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Card");
+                if (a[2] is not SimpleLambdaExpressionSyntax card) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Card");
                 Line($"ui.kit.card_titled(mut {v}, {key}, {Str(a[0])}, {Str(a[1])}, .Elevated, .Dark) {{ mut {Id(card.Parameter.Identifier.Text)} =>");
-                Body(inside);
+                Inside(card, name);
                 Line("}");
                 break;
             case "Switch": Line($"ui.kit.switch(mut {v}, {key}, {Str(a[0])}, {Expr(a[1])}, {Msg(a[2])}, .Dark)"); break;
             case "Row" or "Column":
-                if (a[0] is not SimpleLambdaExpressionSyntax { Block: { } body } lambda) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Row or Column");
+                if (a[0] is not SimpleLambdaExpressionSyntax lambda) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Row or Column");
                 Line($"{v}.{(name == "Row" ? "row" : "col")}({key}, ui.Box {{ gap: 8.0{(name == "Row" ? ", align: .Center" : "")} }}) {{ mut {Id(lambda.Parameter.Identifier.Text)} =>");
-                Body(body);
+                Inside(lambda, name);
                 Line("}");
                 break;
             default: throw new Unsupported(inv, $"View.{name}");
@@ -2981,6 +2994,10 @@ class Translator(Models model, string pkg)
     string Parts(ExpressionSyntax e)
     {
         e = Unparen(e);
+        // an enum prints as the name of its value, as in C#
+        if (model.GetTypeInfo(e).Type is INamedTypeSymbol { TypeKind: TypeKind.Enum } en)
+            return model.GetSymbolInfo(e).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } named ? named.Name
+                : $"${{match {Core(e)} {{ {string.Join(", ", en.GetMembers().OfType<IFieldSymbol>().Select(m => $".{m.Name} => \"{m.Name}\""))} }}}}";
         var constant = model.GetConstantValue(e);
         if (constant is { HasValue: true, Value: not null })
             return Escape(constant.Value is IFormattable f ? f.ToString(null, CultureInfo.InvariantCulture) : constant.Value.ToString()!);

@@ -62,7 +62,8 @@ A window app has four parts.
 `Main` is one line: `App.Run<State, Msg>("Title", 320, 160, new State(), Draw, On);`. Write the two types out; C# cannot
 find them by itself.
 
-The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
+The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs). [CONTROLS.md](CONTROLS.md) shows
+each of them in a picture. A container's body is `x => { ... }`, or one control as `x => x.Label("...")`.
 
 | Call | What it draws |
 | --- | --- |
@@ -238,7 +239,7 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
   The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later
   restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).
-- `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
+- `enum` with plain members (in a string it prints as its name), `struct` with fields only, `new State { Count = 1 }`.
 - `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
 - `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`, `Sin`, `Cos`, `Tan`,
   `Atan2`, `Sqrt`, `Pow`, `Floor`, `Ceiling`, `Exp`, `Log`. `Thread.Sleep(milliseconds)`.

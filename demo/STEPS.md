@@ -14,6 +14,8 @@ A click on a LIVE cue copies its command.
 | 10 · Demo 3 | A real window, 1.4 MB. | `cd ../3-window` then `sangre app Counter.cs out --name Counter` then `open out/Counter.app` |
 | 11 · Demo 4 | The IDE is written in C# too. | `open -a "Sangre Studio"` |
 | Any time · the flashy one | A ring of light, 60 lines of C#, native. | `cd ../4-animation` then `sangre build Donut.cs` then `./out/donut/donut` (Ctrl+C stops it; the window needs 80 columns and 24 rows) |
+| Any time · the controls | Every control Sangre has, in one window. | `cd ../5-controls` then `sangre app Gallery.cs out --name Gallery` then `open out/Gallery.app` |
+| Any time · do they agree? | The same file on .NET and native, line by line. | `../same.sh Hello.cs` in `1-hello`, or with any file of yours |
 
 Good moments to change something live:
 
