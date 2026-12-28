@@ -114,6 +114,12 @@ priv fn sangre_parse_i32(s: str) -> i32 fails { SangreError } {
     return n.to_i32()
 }
 
+// The first line an Editor draws: never below zero, never past the end.
+priv fn sangre_top(top: i32, count: u64) -> u64 {
+    if top <= 0 { return 0 }
+    return if top.to_u64() < count { top.to_u64() } else { count }
+}
+
 priv fn sangre_exit(code: i32) needs { std.sys.Process } {
     std.sys.Process.exit(code.to_u8())
 }

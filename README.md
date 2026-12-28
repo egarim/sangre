@@ -131,7 +131,8 @@ A window can also have a text field, tabs, a list, scrolling text and side panel
 
 That is [Studio.cs](sample/Studio.cs): Sangre Studio, a small IDE in the layout of Visual Studio. Solution Explorer and
 Properties at the right, files in tabs, Error List and Output below, a menu bar with the usual keys. File > New Project
-makes a console app, a window app or a class library; Start builds it and runs it. Every project it makes has a
+makes a console app, a window app or a class library; Start builds it and runs it. Test > Run All Tests runs the
+`[Test]` methods, a click in the Error List jumps to the line, and Edit has Find, Replace All and Find in Files. Every project it makes has a
 `.csproj`, so Visual Studio and `dotnet build` open it as well. It is written in C# and built by
 Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
 

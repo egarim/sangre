@@ -66,6 +66,8 @@ namespace Sangre
         public void Field<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }   // typing sends msg with value.Text
         public void Tabs<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }   // a click sends msg with value.Number
         public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg) where TMsg : Enum { }   // lines you can type in
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone) where TMsg : Enum { }   // with one line marked
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top) where TMsg : Enum { }   // drawn from line `top` on
         public void Code(string text) { }   // text in a fixed-width font
         public void Scroll(Action<View> body) { }
         public void Scroll(int height, Action<View> body) { }   // the same, with a fixed height   // its content scrolls; takes the space that is left

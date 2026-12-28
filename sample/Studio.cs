@@ -64,6 +64,13 @@ class State
     public bool ShowBlood;                     // the generated .blood tab is in front
     public List<string> Blood = new List<string>();
     public string Program = "";                // what the last build made
+    public int Mark = -1;                      // the line marked in the file in front: an error, or a search hit
+    public bool MarkError;
+    public int Top;                            // the first line the editor draws; a jump moves it
+    public bool FindOpen;
+    public string Find = "";
+    public string Replace = "";
+    public List<Problem> Found = new List<Problem>();   // Find in Files
     public string Running = "";                // the window program Start left running
     public List<string> Output = new List<string>();
     public List<Problem> Problems = new List<Problem>();
@@ -76,7 +83,7 @@ class State
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Dialog, Template, NewName, Create, Refresh }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -215,7 +222,26 @@ static class Studio
         });
         if (s.ShowBlood) main.Scroll(code => { foreach (var line in s.Blood) code.Code(line); });
         else if (s.Active < 0) main.Scroll(empty => { empty.Muted("   Pick a file in the Solution Explorer."); });
-        else main.Scroll(code => { code.Editor(s.Docs[s.Active].Lines, Msg.Edit); });
+        else
+        {
+            if (s.FindOpen)
+                main.Bar(find =>
+                {
+                    find.Field("Find", s.Find, Msg.FindText);
+                    find.Field("Replace with", s.Replace, Msg.ReplaceText);
+                    find.Tool("↓ Next", Msg.FindNext);
+                    find.Tool("↑ Previous", Msg.FindPrev);
+                    find.Tool("Replace All", Msg.ReplaceAll);
+                    find.Tool("Find in Files", Msg.FindInFiles);
+                    find.Tool("×", Msg.Find);
+                });
+            main.Scroll(code =>
+            {
+                if (s.Top > 0) code.Item($"⋯   {s.Top} lines above. Click to show them.", false, Msg.Above, 0);
+                if (s.MarkError) code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Danger, s.Top);
+                else code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Accent, s.Top);
+            });
+        }
     }
 
     static void Bottom(State s, View main)
@@ -224,6 +250,7 @@ static class Studio
         {
             tabs.Tab($"Error List ({s.Problems.Count})", s.Bottom == 0, Msg.Bottom, 0);
             tabs.Tab("Output", s.Bottom == 1, Msg.Bottom, 1);
+            tabs.Tab($"Find Results ({s.Found.Count})", s.Bottom == 2, Msg.Bottom, 2);
         });
         if (s.Bottom == 0)
         {
@@ -232,6 +259,15 @@ static class Studio
             {
                 for (int i = 0; i < s.Problems.Count; i++)
                     rows.Cells(new[] { "✖", s.Problems[i].Text, s.Problems[i].File, s.Problems[i].Line }, new[] { 14, 520, 220 }, Msg.Problem, i);
+            });
+        }
+        else if (s.Bottom == 2)
+        {
+            main.Cells(new[] { "", "Text", "File", "Line" }, new[] { 14, 520, 220 }, true);
+            main.Scroll(130, rows =>
+            {
+                for (int i = 0; i < s.Found.Count; i++)
+                    rows.Cells(new[] { "→", s.Found[i].Text, s.Found[i].File, s.Found[i].Line }, new[] { 14, 520, 220 }, Msg.Found, i);
             });
         }
         else main.Scroll(154, o => { foreach (var line in s.Output) o.Code("   " + line); });
@@ -253,12 +289,18 @@ static class Studio
         });
         v.Popup(s.Menu == 1, 132, 27, 250, Msg.Menu, -1, m =>
         {
+            m.MenuItem("Find and Replace", "⌘F", Msg.Find);
+            m.MenuItem("Find Next", "⌘G", Msg.FindNext);
+            m.MenuItem("Find Previous", "⇧⌘G", Msg.FindPrev);
+            m.MenuItem("Find in Files", "⇧⌘F", Msg.FindInFiles);
+            m.Divider();
             m.Muted("      Undo, cut, copy and paste work in the line you are in.");
         });
         v.Popup(s.Menu == 2, 186, 27, 250, Msg.Menu, -1, m =>
         {
             m.MenuItem("Error List", "", Msg.Bottom, 0);
             m.MenuItem("Output", "", Msg.Bottom, 1);
+            m.MenuItem("Find Results", "", Msg.Bottom, 2);
             m.Divider();
             m.MenuItem("Collapse All Folders", "", Msg.Collapse);
         });
@@ -310,6 +352,10 @@ static class Studio
         v.Shortcut("Cmd+W", Msg.Close, -1);
         v.Shortcut("Cmd+B", Msg.Build);
         v.Shortcut("F5", Msg.Run);
+        v.Shortcut("Cmd+F", Msg.Find);
+        v.Shortcut("Cmd+G", Msg.FindNext);
+        v.Shortcut("Cmd+Shift+G", Msg.FindPrev);
+        v.Shortcut("Cmd+Shift+F", Msg.FindInFiles);
         v.Shortcut("Cmd+T", Msg.Test);
         v.Shortcut("Shift+F5", Msg.Stop);
         v.Layers(all =>
@@ -369,9 +415,78 @@ static class Studio
     }
 
     // Brings the file to the front, in a new tab if it has none.
+    // Opens a file and marks one of its lines (counted from 1), as a click in the Error List or in Find Results does.
+    static void Go(State s, string file, string line, bool error)
+    {
+        if (!File.Exists(file)) return;
+        Show(s, file);
+        s.Mark = int.Parse(line) - 1;
+        s.Top = s.Mark > 8 ? s.Mark - 6 : 0;
+        s.MarkError = error;
+        s.Status = $"{file}  Ln {line}";
+    }
+
+    // Find Next and Find Previous: the next line of the file in front that holds the text, going round at the ends.
+    static void FindStep(State s, int step)
+    {
+        if (s.Active < 0 || s.Find == "") return;
+        var lines = s.Docs[s.Active].Lines;
+        var wanted = s.Find.ToLower();
+        var hits = 0;
+        foreach (var line in lines)
+            if (line.ToLower().Contains(wanted)) hits++;
+        if (hits == 0) { s.Mark = -1; s.Status = $"'{s.Find}' was not found"; return; }
+        var at = s.Mark;
+        for (int tried = 0; tried < lines.Count; tried++)
+        {
+            at = (at + step + lines.Count) % lines.Count;
+            if (lines[at].ToLower().Contains(wanted)) break;
+        }
+        s.Mark = at;
+        s.Top = at > 8 ? at - 6 : 0;
+        s.MarkError = false;
+        s.Status = $"Ln {at + 1}  ({hits} lines with '{s.Find}')";
+    }
+
+    static void ReplaceAll(State s)
+    {
+        if (s.Active < 0 || s.Find == "") return;
+        var doc = s.Docs[s.Active];
+        var changed = 0;
+        for (int i = 0; i < doc.Lines.Count; i++)
+        {
+            if (!doc.Lines[i].Contains(s.Find)) continue;
+            doc.Lines[i] = doc.Lines[i].Replace(s.Find, s.Replace);
+            changed++;
+        }
+        if (changed > 0) doc.Modified = true;
+        s.Status = $"Replaced in {changed} lines";
+    }
+
+    // Find in Files: grep does the walking; build folders and .git are left out.
+    static void FindInFiles(State s)
+    {
+        s.Found.Clear();
+        s.Bottom = 2;
+        if (s.Find == "") { s.FindOpen = true; s.Status = "Type what to find, then Find in Files"; return; }
+        var printed = Shell.Run("/usr/bin/grep", new[] { "-rnIiF", "--exclude-dir=out", "--exclude-dir=.git", "--exclude-dir=bin", "--exclude-dir=obj", s.Find, "." });
+        foreach (var line in printed.Split('\n'))
+        {
+            if (s.Found.Count >= 300 || !line.StartsWith("./")) continue;
+            var first = line.IndexOf(":");
+            var rest = line.Substring(first + 1);
+            var second = rest.IndexOf(":");
+            if (first < 0 || second < 0) continue;
+            s.Found.Add(new Problem(line.Substring(2, first - 2), rest.Substring(0, second), rest.Substring(second + 1).Trim()));
+        }
+        s.Status = $"{s.Found.Count} lines with '{s.Find}'";
+    }
+
     static void Show(State s, string path)
     {
         s.ShowBlood = false;
+        s.Mark = -1;
+        s.Top = 0;
         for (int i = 0; i < s.Docs.Count; i++)
             if (s.Docs[i].Path == path) { s.Active = i; return; }
         var doc = new Doc(path);
@@ -506,6 +621,7 @@ static class Studio
         else if (msg == Msg.Tab)
         {
             s.ShowBlood = value.Number == s.Docs.Count;
+            if (!s.ShowBlood && s.Active != value.Number) { s.Mark = -1; s.Top = 0; }
             if (!s.ShowBlood) s.Active = value.Number;
         }
         else if (msg == Msg.Close)
@@ -515,6 +631,8 @@ static class Studio
             if (tab < 0) return;
             if (s.Docs[tab].Modified) Save(s, tab);
             s.Docs.RemoveAt(tab);
+            s.Mark = -1;
+            s.Top = 0;
             if (s.Active >= tab) s.Active--;
             if (s.Active < 0 && s.Docs.Count > 0) s.Active = 0;
         }
@@ -548,6 +666,7 @@ static class Studio
             else if (value.Change == 1) doc.Lines.Insert(value.Number + 1, "");
             else if (value.Change == 2) doc.Lines.RemoveAt(value.Number);
             if (value.Change < 3) doc.Modified = true;
+            if (value.Change == 1 || value.Change == 2) s.Mark = -1;   // the lines moved
         }
         else if (msg == Msg.New)
         {
@@ -596,10 +715,16 @@ static class Studio
             s.Status = "Program ended";
         }
         else if (msg == Msg.Bottom) s.Bottom = value.Number;
-        else if (msg == Msg.Problem)
-        {
-            if (File.Exists(s.Problems[value.Number].File)) Show(s, s.Problems[value.Number].File);
-        }
+        else if (msg == Msg.Problem) Go(s, s.Problems[value.Number].File, s.Problems[value.Number].Line, true);
+        else if (msg == Msg.Found) Go(s, s.Found[value.Number].File, s.Found[value.Number].Line, false);
+        else if (msg == Msg.Above) s.Top = 0;
+        else if (msg == Msg.Find) s.FindOpen = !s.FindOpen;
+        else if (msg == Msg.FindText) s.Find = value.Text;
+        else if (msg == Msg.ReplaceText) s.Replace = value.Text;
+        else if (msg == Msg.FindNext) FindStep(s, 1);
+        else if (msg == Msg.FindPrev) FindStep(s, -1);
+        else if (msg == Msg.ReplaceAll) ReplaceAll(s);
+        else if (msg == Msg.FindInFiles) FindInFiles(s);
     }
 
     // The folder Studio was started in is the solution. STUDIO_SCRIPT replays clicks before the window appears,
@@ -615,7 +740,7 @@ static class Studio
         {
             var parts = step.Split('=');
             var text = parts.Length > 1 ? parts[1] : "";
-            var worded = parts[0] == "name" || parts[0] == "filter";
+            var worded = parts[0] == "name" || parts[0] == "filter" || parts[0] == "find" || parts[0] == "replace";
             var value = new Value { Number = worded || text == "" ? 0 : int.Parse(text), Text = text };
             if (parts[0] == "node") On(ref s, Msg.Node, value);
             else if (parts[0] == "tab") On(ref s, Msg.Tab, value);
@@ -623,6 +748,14 @@ static class Studio
             else if (parts[0] == "build") On(ref s, Msg.Build, value);
             else if (parts[0] == "run") On(ref s, Msg.Run, value);
             else if (parts[0] == "bottom") On(ref s, Msg.Bottom, value);
+            else if (parts[0] == "problem") On(ref s, Msg.Problem, value);
+            else if (parts[0] == "findbar") On(ref s, Msg.Find, value);
+            else if (parts[0] == "find") On(ref s, Msg.FindText, value);
+            else if (parts[0] == "replace") On(ref s, Msg.ReplaceText, value);
+            else if (parts[0] == "next") On(ref s, Msg.FindNext, value);
+            else if (parts[0] == "replaceall") On(ref s, Msg.ReplaceAll, value);
+            else if (parts[0] == "infiles") On(ref s, Msg.FindInFiles, value);
+            else if (parts[0] == "found") On(ref s, Msg.Found, value);
             else if (parts[0] == "menu") On(ref s, Msg.Menu, value);
             else if (parts[0] == "dialog") On(ref s, Msg.Dialog, value);
             else if (parts[0] == "template") On(ref s, Msg.Template, value);

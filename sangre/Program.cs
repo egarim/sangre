@@ -963,9 +963,18 @@ class Translator(Models model, string pkg)
                 Line($"{v}.col({key}, ui.Box {{ gap: 0.0 }}) {{ mut {ed} =>");
                 depth++;
                 Line($"let {id} = {ed}.scope_id()");
-                Line($"for {at} in 0..{lines}.len() {{");
+                // Editor(lines, msg, mark, tone, top): drawing starts at line `top`, so a jump far down the file is in view.
+                Line(a.Count > 4 ? $"for {at} in sangre_top({Expr(a[4])}, {lines}.len())..{lines}.len() {{" : $"for {at} in 0..{lines}.len() {{");
                 depth++;
-                Line($"{ed}.row_at(\"r\", {at}, ui.Box {{ gap: 8.0, align: .Center }}) {{ mut r =>");
+                // Editor(lines, msg, mark, tone): the marked line gets a tinted background (an error, a search hit).
+                var rowStyle = "";
+                if (a.Count > 2)
+                {
+                    Line($"let {id}_mark = {ed}.style(ui.Style {{ bg: .Some({Tone(a[3]).Replace(", 1.0)", ", 0.22)")}), radius: 3.0 }})");
+                    Line($"let {id}_plain = {ed}.style(ui.Style {{}})");
+                    rowStyle = $", style: if {at}.to_i32() == {Expr(a[2])} {{ {id}_mark }} else {{ {id}_plain }}";
+                }
+                Line($"{ed}.row_at(\"r\", {at}, ui.Box {{ gap: 8.0, align: .Center{rowStyle} }}) {{ mut r =>");
                 depth++;
                 Line($"r.col(\"n\", ui.Box {{ w: .Fixed {{ pt: 34.0 }}, align: .End }}) {{ mut n => n.text(\"t\", \"${{{at} + 1}}\", n.style(ui.Style {{ opacity: 0.45, font: ui.Font.sized(12.0, ui.FACE_MONO) }})) }}");
                 Line($"r.field(\"f\", \" \", {lines}[{at}], ui.FieldSpec {{ h: .Fixed {{ pt: 20.0 }}, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }}, |move typed| {Edit(", text: typed")})");
