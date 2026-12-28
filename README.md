@@ -162,7 +162,7 @@ They are not on NuGet yet; until then, pack them from this repo:
 ```bash
 dotnet pack sangre -c Release -o pkg && dotnet pack templates -o pkg
 dotnet tool install -g Sangre --add-source pkg
-dotnet new install pkg/Sangre.Templates.0.1.0.nupkg
+dotnet new install pkg/Sangre.Templates.0.2.0.nupkg
 ```
 
 ```bash
@@ -170,7 +170,7 @@ sangre doctor                        # is everything installed? .NET, Blood, the
 dotnet new sangre-window -n MyApp    # or sangre-console, sangre-library
 cd MyApp && dotnet build             # also makes the native program, in out/
 sangre check MyApp.cs                # is this file inside what Sangre supports? Builds nothing
-sangre test MyApp                    # build and run its [Test] methods
+sangre test MyApp                    # build and run its [Test] (or xUnit [Fact]) methods
 ```
 
 `sangre new window MyApp` writes the same files as the template, from the same source in [templates/](templates).

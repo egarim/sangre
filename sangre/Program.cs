@@ -35,12 +35,12 @@ if (testing)
 {
     // `sangre test`: a Main that calls every [Test] method takes the place of the program's own Main.
     var tests = trees.SelectMany(tr => tr.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
-        .Where(m => m.AttributeLists.SelectMany(l => l.Attributes).Any(a => a.Name.ToString() is "Test" or "Sangre.Test")).ToList();
-    if (tests.Count == 0) { Console.Error.WriteLine($"sangre: no [Test] methods in {args[1]}"); return 1; }
+        .Where(m => m.AttributeLists.SelectMany(l => l.Attributes).Any(a => a.Name.ToString() is "Test" or "Sangre.Test" or "Fact" or "Xunit.Fact")).ToList();
+    if (tests.Count == 0) { Console.Error.WriteLine($"sangre: no [Test] or [Fact] methods in {args[1]}"); return 1; }
     foreach (var m in tests)
         if (!m.Modifiers.Any(x => x.Text == "static") || !m.Modifiers.Any(x => x.Text is "public" or "internal") || m.ParameterList.Parameters.Count > 0 || m.Parent is not ClassDeclarationSyntax)
         {
-            Console.Error.WriteLine($"{m.SyntaxTree.FilePath}({m.GetLocation().GetLineSpan().StartLinePosition.Line + 1}): a [Test] method is `public static void Name()` in a class");
+            Console.Error.WriteLine($"{m.SyntaxTree.FilePath}({m.GetLocation().GetLineSpan().StartLinePosition.Line + 1}): a test method is `public static void Name()` in a class");
             return 1;
         }
     // Each test runs inside its own try: a failed Assert (or any exception) is reported and the next test still runs.
@@ -51,7 +51,9 @@ if (testing)
     }));
     trees.Add(CSharpSyntaxTree.ParseText($"using System;\nstatic class SangreTests\n{{\n    static void Main()\n    {{\n        var failed = 0;\n{calls}        Console.WriteLine($\"{{{tests.Count} - failed}} of {tests.Count} tests passed\");\n        if (failed > 0) Environment.Exit(1);\n    }}\n}}\n", path: "SangreTests.cs"));
 }
-var comp = CSharpCompilation.Create(pkg, [.. trees, CSharpSyntaxTree.ParseText("global using System;"),
+// xUnit's [Fact] and Assert are read as Sangre's own, so one test file runs under `dotnet test` and under `sangre test`.
+const string XunitFace = "namespace Xunit { public class FactAttribute : System.Attribute { } public static class Assert { public static void Equal<T>(T expected, T actual) { } public static void True(bool condition) { } public static void False(bool condition) { } } }";
+var comp = CSharpCompilation.Create(pkg, [.. trees, CSharpSyntaxTree.ParseText("global using System;"), CSharpSyntaxTree.ParseText(XunitFace),
      CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs")), path: "Sangre.UI.cs")],
     ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p)),
     new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
@@ -376,7 +378,7 @@ class Translator(Models model, string pkg)
         if (n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax && model.GetSymbolInfo(n).Symbol is IMethodSymbol callee)
         {
             io |= this.io.Contains(callee);
-            thrown |= throws.Contains(callee) || callee.ContainingType is { Name: "Assert", ContainingNamespace.Name: "Sangre" } || ThrowingBridge.Contains($"{callee.ContainingType.Name}.{callee.Name}");
+            thrown |= throws.Contains(callee) || callee.ContainingType is { Name: "Assert", ContainingNamespace.Name: "Sangre" or "Xunit" } || ThrowingBridge.Contains($"{callee.ContainingType.Name}.{callee.Name}");
         }
         foreach (var child in n.ChildNodes())
         {
@@ -1914,7 +1916,7 @@ class Translator(Models model, string pkg)
                 var counted = e is PostfixUnaryExpressionSyntax post ? post.Operand : ((PrefixUnaryExpressionSyntax)e).Operand;
                 var sign = e is PostfixUnaryExpressionSyntax post2 ? post2.OperatorToken.Text[0] : ((PrefixUnaryExpressionSyntax)e).OperatorToken.Text[0];
                 return DictSlot(counted) is { } slot ? $"let _ = {slot.Map}.replace({slot.Key}, {slot.Get} {sign} 1)" : $"{Place(counted)} {sign}= 1";
-            case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "Assert", ContainingNamespace.Name: "Sangre" } } check:
+            case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "Assert", ContainingNamespace.Name: "Sangre" or "Xunit" } } check:
                 var where = $"{inv.SyntaxTree.FilePath}({inv.GetLocation().GetLineSpan().StartLinePosition.Line + 1})";
                 var given = inv.ArgumentList.Arguments.Select(x => Owned(x.Expression)).ToList();
                 return check.Name switch

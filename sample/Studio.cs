@@ -596,7 +596,7 @@ static class Studio
     {
         SaveAll(s);
         var target = Target(s);
-        var printed = Shell.Run("./sangre.sh", new[] { "test", target, BuildFolder });
+        var printed = Shell.Run(Sangre(), new[] { "test", target, BuildFolder });
         s.Output.Clear();
         s.Output.Add($"Tests started: {target}");
         foreach (var line in printed.Split('\n'))
@@ -629,12 +629,14 @@ static class Studio
         }
     }
 
+    // Inside the Sangre repo the translator runs from source; anywhere else it is the installed `sangre` tool.
+    static string Sangre() => File.Exists("./sangre.sh") ? "./sangre.sh" : "sangre";
+
     static void Build(State s)
     {
         SaveAll(s);
         var target = Target(s);
-        // ponytail: found by its place in the repo; the installed `sangre` tool once this leaves the samples.
-        var printed = Shell.Run("./sangre.sh", new[] { "build", target, BuildFolder });
+        var printed = Shell.Run(Sangre(), new[] { "build", target, BuildFolder });
         s.Output.Clear();
         s.Output.Add($"Build started: {target}");
         foreach (var line in printed.Split('\n'))
@@ -667,7 +669,7 @@ static class Studio
         if (name == "" || name.Contains("/") || name.Contains(" ")) { s.Status = "A project name is one word"; return; }
         if (Directory.Exists(name)) { s.Status = $"The folder {name} is already there"; return; }
         var kind = s.Template == 0 ? "console" : s.Template == 1 ? "window" : "library";
-        var printed = Shell.Run("./sangre.sh", new[] { "new", kind, name });
+        var printed = Shell.Run(Sangre(), new[] { "new", kind, name });
         s.Output.Clear();
         foreach (var line in printed.Split('\n'))
             if (line != "") s.Output.Add(line);

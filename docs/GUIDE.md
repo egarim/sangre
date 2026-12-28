@@ -182,7 +182,9 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - Tests: `[Test] public static void Name()` with `Assert.Equal(expected, actual)`, `Assert.True`, `Assert.False`
   from `Sangre`. `sangre test <file.cs | folder>` builds them natively, runs each one and prints `ok` or
   `FAILED file(line): expected 4, got 5  in Class.Test`; the exit code is 1 when one fails. Every test runs, also after a failure.
-  See [sample/calc](../sample/calc).
+  See [sample/calc](../sample/calc). xUnit's `[Fact]` and `Assert.Equal/True/False` are read the same way, so an
+  ordinary xUnit project runs under `dotnet test` and Visual Studio's Test Explorer, and natively under
+  `sangre test`; the test methods must be `static`. See [sample/checks](../sample/checks).
 - A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
   The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later
   restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).

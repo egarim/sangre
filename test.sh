@@ -61,6 +61,9 @@ dotnet run sample/More.cs > out/more/dotnet.txt
 ./out/more/more > out/more/native.txt
 diff out/more/dotnet.txt out/more/native.txt && echo "same output ($(wc -l < out/more/native.txt | tr -d ' ') lines)"
 
+echo "== tests: sample/checks is an xUnit project; the same [Fact] methods run natively"
+./sangre.sh test sample/checks
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt
