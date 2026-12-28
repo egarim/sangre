@@ -86,6 +86,7 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Tabs(labels, selected, msg)` | A strip of tabs; a click sends `msg` carrying the tab's number |
 | `v.Code(text)` | A line in a fixed-width font |
 | `v.Editor(lines, msg)` | A `List<string>` you can type in, one line each; see below |
+| `v.Property(name, value, typed, entered)` | A property grid row whose value can be typed over; Enter sends `entered` |
 | `v.Editor(lines, msg, mark, tone, top)` | The same, with line `mark` tinted (`-1` for none) and drawing started at line `top`, for a jump to an error or a search hit |
 | `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
 | `v.Scroll(height, s => { ... })` | Content that scrolls, in a fixed height |

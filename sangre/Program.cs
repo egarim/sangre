@@ -200,6 +200,7 @@ class Translator(Models model, string pkg)
         ["File.AppendAllText"] = "sangre_append_text({0}, {1})?",
         ["File.Exists"] = "std.sys.Fs.exists({0})?",
         ["File.Delete"] = "std.sys.Fs.remove({0})?",
+        ["File.Move"] = "std.sys.Fs.rename({0}, {1})?",
         ["Directory.GetFiles"] = "sangre_list_files({0})?",
         ["Shell.Run"] = "sangre_run({0}, {1})?",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
@@ -1122,7 +1123,13 @@ class Translator(Models model, string pkg)
                 Line($"let {propSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(12.0, 4.0), hover_bg: .Some({C("222227")}) }})");
                 Line($"{v}.row({key}, ui.Box {{ gap: 8.0, style: {propSt} }}) {{ mut {propV} =>");
                 Line($"    {propV}.col(\"n\", ui.Box {{ w: .Fixed {{ pt: 96.0 }} }}) {{ mut n => n.text(\"t\", {Str(a[0])}, n.style(ui.Style {{ color: .Some({C("8d8d98")}), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }})) }}");
-                Line($"    {propV}.text(\"v\", {Str(a[1])}, {propV}.style(ui.Style {{ color: .Some({C("e4e4ea")}), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }}))");
+                // Property(name, value, typed, entered): the value can be typed over; Enter sends `entered`.
+                if (a.Count > 2)
+                {
+                    Line($"    {propV}.field(\"v\", \" \", {Str(a[1])}, ui.FieldSpec {{ h: .Fixed {{ pt: 20.0 }}, font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)) }}, |move typed| {Msg(a[2], ", text: typed")})");
+                    Line($"    {propV}.on_key(.Enter, ui.Mods {{}}, {Msg(a[3], "")})");
+                }
+                else Line($"    {propV}.text(\"v\", {Str(a[1])}, {propV}.style(ui.Style {{ color: .Some({C("e4e4ea")}), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }}))");
                 Line("}");
                 break;
             case "Dock":

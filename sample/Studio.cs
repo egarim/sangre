@@ -74,16 +74,20 @@ class State
     public string Running = "";                // the window program Start left running
     public List<string> Output = new List<string>();
     public List<Problem> Problems = new List<Problem>();
+    public List<Problem> Tests = new List<Problem>();   // Test Explorer: Text is the test; File and Line are set when it failed
+    public int TestsPassed;
     public int Bottom;                         // 0 = Error List, 1 = Output
     public int Created;
     public int Menu = -1;                      // the open menu: a place in the menu bar, or -1
     public int Dialog;                         // 0 = none, 1 = New Project
     public int Template;                       // 0 = Console App, 1 = Window App, 2 = Class Library
     public string NewName = "MyApp";
+    public string Rename = "";                 // what is being typed over (Name) in Properties...
+    public string RenameFor = "";              // ...and the file it is for
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Dialog, Template, NewName, Create, Refresh }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Rename, RenameDone, Delete, TestRow, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -157,8 +161,10 @@ static class Studio
         dock.Bar(tools =>
         {
             tools.Tool("＋ Project", Msg.Dialog, 1);
-            tools.Tool("⊟ Collapse", Msg.Collapse);
-            tools.Tool("↻ Refresh", Msg.Refresh);
+            tools.Tool("＋ Item", Msg.New);
+            if (s.Active >= 0) tools.Tool("✕", Msg.Dialog, 2);
+            tools.Tool("⊟", Msg.Collapse);
+            tools.Tool("↻", Msg.Refresh);
         });
         dock.Field("Search Solution Explorer", s.Filter, Msg.Filter);
         dock.Scroll(tree =>
@@ -201,11 +207,11 @@ static class Studio
         dock.Property("Build Action", Language(doc.Path) == "C#" ? "Sangre → Blood" : "None");
         dock.Property("Language", Language(doc.Path));
         dock.Category("▾ Misc");
-        dock.Property("(Name)", Path.GetFileName(doc.Path));
+        dock.Property("(Name)", s.RenameFor == doc.Path ? s.Rename : Path.GetFileName(doc.Path), Msg.Rename, Msg.RenameDone);
         dock.Property("Full Path", doc.Path);
         dock.Property("Lines", $"{doc.Lines.Count}");
         dock.Property("Modified", doc.Modified ? "Yes" : "No");
-        dock.Muted(" ");
+        dock.Muted("   Enter in (Name) renames the file.");
     }
 
     static void Documents(State s, View main)
@@ -251,6 +257,7 @@ static class Studio
             tabs.Tab($"Error List ({s.Problems.Count})", s.Bottom == 0, Msg.Bottom, 0);
             tabs.Tab("Output", s.Bottom == 1, Msg.Bottom, 1);
             tabs.Tab($"Find Results ({s.Found.Count})", s.Bottom == 2, Msg.Bottom, 2);
+            tabs.Tab($"Test Explorer ({s.TestsPassed}/{s.Tests.Count})", s.Bottom == 3, Msg.Bottom, 3);
         });
         if (s.Bottom == 0)
         {
@@ -268,6 +275,18 @@ static class Studio
             {
                 for (int i = 0; i < s.Found.Count; i++)
                     rows.Cells(new[] { "→", s.Found[i].Text, s.Found[i].File, s.Found[i].Line }, new[] { 14, 520, 220 }, Msg.Found, i);
+            });
+        }
+        else if (s.Bottom == 3)
+        {
+            main.Scroll(154, rows =>
+            {
+                if (s.Tests.Count == 0) rows.Muted("   No tests have run. Test > Run All Tests runs every [Test] method of the project in front.");
+                for (int i = 0; i < s.Tests.Count; i++)
+                {
+                    if (s.Tests[i].Line == "") rows.Item(Tone.Ok, "✔", s.Tests[i].Text, false, Msg.TestRow, i, 0);
+                    else rows.Item(Tone.Danger, "✖", s.Tests[i].Text, false, Msg.TestRow, i, 0);
+                }
             });
         }
         else main.Scroll(154, o => { foreach (var line in s.Output) o.Code("   " + line); });
@@ -339,6 +358,17 @@ static class Studio
                 buttons.Space();
                 buttons.Button("Cancel", Msg.Dialog, 0, Kind.Ghost);
                 buttons.Button("Create", Msg.Create);
+            });
+        });
+        v.Popup(s.Dialog == 2 && s.Active >= 0, 420, 220, 440, Msg.Dialog, 0, d =>
+        {
+            d.Header("Sangre Studio");
+            d.Muted($"   '{Path.GetFileName(s.Docs[s.Active].Path)}' will be deleted permanently.");
+            d.Bar(buttons =>
+            {
+                buttons.Space();
+                buttons.Button("Cancel", Msg.Dialog, 0, Kind.Ghost);
+                buttons.Button("Delete", Msg.Delete);
             });
         });
     }
@@ -496,6 +526,38 @@ static class Studio
         s.Status = "Ready";
     }
 
+    // Enter in (Name) of the Property Grid: the file in front gets the name that was typed.
+    static void RenameFile(State s)
+    {
+        var from = s.Docs[s.Active].Path;
+        if (s.RenameFor != from || s.Rename == "" || s.Rename.IndexOf("/") >= 0) return;
+        var to = from.IndexOf("/") < 0 ? s.Rename : $"{Folder(from)}/{s.Rename}";
+        if (to == from) return;
+        if (File.Exists(to)) { s.Status = $"{to} is there already"; return; }
+        if (s.Docs[s.Active].Modified) Save(s, s.Active);
+        File.Move(from, to);
+        s.Docs[s.Active].Path = to;
+        foreach (var node in s.Nodes)
+            if (node.Path == from) { node.Path = to; node.Name = s.Rename; }
+        s.RenameFor = "";
+        s.Status = $"Renamed {from} to {to}";
+    }
+
+    // Delete in the Solution Explorer, after the question: the file in front goes, with its tab and its row.
+    static void DeleteFile(State s)
+    {
+        var path = s.Docs[s.Active].Path;
+        File.Delete(path);
+        s.Docs.RemoveAt(s.Active);
+        for (int i = s.Nodes.Count - 1; i >= 0; i--)
+            if (s.Nodes[i].Path == path) s.Nodes.RemoveAt(i);
+        s.Active = s.Docs.Count - 1;
+        s.Mark = -1;
+        s.Top = 0;
+        s.Dialog = 0;
+        s.Status = $"Deleted {path}";
+    }
+
     // "file(12): message" and "file(12,5): error CS1002: message" become rows of the Error List.
     static void ReadProblems(State s)
     {
@@ -540,10 +602,31 @@ static class Studio
         foreach (var line in printed.Split('\n'))
             if (line != "") s.Output.Add(line);
         ReadProblems(s);
+        ReadTests(s);
         var passed = printed.Contains("tests passed");
-        s.Bottom = passed ? 1 : s.Problems.Count > 0 ? 0 : 1;
+        s.Bottom = s.Tests.Count > 0 ? 3 : s.Problems.Count > 0 ? 0 : 1;
         s.ShowBlood = false;
-        s.Status = passed ? "All tests passed" : "Tests failed";
+        s.Status = !passed ? "Tests did not build" : s.TestsPassed == s.Tests.Count ? "All tests passed" : $"{s.Tests.Count - s.TestsPassed} of {s.Tests.Count} tests failed";
+    }
+
+    // "  ok  Calc.Adds" and "  FAILED  file(16): expected 11, got 10  in Calc.Adds" become rows of the Test Explorer.
+    static void ReadTests(State s)
+    {
+        s.Tests.Clear();
+        s.TestsPassed = 0;
+        foreach (var line in s.Output)
+        {
+            if (line.StartsWith("  ok  "))
+            {
+                s.Tests.Add(new Problem("", "", line.Substring(6)));
+                s.TestsPassed++;
+            }
+            var open = line.IndexOf("(");
+            var close = line.IndexOf("): ");
+            var name = line.IndexOf("  in ");
+            if (!line.StartsWith("  FAILED  ") || open < 0 || close < open || name < close) continue;
+            s.Tests.Add(new Problem(line.Substring(10, open - 10), line.Substring(open + 1, close - open - 1), line.Substring(name + 5) + "     " + line.Substring(close + 3, name - close - 3)));
+        }
     }
 
     static void Build(State s)
@@ -648,6 +731,14 @@ static class Studio
             foreach (var node in s.Nodes) node.Open = false;
         }
         else if (msg == Msg.Dialog) s.Dialog = value.Number;
+        else if (msg == Msg.Rename && s.Active >= 0)
+        {
+            s.Rename = value.Text;
+            s.RenameFor = s.Docs[s.Active].Path;
+        }
+        else if (msg == Msg.RenameDone && s.Active >= 0) RenameFile(s);
+        else if (msg == Msg.Delete && s.Active >= 0) DeleteFile(s);
+        else if (msg == Msg.TestRow && s.Tests[value.Number].Line != "") Go(s, s.Tests[value.Number].File, s.Tests[value.Number].Line, true);
         else if (msg == Msg.Template) s.Template = value.Number;
         else if (msg == Msg.NewName) s.NewName = value.Text;
         else if (msg == Msg.Refresh) Refresh(s);
@@ -740,7 +831,7 @@ static class Studio
         {
             var parts = step.Split('=');
             var text = parts.Length > 1 ? parts[1] : "";
-            var worded = parts[0] == "name" || parts[0] == "filter" || parts[0] == "find" || parts[0] == "replace";
+            var worded = parts[0] == "name" || parts[0] == "rename" || parts[0] == "filter" || parts[0] == "find" || parts[0] == "replace";
             var value = new Value { Number = worded || text == "" ? 0 : int.Parse(text), Text = text };
             if (parts[0] == "node") On(ref s, Msg.Node, value);
             else if (parts[0] == "tab") On(ref s, Msg.Tab, value);
@@ -762,6 +853,11 @@ static class Studio
             else if (parts[0] == "name") On(ref s, Msg.NewName, value);
             else if (parts[0] == "create") On(ref s, Msg.Create, value);
             else if (parts[0] == "stop") On(ref s, Msg.Stop, value);
+            else if (parts[0] == "new") On(ref s, Msg.New, value);
+            else if (parts[0] == "rename") On(ref s, Msg.Rename, value);
+            else if (parts[0] == "renamedone") On(ref s, Msg.RenameDone, value);
+            else if (parts[0] == "delete") On(ref s, Msg.Delete, value);
+            else if (parts[0] == "testrow") On(ref s, Msg.TestRow, value);
             else if (parts[0] == "test") On(ref s, Msg.Test, value);
             else if (parts[0] == "filter") On(ref s, Msg.Filter, value);
         }

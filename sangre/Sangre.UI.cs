@@ -34,6 +34,7 @@ namespace Sangre
         public void Cells<TMsg>(string[] texts, int[] widths, TMsg msg, int number) where TMsg : Enum { }   // a row you can click
         public void Header(string text) { }                    // the caption strip of a docked panel
         public void Property(string name, string value) { }    // one row of a property grid
+        public void Property<TMsg>(string name, string value, TMsg typed, TMsg entered) where TMsg : Enum { }   // a row whose value can be typed over; Enter sends `entered`
         public void Status(string text) { }                    // the blue strip at the bottom of the window
         public void Dock(int width, Action<View> body) { }     // a docked side column, square and flush
         public void Pane(Action<View> body) { }                // a flush column that takes the space that is left
