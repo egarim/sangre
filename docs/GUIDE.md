@@ -281,6 +281,16 @@ Only numbers and `bool` can cross between .NET and the library for now.
   safe. The traffic is not encrypted: over the internet put it behind a private network or a proxy with HTTPS.
   One token is the whole sign-in: there are no users or rights yet. A client escapes what it puts in an address:
   `$"{server}/data/customers?where={Http.Escape("team = 'red'")}"`. See `sample/server` and `sample/web`.
+- People who sign in: give `Http.Serve(port, Answer)` a method of four parameters,
+  `(method, url, token, body) => answer`, and it gets the token each request carried ("" for none) and decides
+  itself who may do what; no shared token is asked for. `Secret.Hash(password)` is what to keep in place of a
+  password (PBKDF2, 100,000 rounds, a new salt each time), `Secret.Check(password, kept)` tests one,
+  `Secret.Token()` is 64 letters nobody can guess, and `Secret.Digest(text)` is its SHA-256: keep the digest of a
+  token, hand the token to the person. `Clock.Seconds()` is the time, in seconds since 1970.
+- A file inside JSON: `Files.ToBase64(file)` is the file as text ("" when it cannot be read) and
+  `Files.FromBase64(file, text)` writes it back (false when it cannot). That is how a picture travels.
+- All of it together: `sample/plaza-server` and `sample/plaza` are a small social network, with accounts, posts,
+  pictures, likes and follows. See [PLAZA.md](PLAZA.md).
 - PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
   gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
   texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats

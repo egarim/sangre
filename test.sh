@@ -60,6 +60,31 @@ kill $native_server $net_server
 wait $native_server $net_server 2> /dev/null || true
 trap - EXIT
 
+echo "== secrets: passwords, tokens and files as text, the same natively and on .NET"
+./sangre.sh build sample/secrets
+./out/secrets/secrets > out/secrets/native.txt
+dotnet run --project sample/secrets > out/secrets/net.txt
+diff out/secrets/native.txt out/secrets/net.txt && echo "same $(wc -l < out/secrets/native.txt | tr -d ' ') lines"
+
+echo "== plaza: a social network. The server answers the same natively and on .NET; the window builds"
+./sangre.sh build sample/plaza-server
+dotnet build sample/plaza-server -v q > /dev/null
+rm -rf out/plaza_server/store-native out/plaza_server/store-net
+SANGRE_STORE=out/plaza_server/store-native PLAZA_PORT=18795 ./out/plaza_server/plaza_server > /dev/null &
+native_server=$!
+SANGRE_STORE=out/plaza_server/store-net PLAZA_PORT=18796 dotnet sample/plaza-server/bin/Debug/net10.0/plaza-server.dll > /dev/null &
+net_server=$!
+trap 'kill $native_server $net_server 2> /dev/null || true' EXIT
+sleep 2
+./sample/plaza-server/check.sh 18795 > out/plaza_server/native.txt
+./sample/plaza-server/check.sh 18796 > out/plaza_server/net.txt
+kill $native_server $net_server
+wait $native_server $net_server 2> /dev/null || true
+trap - EXIT
+diff out/plaza_server/native.txt out/plaza_server/net.txt && echo "same $(wc -l < out/plaza_server/native.txt | tr -d ' ') answers"
+grep -q '"likes":2,"liked":true' out/plaza_server/native.txt || { echo "plaza: the likes are wrong"; exit 1; }
+./sangre.sh build sample/plaza
+
 echo "== program: sample/sql (PostgreSQL with Sql.Query: Blood's pg package natively, Npgsql on .NET), native output vs .NET output"
 ./sangre.sh build sample/sql
 if command -v initdb > /dev/null && command -v pg_ctl > /dev/null; then
@@ -198,6 +223,9 @@ echo "== window: sample/Form.cs builds (a data form and a grid: dropdown, radio,
 
 echo "== window: sample/Schema.cs builds (a form drawn from a JSON Schema)"
 ./sangre.sh build sample/Schema.cs
+
+echo "== window: sample/Pictures.cs builds (pictures, avatars, a message from a timer)"
+./sangre.sh build sample/Pictures.cs
 
 echo "== window: sample/Gallery.cs builds (every control; the pictures in docs/CONTROLS.md come from it)"
 ./sangre.sh build sample/Gallery.cs

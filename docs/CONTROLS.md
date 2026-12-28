@@ -188,6 +188,27 @@ Controls drawn in a loop take one more argument, a number, so the message says w
 A date is a `Field` for now: there is no calendar control yet. Sorting and paging are yours to write, as in
 [Form.cs](../sample/Form.cs): the grid draws the rows you give it.
 
+## Pictures and time
+
+| Call | What it draws |
+|---|---|
+| `v.Image("photo.png", 320, 160)` | A PNG, JPEG, GIF or WebP file, at that size. |
+| `v.Avatar("face.png", "AO", 48)` | The picture cut round, or the initials when the file is "" or cannot be read. |
+
+A picture is loaded the first time it is drawn and kept; a file that is not a picture stays empty and is not tried
+again. The path is read from the folder the program runs in.
+
+For a clock, or to ask a server for news, `App.Run` takes two more arguments after the layout: a message and how
+often it is sent, in milliseconds.
+
+```csharp
+App.Run<State, Msg>("Clock", 400, 300, new State(), Draw, On, Layout.Padded, Msg.Tick, 1000);
+```
+
+`Layout.Padded` is the usual margin, `Layout.Edge` reaches the window's edges. See `sample/Pictures.cs`.
+
+![Pictures and avatars](media/pictures.jpg)
+
 ## Making the pictures again
 
 ```bash

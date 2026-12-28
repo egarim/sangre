@@ -97,13 +97,14 @@ for (var i = 0; i < bloodLines.Length; i++)
 }
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), string.Join('\n', bloodLines));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
-var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- serve\n"], StringSplitOptions.None);
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.Served is { } served ? runtime[4].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : ""));
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- serve\n"], StringSplitOptions.None);
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.Served is { } served ? runtime[5].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : ""));
 var UiDeps = "    deps: [\n"
     + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
     + (t.UsesStore ? "        Dep { name: \"kv\", source: .Blood, caps: [.Fs] }\n" : "")
     + (t.UsesSql ? "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" : "")
+    + (t.UsesImages ? "        Dep { name: \"image\", source: .Blood }\n" : "")
     + "    ]\n"
     + (t.UsesHttp || t.UsesSql ? "    grants: [\n"
         + (t.UsesHttp ? "        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
@@ -245,7 +246,7 @@ int New(string kind, string name)
 // Http call goes through a method written into the class that called Http.Local, which asks the handler when the
 // address starts with the prefix and the network otherwise. So a handler is translated like any other method.
 // Nothing here adds a line break, so the line numbers in messages stay those of the file.
-sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
+sealed class LocalHttp(string owner, bool local, bool checks) : CSharpSyntaxRewriter
 {
     static bool IsHttp(InvocationExpressionSyntax inv, out string name)
     {
@@ -270,11 +271,19 @@ sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
             added.Add($" internal static (int, string) SangreAsk(string method, string url, string[] headers, string body) {{ {asks}return Sangre.Http.Ask(method, url, headers, body); }}");
             added.Add($" internal static string SangreSend(string method, string url, string[] headers, string body) {{ {sends}return Sangre.Http.Send(method, url, headers, body); }} ");
         }
-        if (serves.Count > 0) added.Add($" internal static string SangreServed(string method, string url, string body) {{ return {serves[0].ArgumentList.Arguments[1]}(method, url, body); }} ");
+        // A method with four parameters also gets the token the request carried, and decides itself who may do what.
+        var checks = false;
+        if (serves.Count > 0)
+        {
+            var handler = serves[0].ArgumentList.Arguments[1].ToString();
+            var named = handler.Substring(handler.LastIndexOf('.') + 1);
+            checks = handler != "Store.Answer" && trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).Any(d => d.Identifier.Text == named && d.ParameterList.Parameters.Count == 4);
+            added.Add($" internal static string SangreServed(string method, string url, string token, string body) {{ return {handler}(method, url, {(checks ? "token, " : "")}body); }} ");
+        }
         var local = locals.Count > 0;
         return trees.Select(t =>
         {
-            var root = new LocalHttp(owner, local).Visit(t.GetRoot());
+            var root = new LocalHttp(owner, local, checks).Visit(t.GetRoot());
             if (t == home.SyntaxTree)
             {
                 var now = root.DescendantNodes().OfType<ClassDeclarationSyntax>().First(c => c.Identifier.Text == owner);
@@ -294,7 +303,7 @@ sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
         var inv = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         if (!IsHttp(inv, out var n) || n == "Local") return inv;
         var a = inv.ArgumentList.Arguments.Select(x => x.ToString()).ToList();
-        if (n is "Serve" or "ServeAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n == "ServeAll" ? "true" : "false")})").WithTriviaFrom(inv);
+        if (n is "Serve" or "ServeAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n == "ServeAll" ? "true" : "false")}, {(checks ? "true" : "false")})").WithTriviaFrom(inv);
         if (!local) return inv;
         var call = n switch
         {
@@ -609,11 +618,13 @@ class Translator(Models model, string pkg)
             var decl = model.Nodes.OfType<MethodDeclarationSyntax>().FirstOrDefault(d => d.Identifier.Text == "SangreServed");
             if (decl == null || model.GetDeclaredSymbol(decl) is not IMethodSymbol sym) return null;
             if (TakesHeap(sym)) throw new Unsupported(decl, "a method for Http.Serve that uses objects of a class; keep what it needs in files or the store");
-            var call = $"{Fn(sym)}(method, url, body)";
+            var call = $"{Fn(sym)}(method, url, bearer, body)";
             return ("std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed,
                 throws.Contains(sym) || io.Contains(sym) ? $"try {{ {call}? }} catch {{ _ => \"\" }}" : call);
         }
     }
+    public bool UsesImages => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { Name: "Image" or "Avatar", ContainingType: { Name: "View", ContainingNamespace.Name: "Sangre" } });
+    string ImageNeed(IMethodSymbol sym) => UsesImages && sym.Parameters.Any(p => p.Type is { Name: "View", ContainingNamespace.Name: "Sangre" }) ? " needs { SangreImages }" : "";
     public bool UsesSql => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Sql", ContainingNamespace.Name: "Sangre" } });
     public bool UsesStore => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Store", ContainingNamespace.Name: "Sangre" } });
     public bool UsesHttp => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Http", ContainingNamespace.Name: "Sangre" } });
@@ -666,7 +677,9 @@ class Translator(Models model, string pkg)
         ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})", ["Store.Answer"] = "sangre_store({0}, {1}, {2})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
-        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2})",
+        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3})",
+        ["Secret.Hash"] = "sangre_secret_hash({0})", ["Secret.Check"] = "sangre_secret_check({0}, {1})", ["Secret.Token"] = "sangre_random_hex(32)", ["Secret.Digest"] = "sangre_secret_digest({0})",
+        ["Clock.Seconds"] = "(std.sys.Clock.wall().ns / 1000000000).to_i32()", ["Files.ToBase64"] = "sangre_file_base64({0})", ["Files.FromBase64"] = "sangre_base64_file({0}, {1})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
         ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
         ["Directory.Exists"] = "std.sys.Fs.exists({0})?",
@@ -1046,7 +1059,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http" or "Store" or "Sql", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http" or "Store" or "Sql" or "Secret" or "Files" or "Clock", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
 
     // ---- Lambdas and methods as values (Func, Action, your own delegates).
     // Blood can keep a function in a variable only when it captures nothing. So, as the C# compiler does, each
@@ -1768,7 +1781,7 @@ class Translator(Models model, string pkg)
             if (!sym.IsStatic) name = $"{owner}.{Fn(sym, name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {TyDecl(sym.ReturnType, m)}";
             returnsOpt = !sym.ReturnsVoid && ctor == null && IsNullableType(sym.ReturnType);
-            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
+            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : ImageNeed(sym)) + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             if (exported && Heapy(sym)) NewHeap();
@@ -1875,10 +1888,10 @@ class Translator(Models model, string pkg)
         if (heaped) Blood.AppendLine().AppendLine($"pub struct SangreApp {{\n    heap: SangreHeap = SangreHeap {{}}\n    state: {Ty(stateType, m)} = {Zero(stateType, m)}\n}}");
         var handle = $"{Id(update.Identifier.Text)}({HeapOf(handler)}{(IsShared(stateType) ? "" : "mut ")}{st}, msg.kind{(handler.Parameters.Length == 3 ? ", msg" : "")})";
         Blood.AppendLine();
-        Line($"priv fn sangre_draw({stPar}, mut v: ui.View<{msg}>) {{");
+        Line($"priv fn sangre_draw({stPar}, mut v: ui.View<{msg}>){(UsesImages ? " needs { SangreImages }" : "")} {{");
         // Layout.Edge: content reaches the window's edges, as a tool with docked panels wants.
         if (io.Contains(model.GetSymbolInfo(a[4]).Symbol!)) throw new Unsupported(a[4], "a drawing method that reads files, folders or the environment; do that in the update method and keep the result in the state");
-        var edge = a.Count > 6;
+        var edge = a.Count > 6 && a[6].ToString().EndsWith("Edge");
         Line($"    let root = v.style(ui.Style {{ pad: ui.Insets.all({(edge ? "0.0" : "24.0")}){(edge ? ", bg: .Some(ui.Color.from_rgb(0x161618u32, 1.0))" : "")} }})");
         Line($"    v.col(\"root\", ui.Box {{ h: .Fill, gap: {(edge ? "0.0" : "12.0")}, style: root }}) {{ mut v =>");
         var drawn = model.GetSymbolInfo(a[4]).Symbol!;
@@ -1913,14 +1926,78 @@ class Translator(Models model, string pkg)
         }
         Line("}");
         Blood.AppendLine();
+        // The window's loop: Blood's ui.app.run, with two things added. A message sent every so often (the last two
+        // arguments of App.Run), and pictures loaded before a frame is drawn.
+        var hostRow = "std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed;
+        var windowState = heaped ? "SangreApp" : Ty(stateType, m);
+        Blood.AppendLine();
+        Line($"priv fn sangre_window(title: str, w: f32, h: f32, move state: {windowState}) -> u8 needs {{ ui.WindowHost{(io.Count > 0 || UsesImages ? ", " + hostRow : "")}{(UsesImages ? ", SangreImages" : "")} }} {{");
+        Line($"    let r = ui.app.Runner.open<ui.app.Main, {msg}>()");
+        Line("    defer r.close()");
+        Line("    let s = move state");
+        Line("    let opened = false");
+        Line("    let clean = true");
+        Line("    defer { if !clean { r.abort_turn() } }");
+        Line("    while !r.should_exit() {");
+        Line("        clean = false");
+        Line("        r.sh.clear()");
+        Line("        r.sh.window(ui.app.MAIN, title, w, h)");
+        if (a.Count > 8) { Line($"        let sangre_every: i32 = {Expr(a[8])}"); Line($"        r.sh.every(\"sangre\", std.time.millis(sangre_every.to_i64()), {Msg(a[7])})"); }
+        Line("        r.reconcile_windows()");
+        Line("        if !opened {");
+        Line("            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }");
+        Line("            opened = true");
+        Line("        }");
+        Line("        let pump = r.begin_pre_shell()");
+        Line("        loop {");
+        Line("            match move pump {");
+        Line("                .Done => {");
+        Line("                    if r.is_post_route() { break }");
+        Line("                    if r.check_quit_after_step() { clean = true; return 0u8 }");
+        Line("                    let qp = r.maybe_queue_quit()");
+        Line("                    if !(qp is .Done) {");
+        Line("                        pump = move qp");
+        Line("                        continue");
+        Line("                    }");
+        Line("                    r.reconcile_wakes()");
+        Line("                    r.begin_post_route()");
+        Line("                    pump = r.poll_and_begin_route()");
+        Line("                }");
+        Line("                .Draw { slot } => {");
+        Line("                    let again = false");
+        Line("                    let leased = r.take_slot(slot)");
+        Line("                    if move leased is .Some(lw) {");
+        Line("                        defer r.restore_slot(slot, move lw)");
+        if (UsesImages) Line("                        let _ = sangre_images_load(mut lw.sh)");
+        Line("                        sangre_draw(s, mut lw.session.scene.draft)");
+        if (UsesImages) Line("                        again = SangreImages.waiting().len() > 0");
+        Line("                    }");
+        Line("                    if again { r.invalidate_all() }");
+        Line("                    pump = r.after_draw()");
+        Line("                }");
+        Line("                .On { slot, msg } => {");
+        Line("                    let sink = r.begin_on_any(slot)");
+        Line("                    sangre_on(mut s, move msg, mut sink)");
+        Line("                    pump = r.end_on_any(slot, move sink)");
+        Line("                }");
+        Line("                .ShellChange { .. } => {");
+        Line("                    pump = .Done");
+        Line("                }");
+        Line("            }");
+        Line("        }");
+        Line("        clean = true");
+        Line("    }");
+        Line("    return 0u8");
+        Line("}");
+        Blood.AppendLine();
         Line($"pub fn main() -> u8{FailsRow(io.Count > 0, throws.Count > 0)} {{");
-        Line(io.Count > 0 ? "    provide { ui.WindowHost, std.sys.Host } {" : "    provide { ui.WindowHost } {");
+        Line(io.Count > 0 || UsesImages ? $"    provide {{ ui.WindowHost, std.sys.Host{(UsesImages ? ", SangreImages.Live" : "")} }} {{" : "    provide { ui.WindowHost } {");
         if (UsesStore) { Line("    let sangre_folder: str = sangre_store_folder()"); Line("    let sangre_opened = sangre_store_open(sangre_folder)"); Line("    provide { SangreDb.Live(move sangre_opened, sangre_folder) } {"); }
         if (heaped)
         {
             depth += 2; NewHeap(); Line($"let sangre_state: {Ty(stateType, m)} = {Expr(a[3])}"); depth -= 2;
         }
-        Line($"        ui.app.run({Str(a[0])}, {Size(a[1])}, {Size(a[2])}, {(heaped ? "SangreApp { heap: sangre_heap, state: sangre_state }" : Expr(a[3]))}, sangre_draw, sangre_on)");
+        Line($"        sangre_window({Str(a[0])}, {Size(a[1])}, {Size(a[2])}, {(heaped ? "SangreApp { heap: sangre_heap, state: sangre_state }" : Expr(a[3]))})");
         if (UsesStore) Line("    }");
         Line("    }");
         Line("}");
@@ -1974,6 +2051,8 @@ class Translator(Models model, string pkg)
             case "Badge": Line($"ui.kit.badge(mut {v}, {key}, {Str(a[0])}, .{Member(a[1])}, .Dark)"); break;
             case "Progress": Line($"ui.kit.progress_bar(mut {v}, {key}, {Atom(Expr(a[0]))}.to_f32(), {Pt(a[1])}, .Dark)"); break;
             case "Divider": Line($"ui.kit.divider_h(mut {v}, {key}, .Dark)"); break;
+            case "Image": Line($"{v}.image({key}, ui.Size {{ w: {Pt(a[1])}, h: {Pt(a[2])} }}, SangreImages.id({Expr(a[0])}))"); break;
+            case "Avatar": Line($"sangre_avatar(mut {v}, {key}, {Expr(a[0])}, {Expr(a[1])}, {Pt(a[2])})"); break;
             case "Space": Line($"{v}.space()"); break;
             case "Button":
                 Line($"ui.kit.button(mut {v}, {key}, {Str(a[0])}, ui.kit.ButtonStyle {{ kind: .{Kind(IsInt(2) ? 3 : 2)} }}, .Dark, {Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")})");
