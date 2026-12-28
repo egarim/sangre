@@ -112,6 +112,12 @@ dotnet run sample/Lambdas.cs > out/lambdas/dotnet.txt
 ./out/lambdas/lambdas > out/lambdas/native.txt
 diff out/lambdas/dotnet.txt out/lambdas/native.txt && echo "same output ($(wc -l < out/lambdas/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/GenericFamilies.cs (generic classes with base classes and interfaces), native output vs .NET output"
+./sangre.sh build sample/GenericFamilies.cs
+dotnet run sample/GenericFamilies.cs > out/genericfamilies/dotnet.txt
+./out/genericfamilies/genericfamilies > out/genericfamilies/native.txt
+diff out/genericfamilies/dotnet.txt out/genericfamilies/native.txt && echo "same output ($(wc -l < out/genericfamilies/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

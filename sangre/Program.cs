@@ -261,6 +261,13 @@ class Models(CSharpCompilation comp, List<SyntaxTree> trees)
 }
 
 // Box<int>.Get and Box<T>.Get are the same method to the analysis.
+// Looks a type up as it is in the generic class being written: ListStack<T> is ListStack<int> while T is int.
+sealed class AsReal(Func<ITypeSymbol?, ITypeSymbol?> real) : IEqualityComparer<ISymbol>
+{
+    public bool Equals(ISymbol? a, ISymbol? b) => SymbolEqualityComparer.Default.Equals(a is ITypeSymbol x ? real(x) : a, b is ITypeSymbol y ? real(y) : b);
+    public int GetHashCode(ISymbol s) => SymbolEqualityComparer.Default.GetHashCode(s is ITypeSymbol t ? real(t) : s);
+}
+
 sealed class ByDefinition : IEqualityComparer<ISymbol>
 {
     public static readonly ByDefinition It = new();
@@ -410,8 +417,10 @@ class Translator(Models model, string pkg)
     bool SetArgs(INamedTypeSymbol inst)
     {
         typeArgs.Clear();
-        for (var i = 0; i < inst.TypeArguments.Length; i++)
-            if (inst.TypeArguments[i] is not ITypeParameterSymbol) typeArgs[inst.OriginalDefinition.TypeParameters[i]] = inst.TypeArguments[i];
+        // the class itself, and the generic classes it builds on: their T is known as well
+        for (INamedTypeSymbol? t = inst; t != null; t = t.BaseType)
+            for (var i = 0; i < t.TypeArguments.Length; i++)
+                if (t.TypeArguments[i] is not ITypeParameterSymbol) typeArgs[t.OriginalDefinition.TypeParameters[i]] = t.TypeArguments[i];
         return true;
     }
     IEnumerable<INamedTypeSymbol> Insts(INamedTypeSymbol type) => type.IsGenericType ? instances.Where(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, type)).ToList() : [type];
@@ -424,8 +433,13 @@ class Translator(Models model, string pkg)
             if (t is IArrayTypeSymbol a) Collect(a.ElementType);
             if (t is not INamedTypeSymbol { IsGenericType: true } n || Open(n)) return;
             foreach (var arg in n.TypeArguments) Collect(arg);
-            if (Mine(n) && n.TypeKind is TypeKind.Class or TypeKind.Struct && !instances.Contains(n, SymbolEqualityComparer.Default)) instances.Add((INamedTypeSymbol)n.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+            if (!Mine(n) || n.TypeKind is not (TypeKind.Class or TypeKind.Struct or TypeKind.Interface) || instances.Contains(n, SymbolEqualityComparer.Default)) return;
+            instances.Add((INamedTypeSymbol)n.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+            Collect(n.BaseType);
+            foreach (var asked in n.Interfaces) Collect(asked);
         }
+        foreach (var td in all.OfType<TypeDeclarationSyntax>())
+            if (model.GetDeclaredSymbol(td) is { IsGenericType: false } plain) { Collect(plain.BaseType); foreach (var asked in plain.Interfaces) Collect(asked); }
         // Generic methods the same way: Largest<int> and Largest<string> are two Blood functions.
         void Look(IEnumerable<SyntaxNode> nodes)
         {
@@ -479,12 +493,15 @@ class Translator(Models model, string pkg)
             changed = false;
             foreach (var use in methodInstances.ToList())
             {
-                if (slots.FirstOrDefault(x => x.Contains(use.OriginalDefinition, SymbolEqualityComparer.Default)) is not { } slot) continue;
+                foreach (var slot in slots.Where(x => x.Contains(use, ByDefinition.It)))
                 foreach (var m in slot.Where(m => m.TypeParameters.Length == use.TypeArguments.Length))
                 {
-                    var same = m.Construct(use.TypeArguments.ToArray());
-                    if (methodInstances.Contains(same, SymbolEqualityComparer.Default)) continue;
-                    methodInstances.Add(same); methodOwners.Add([null]); walks.Add((null, same));
+                    var same = m.OriginalDefinition.Construct(use.TypeArguments.ToArray());
+                    var owner = m.ContainingType.IsGenericType ? m.ContainingType : null;
+                    var known = methodInstances.FindIndex(x => SymbolEqualityComparer.Default.Equals(x, same));
+                    if (known >= 0 && methodOwners[known].Contains(owner, SymbolEqualityComparer.Default)) continue;
+                    if (known < 0) { methodInstances.Add(same); methodOwners.Add([]); known = methodInstances.Count - 1; }
+                    methodOwners[known].Add(owner); walks.Add((owner, same));
                     changed = true;
                 }
             }
@@ -603,8 +620,17 @@ class Translator(Models model, string pkg)
     IEnumerable<(string Name, ITypeSymbol Type, ExpressionSyntax? Init)> Data(INamedTypeSymbol t)
     {
         foreach (var m in t.GetMembers().Where(m => !m.IsImplicitlyDeclared && IsData(m)))
-            if (m is IFieldSymbol f) yield return (f.Name, f.Type, (f.DeclaringSyntaxReferences[0].GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.Value);
-            else yield return (m.Name, ((IPropertySymbol)m).Type, (m.DeclaringSyntaxReferences[0].GetSyntax() as PropertyDeclarationSyntax)?.Initializer?.Value);
+            if (m is IFieldSymbol f) yield return (Field(f), f.Type, (f.DeclaringSyntaxReferences[0].GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.Value);
+            else yield return (Field(m), ((IPropertySymbol)m).Type, (m.DeclaringSyntaxReferences[0].GetSyntax() as PropertyDeclarationSyntax)?.Initializer?.Value);
+    }
+    // The name of a field in Blood. All classes of a family are one struct there, so when two of them have a field
+    // of the same name with different types (Tagged<int>.Tag and Tagged<string>.Tag), each type gets its own: Tag_i32, Tag_str.
+    readonly HashSet<(string Family, string Name)> clashes = [];
+    string Field(ISymbol f)
+    {
+        if (clashes.Count == 0 || !family.TryGetValue(f.ContainingType, out var fam) || !clashes.Contains((fam, f.Name))) return f.Name;
+        var type = Real(f is IFieldSymbol field ? field.Type : ((IPropertySymbol)f).Type)!;
+        return $"{f.Name}_{Mangle(TyDecl(type, f.DeclaringSyntaxReferences[0].GetSyntax()))}";
     }
 
     // The variable, or the object itself, that an expression such as a.b[i].c hangs on.
@@ -1223,13 +1249,16 @@ class Translator(Models model, string pkg)
         foreach (var td in all.OfType<TypeDeclarationSyntax>())
         {
             var type = model.GetDeclaredSymbol(td)!;
-            if (family.TryGetValue(type, out var fam)) { if (familiesDone.Add(fam)) FamilyStruct(fam); continue; }
+            if (!type.IsGenericType && family.TryGetValue(type, out var fam)) { if (familiesDone.Add(fam)) FamilyStruct(fam); continue; }
+            foreach (var inst in type.IsGenericType ? Insts(type) : [])
+                if (family.TryGetValue(inst, out var shared) && familiesDone.Add(shared)) { typeArgs.Clear(); FamilyStruct(shared); }
             if (td is not (StructDeclarationSyntax or ClassDeclarationSyntax) || type.IsStatic || IsException(type)) continue;
             if (td is StructDeclarationSyntax && td.Members.Any(x => x is not FieldDeclarationSyntax)) throw new Unsupported(td, "struct members other than fields");
-            if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } || type.Interfaces.Length > 0) throw new Unsupported(td, "a base class or interface that is not in these files");
+            if (type.Interfaces.Append(type.BaseType).Any(up => up is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } && !(type.IsGenericType && Mine(up)))) throw new Unsupported(td, "a base class or interface that is not in these files");
             foreach (var inst in Insts(type))
             {
             SetArgs(inst);
+            if (family.ContainsKey(inst)) continue; // its fields are in the family's struct
             if (!IsShared(inst) && Inside(type, type)) throw Share(td, inst, $"'{type.Name}' holding a '{type.Name}' directly (put it in a List)");
             var data = Data(type).ToList();
             var copy = td is StructDeclarationSyntax && data.All(f => f.Type.IsValueType && f.Type.SpecialType != SpecialType.None || f.Type.TypeKind == TypeKind.Enum);
@@ -1282,7 +1311,7 @@ class Translator(Models model, string pkg)
                     case MethodDeclarationSyntax { Body: null, ExpressionBody: null }:
                         break; // abstract: the classes below say what it does
                     case MethodDeclarationSyntax m:
-                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{(family.ContainsKey(type) ? type.Name : TypeName(type))}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
+                        if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{OwnName(type)}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
                         if (sym is IMethodSymbol { IsGenericMethod: true } generic)
                         {
                             for (var u = 0; u < methodInstances.Count; u++)
@@ -1350,23 +1379,34 @@ class Translator(Models model, string pkg)
     // joined by a base class or an interface (a family) is ONE Blood struct: all their fields, and `sangre_type`
     // saying which class the object is. A virtual or interface call goes to a generated function that looks at it.
     // ponytail: an object carries the fields of its whole family; split the struct when that costs too much.
-    readonly Dictionary<ISymbol, string> family = new(SymbolEqualityComparer.Default);
-    readonly Dictionary<ISymbol, int> tags = new(SymbolEqualityComparer.Default);
+    // Keyed by closed types (Shape, ListStack<int>); a lookup with ListStack<T> finds the one being written.
+    Dictionary<ISymbol, string>? familyMap;
+    Dictionary<ISymbol, int>? tagMap;
+    Dictionary<ISymbol, string> family => familyMap ??= new(new AsReal(Real));
+    Dictionary<ISymbol, int> tags => tagMap ??= new(new AsReal(Real));
     readonly List<List<IMethodSymbol>> slots = [];     // methods that answer the same virtual or interface call
     readonly List<INamedTypeSymbol> familyTypes = [];
     readonly HashSet<string> familiesDone = [];
 
-    string TypeName(ITypeSymbol t)
+    string TypeName(ITypeSymbol t) => family.TryGetValue(t, out var f) ? f : OwnName(t);
+    // The class's own name, also inside a family: Circle, ListStack_i32.
+    string OwnName(ITypeSymbol t)
     {
-        if (family.TryGetValue(t, out var f)) return f;
         if (Real(t) is not INamedTypeSymbol { IsGenericType: true } g || !Mine(g)) return t.Name;
         var at = g.DeclaringSyntaxReferences[0].GetSyntax();
         return g.Name + "_" + string.Join("_", g.TypeArguments.Select(a => new string(Ty(a, at).Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray()).Trim('_')));
     }
-    string Fn(ISymbol member, string? name = null) => family.ContainsKey(member.ContainingType) ? $"{member.ContainingType.Name}_{name ?? member.Name}" : Id(name ?? member.Name);
+    string Fn(ISymbol member, string? name = null) => family.ContainsKey(member.ContainingType) ? $"{OwnName(member.ContainingType)}_{name ?? member.Name}" : Id(name ?? member.Name);
     bool IsDispatched(IMethodSymbol m) => !m.IsStatic && family.ContainsKey(m.ContainingType) && (m.IsVirtual || m.IsAbstract || m.IsOverride || m.ContainingType.TypeKind == TypeKind.Interface);
-    IMethodSymbol SlotRoot(IMethodSymbol m) { m = m.OriginalDefinition; while (m.OverriddenMethod is { } over && Mine(over)) m = over.OriginalDefinition; return m; }
-    string Dispatcher(IMethodSymbol m) => $"{SlotRoot(m).ContainingType.Name}_{SlotRoot(m).Name}_any";
+    // The method as its class has it once T is known: ListStack<T>.Push inside ListStack<int> is ListStack<int>.Push.
+    IMethodSymbol Closed(IMethodSymbol m)
+    {
+        m = m.ConstructedFrom;
+        return Open(m.ContainingType) && Real(m.ContainingType) is INamedTypeSymbol real && !Open(real)
+            ? real.GetMembers(m.Name).OfType<IMethodSymbol>().First(x => SymbolEqualityComparer.Default.Equals(x.OriginalDefinition, m.OriginalDefinition)) : m;
+    }
+    IMethodSymbol SlotRoot(IMethodSymbol m) { m = Closed(m); while (m.OverriddenMethod is { } over && Mine(over)) m = over.ConstructedFrom; return m; }
+    string Dispatcher(IMethodSymbol m) => $"{OwnName(SlotRoot(m).ContainingType)}_{SlotRoot(m).Name}_any";
     static bool IsA(ITypeSymbol t, ITypeSymbol wanted) => Derives(t, wanted) || t.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, wanted));
     IEnumerable<INamedTypeSymbol> Concrete(string fam) => familyTypes.Where(t => family[t] == fam && tags.ContainsKey(t));
 
@@ -1393,6 +1433,7 @@ class Translator(Models model, string pkg)
 
     string TagTest(string value, ITypeSymbol wanted)
     {
+        wanted = Real(wanted)!;
         var hits = familyTypes.Where(t => tags.ContainsKey(t) && IsA(t, wanted)).Select(t => $"{value}.sangre_type == {tags[t]}").ToList();
         return hits.Count == 0 ? "false" : hits.Count == 1 ? hits[0] : $"({string.Join(" || ", hits)})";
     }
@@ -1400,7 +1441,9 @@ class Translator(Models model, string pkg)
     void Families(List<SyntaxNode> all)
     {
         var types = all.OfType<TypeDeclarationSyntax>().Where(t => t is ClassDeclarationSyntax or InterfaceDeclarationSyntax)
-            .Select(t => model.GetDeclaredSymbol(t)!).Where(t => !t.IsStatic && !IsException(t)).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToList();
+            .Select(t => model.GetDeclaredSymbol(t)!).Where(t => !t.IsStatic && !IsException(t) && !t.IsGenericType)
+            .Concat(instances.Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface)) // a generic class joins once for each use: ListStack<int>, ListStack<string>
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToList();
         var parent = types.ToDictionary<INamedTypeSymbol, ISymbol, ISymbol>(t => t, t => t, SymbolEqualityComparer.Default);
         ISymbol Find(ISymbol x) { while (!SymbolEqualityComparer.Default.Equals(parent[x], x)) x = parent[x]; return x; }
         foreach (var t in types)
@@ -1411,14 +1454,17 @@ class Translator(Models model, string pkg)
             var next = 1;
             foreach (var t in group)
             {
-                if (t.IsGenericType) throw new Unsupported(t.DeclaringSyntaxReferences[0].GetSyntax(), "generic classes with a base class or an interface");
-                family[t] = group.First().Name;
+                family[t] = OwnName(group.First());
                 familyTypes.Add(t);
                 if (t.TypeKind == TypeKind.Class && !t.IsAbstract) tags[t] = next++;
                 foreach (var p in t.GetMembers().OfType<IPropertySymbol>().Where(p => p.IsVirtual || p.IsAbstract && t.TypeKind == TypeKind.Class || p.IsOverride))
                     throw new Unsupported(p.DeclaringSyntaxReferences[0].GetSyntax(), "virtual and abstract properties (use a method, or a plain property)");
             }
         }
+        foreach (var group in familyTypes.GroupBy(t => family[t]))
+            foreach (var same in group.SelectMany(t => t.GetMembers().Where(m => !m.IsImplicitlyDeclared && (IsData(m) || m is IPropertySymbol && t.TypeKind == TypeKind.Interface)))
+                .GroupBy(m => m.Name).Where(g => g.Select(m => m is IFieldSymbol f ? f.Type : ((IPropertySymbol)m).Type).Distinct<ITypeSymbol>(SymbolEqualityComparer.IncludeNullability).Count() > 1))
+                clashes.Add((group.Key, same.Key));
         // One slot per virtual call: the root declaration, its overrides, and the interface methods they answer.
         var slotOf = new Dictionary<ISymbol, List<IMethodSymbol>>(SymbolEqualityComparer.Default);
         void Join(IMethodSymbol a, IMethodSymbol b)
@@ -1453,7 +1499,7 @@ class Translator(Models model, string pkg)
         {
             var at = t.DeclaringSyntaxReferences[0].GetSyntax();
             var members = t.TypeKind == TypeKind.Interface
-                ? t.GetMembers().OfType<IPropertySymbol>().Select(p => (p.Name, p.Type))
+                ? t.GetMembers().OfType<IPropertySymbol>().Select(p => (Field(p), p.Type))
                 : Data(t).Select(f => (f.Name, f.Type));
             foreach (var (name, type) in members)
             {
@@ -1474,9 +1520,15 @@ class Translator(Models model, string pkg)
         if (!family.ContainsKey(type)) return TypeName(type) + (set.Count == 0 ? " {}" : $" {{ {string.Join(", ", set.Select(x => $"{x.Key}: {x.Value}"))} }}");
         var all = new Dictionary<string, string> { ["sangre_type"] = tags.TryGetValue(type, out var tag) ? $"{tag}" : "0" };
         var chain = new List<INamedTypeSymbol>();
-        for (var t = type; t != null && Mine(t); t = t.BaseType) chain.Insert(0, t);
+        for (var t = (INamedTypeSymbol)Real(type)!; t != null && Mine(t); t = t.BaseType) chain.Insert(0, t);
+        // the first values are written in the classes' own words: there T is what this object has for it
+        var outside = typeArgs.ToList();
+        foreach (var t in chain)
+            for (var i = 0; i < t.TypeArguments.Length; i++) typeArgs[t.OriginalDefinition.TypeParameters[i]] = t.TypeArguments[i];
         foreach (var t in chain)
             foreach (var f in Data(t).Where(f => f.Init != null)) all[Id(f.Name)] = Stored(f.Init!, IsNullableType(f.Type));
+        typeArgs.Clear();
+        foreach (var (k, v) in outside) typeArgs[k] = v;
         foreach (var x in set) all[x.Key] = x.Value;
         return $"{family[type]} {{ {string.Join(", ", all.Select(x => $"{x.Key}: {x.Value}"))} }}";
     }
@@ -1488,10 +1540,10 @@ class Translator(Models model, string pkg)
         {
             var root = SlotRoot(slot.FirstOrDefault(m => m.ContainingType.TypeKind == TypeKind.Interface) ?? slot[0]);
             foreach (var entry in slot.Where(m => SymbolEqualityComparer.Default.Equals(SlotRoot(m), m)))
-            foreach (var use in entry.IsGenericMethod ? methodInstances.Where(u => SymbolEqualityComparer.Default.Equals(u.OriginalDefinition, entry)).ToList() : [entry])
+            foreach (var use in entry.IsGenericMethod ? methodInstances.Where(u => ByDefinition.It.Equals(u, entry)).ToList() : [entry])
             {
                 var gen = Gen(use); // a generic method: one of these for each use, Pick_i32, Pick_str
-                if (entry.IsGenericMethod) SetMethodArgs(use);
+                if (entry.IsGenericMethod) for (var k = 0; k < use.TypeArguments.Length; k++) typeArgs[entry.TypeParameters[k]] = use.TypeArguments[k];
                 var fam = family[entry.ContainingType];
                 var at = entry.DeclaringSyntaxReferences[0].GetSyntax();
                 var pars = string.Concat(entry.Parameters.Select(p => $", {(Mut(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
@@ -1561,6 +1613,7 @@ class Translator(Models model, string pkg)
     {
         var sym = model.GetDeclaredSymbol(m)!;
         if (IsException(sym.ContainingType)) return;
+        hoisted.Clear(); hoistedOpt.Clear(); // a generic method is written once for each use: nothing is kept from the last time
         var ctor = m as ConstructorDeclarationSyntax;
         var owner = TypeName(sym.ContainingType);
         if (ctor is { Initializer: { } other } && other.ThisOrBaseKeyword.Text != "base") throw new Unsupported(m, "a constructor that calls another constructor of its own class");
@@ -2294,7 +2347,7 @@ class Translator(Models model, string pkg)
                 Line($"let {ix}: u64 = {Index(at.Expression)}");
                 return $"{before}[{ix}]";
             case MemberAccessExpressionSyntax m when IsData(model.GetSymbolInfo(m).Symbol) && Shape(m) != null:
-                return $"{AliasPath(m.Expression)}.{Id(m.Name.Identifier.Text)}";
+                return $"{AliasPath(m.Expression)}.{Id(Field(model.GetSymbolInfo(m).Symbol!))}";
             case var plain when Shape(plain) != null: return Core(plain);
             default: throw Share(e, model.GetTypeInfo(e).Type, $"a second reference to '{e}' (only a plain path such as a.b[i].c can get a second name)");
         }
@@ -2432,7 +2485,7 @@ class Translator(Models model, string pkg)
             case ConditionalAccessExpressionSyntax { WhenNotNull: MemberBindingExpressionSyntax bound } ca:
                 var member = model.GetSymbolInfo(bound).Symbol;
                 var read = member is IPropertySymbol { Name: "Length", ContainingType.SpecialType: SpecialType.System_String } ? "sangre_v.len().to_i32()"
-                    : IsData(member) ? $"sangre_v.{Id(member!.Name)}.clone()"
+                    : IsData(member) ? $"sangre_v.{Id(Field(member!))}.clone()"
                     : throw new Unsupported(u, "`?.` followed by anything but a field or Length");
                 var from = IsOpt(ca.Expression) ? OptOf(ca.Expression) : $".Some({Expr(ca.Expression)})";
                 return $"(match {from} {{ .Some(sangre_v) => {(IsOptSym(member) ? read : $"Option.Some({read})")}, .None => Option<{Ty(Bare(model.GetTypeInfo(bound).Type!), u)}>.None }})";
@@ -3062,7 +3115,7 @@ class Translator(Models model, string pkg)
                 if (structThis && IsShared(thisType) && e.Parent is not MemberAccessExpressionSyntax) throw new Unsupported(e, "`this` handed on from the constructor of a class whose objects are shared (do it after `new`)");
                 return "this";
             case IdentifierNameSyntax id when IsData(model.GetSymbolInfo(id).Symbol): // a field without `this.`
-                return $"{ThisDot}{Id(id.Identifier.Text)}";
+                return $"{ThisDot}{Id(Field(model.GetSymbolInfo(id).Symbol!))}";
             case IdentifierNameSyntax id when IsComputed(model.GetSymbolInfo(id).Symbol):
                 return Member("this", thisType, model.GetSymbolInfo(id).Symbol!, id);
             case MemberAccessExpressionSyntax prop when IsComputed(model.GetSymbolInfo(prop).Symbol):
@@ -3092,7 +3145,7 @@ class Translator(Models model, string pkg)
             case MemberAccessExpressionSyntax carried when IsValue(model.GetTypeInfo(carried.Expression).Type):
                 return $"{Atom(Expr(carried.Expression))}.{carried.Name.Identifier.Text.ToLowerInvariant()}";
             case MemberAccessExpressionSyntax field when model.GetSymbolInfo(field).Symbol is { } fs && IsData(fs):
-                return $"{Obj(field.Expression)}.{Id(fs.Name)}";
+                return $"{Obj(field.Expression)}.{Id(Field(fs))}";
             case BaseObjectCreationExpressionSyntax carriedNew when IsValue(model.GetTypeInfo(carriedNew).Type):
                 return "SangreMsg { " + string.Join(", ", (carriedNew.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
                     ? $"{f.Identifier.Text.ToLowerInvariant()}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"))) + " }";
@@ -3102,13 +3155,13 @@ class Translator(Models model, string pkg)
                 {
                     // new T(args) { A = 1 }: the constructor first, then the fields, as C# does
                     var later = made0.Initializer.Expressions.Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set && IsData(model.GetSymbolInfo(f).Symbol)
-                        ? $"sangre_new.{Id(f.Identifier.Text)} = {Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))}; " : throw new Unsupported(x, "this initializer"));
+                        ? $"sangre_new.{Id(Field(model.GetSymbolInfo(f).Symbol!))} = {Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))}; " : throw new Unsupported(x, "this initializer"));
                     ctorMade = $"{{ let sangre_new: {TypeName(declared.ContainingType)} = {ctorMade}; {string.Concat(later)}sangre_new }}";
                 }
                 return Made(declared.ContainingType, ctorMade);
             case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct or TypeKind.Class } made && Mine(made):
                 var sets = (oc.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
-                    ? (Id(f.Identifier.Text), Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))) : throw new Unsupported(x, "this initializer"));
+                    ? (Id(Field(model.GetSymbolInfo(f).Symbol!)), Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))) : throw new Unsupported(x, "this initializer"));
                 return Made(made, Literal((INamedTypeSymbol)made, sets.ToDictionary(x => x.Item1, x => x.Item2)));
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Length" } len
                 when model.GetTypeInfo(len.Expression).Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_String }:
