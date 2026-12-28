@@ -70,6 +70,12 @@ if command -v lldb >/dev/null; then
   grep -q "stopped at sample/Shapes.cs(83)" out/shapes/debug.txt && grep -q "total = 31" out/shapes/debug.txt && echo "stopped at Shapes.cs(83) with total = 31"
 fi
 
+echo "== program: sample/Generics.cs (generic classes, more Dictionary), native output vs .NET output"
+./sangre.sh build sample/Generics.cs
+dotnet run sample/Generics.cs > out/generics/dotnet.txt
+./out/generics/generics > out/generics/native.txt
+diff out/generics/dotnet.txt out/generics/native.txt && echo "same output ($(wc -l < out/generics/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

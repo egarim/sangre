@@ -82,6 +82,37 @@ priv fn sangre_dict_add<K: std.Eq + std.Hash, V>(mut m: std.OrderedMap<K, V>, mo
     m.insert(k, v)
 }
 
+priv fn sangre_dict_try<K: std.Eq + std.Hash, V: std.Clone>(m: std.OrderedMap<K, V>, k: K, mut found: V) -> bool {
+    if m.get_cloned(k) is .Some(v) {
+        found = v
+        return true
+    }
+    return false
+}
+
+priv fn sangre_dict_or<K: std.Eq + std.Hash, V: std.Clone>(m: std.OrderedMap<K, V>, k: K, move fallback: V) -> V {
+    if m.get_cloned(k) is .Some(v) {
+        return v
+    }
+    return fallback
+}
+
+priv fn sangre_dict_try_add<K: std.Eq + std.Hash, V>(mut m: std.OrderedMap<K, V>, move k: K, move v: V) -> bool {
+    if m.contains(k) {
+        return false
+    }
+    m.insert(k, v)
+    return true
+}
+
+priv fn sangre_dict_of<K: std.Eq + std.Hash + std.Clone, V: std.Clone>(keys: Vec<K>, values: Vec<V>) -> std.OrderedMap<K, V> {
+    let m = std.OrderedMap.new<K, V>()
+    for i in 0..keys.len() {
+        sangre_dict_add(mut m, keys[i].clone(), values[i].clone())
+    }
+    return m
+}
+
 priv fn sangre_dict_remove<K: std.Eq + std.Hash, V>(mut m: std.OrderedMap<K, V>, k: K) -> bool {
     return m.remove(k) is .Some(_)
 }

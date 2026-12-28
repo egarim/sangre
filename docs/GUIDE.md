@@ -162,6 +162,12 @@ Only numbers and `bool` can cross between .NET and the library for now.
   becomes a loop written before the statement that uses it, so it runs where it is written. A query behind `&&`,
   `||`, `??` or `?:`, or in a loop condition, is refused: give its result a name first. A query result of objects
   can be looped over with `foreach` or read (`First(...).Name`), not kept in a list. See [Queries.cs](../sample/Queries.cs).
+- Generic classes of your own: `class Box<T>`, `class Pair<TKey, TValue>`, also one using another (`Stack<T>` giving a
+  `Box<T>`). Each use becomes its own Blood struct with its own methods (`Box<int>` is `Box_i32`). Not there: generic
+  methods, constraints that are used (`where T : IShape`), a generic class with a base class or an interface.
+- `Dictionary`: indexer, `Add`, `Remove`, `Clear`, `ContainsKey`, `ContainsValue`, `Count`, `Keys`, `Values`, `foreach`,
+  and now `TryGetValue(key, out var value)`, `GetValueOrDefault`, `TryAdd` and `new Dictionary<string, int> { ["a"] = 1 }`.
+  See [Generics.cs](../sample/Generics.cs).
 - Switch expressions and patterns: `x switch { < 0 or > 100 => ..., >= 90 => ..., Level.Mid when loud => ..., _ => ... }`
   (the last arm must be `_`), `x is > 5 and < 10`, `x is not 7`, and the same patterns in `case`.
 - `StringBuilder`: `Append`, `AppendLine`, `Clear`, `ToString`, `Length`, as a local, a field or a parameter.
