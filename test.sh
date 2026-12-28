@@ -43,6 +43,12 @@ dotnet run sample/Names.cs > out/names/dotnet.txt
 ./out/names/names > out/names/native.txt
 diff out/names/dotnet.txt out/names/native.txt && echo "same output ($(wc -l < out/names/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Shapes.cs (base classes, virtual methods, interfaces), native output vs .NET output"
+./sangre.sh build sample/Shapes.cs
+dotnet run sample/Shapes.cs > out/shapes/dotnet.txt
+./out/shapes/shapes > out/shapes/native.txt
+diff out/shapes/dotnet.txt out/shapes/native.txt && echo "same output ($(wc -l < out/shapes/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

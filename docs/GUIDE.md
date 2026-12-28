@@ -151,6 +151,11 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
+- Inheritance and interfaces: a base class, `abstract`, `virtual` and `override` methods, `base.Method()`,
+  `: base(args)` on a constructor, interfaces with methods and plain properties, `x is Circle`, `x is Circle c`
+  and a cast `(Circle)x`. Classes joined by a base class or an interface become one Blood struct that carries the
+  fields of all of them, so two of them cannot have a field of the same name with different types. Not there:
+  virtual properties, `as`, generic classes in a hierarchy. A wrong cast is not checked. See [Shapes.cs](../sample/Shapes.cs).
 - `null`: a local, field, parameter or result declared with `?` (`string?`, `int?`, `Customer?`) can be null.
   `x == null`, `x is null`, `x is not null`, `x ?? other`, `x ??= value`, `x?.Field`, `text?.Length`, `x!`,
   `.HasValue` and `.Value` work. A null prints as nothing in a string. Using a null where a value is needed stops
