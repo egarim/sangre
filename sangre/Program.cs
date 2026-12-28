@@ -2694,8 +2694,15 @@ class Translator(Models model, string pkg)
                 return "SangreMsg { " + string.Join(", ", (carriedNew.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
                     ? $"{f.Identifier.Text.ToLowerInvariant()}: {Owned(set.Right)}" : throw new Unsupported(x, "this initializer"))) + " }";
             case BaseObjectCreationExpressionSyntax made0 when model.GetSymbolInfo(made0).Symbol is IMethodSymbol { IsImplicitlyDeclared: false } declared && Mine(declared):
-                if (made0.Initializer != null) throw new Unsupported(made0, "an initializer after a constructor call");
-                return Made(declared.ContainingType, $"{TypeName(declared.ContainingType)}.{Fn(declared, "create")}({Heap(declared, made0.ArgumentList!.Arguments.Count > 0)}{Args(declared, made0.ArgumentList!)}){(Fails(declared) ? "?" : "")}");
+                var ctorMade = $"{TypeName(declared.ContainingType)}.{Fn(declared, "create")}({Heap(declared, made0.ArgumentList!.Arguments.Count > 0)}{Args(declared, made0.ArgumentList!)}){(Fails(declared) ? "?" : "")}";
+                if (made0.Initializer != null)
+                {
+                    // new T(args) { A = 1 }: the constructor first, then the fields, as C# does
+                    var later = made0.Initializer.Expressions.Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set && IsData(model.GetSymbolInfo(f).Symbol)
+                        ? $"sangre_new.{Id(f.Identifier.Text)} = {Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))}; " : throw new Unsupported(x, "this initializer"));
+                    ctorMade = $"{{ let sangre_new: {TypeName(declared.ContainingType)} = {ctorMade}; {string.Concat(later)}sangre_new }}";
+                }
+                return Made(declared.ContainingType, ctorMade);
             case BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } oc when model.GetTypeInfo(oc).Type is { TypeKind: TypeKind.Struct or TypeKind.Class } made && Mine(made):
                 var sets = (oc.Initializer?.Expressions ?? default).Select(x => x is AssignmentExpressionSyntax { Left: IdentifierNameSyntax f } set
                     ? (Id(f.Identifier.Text), Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))) : throw new Unsupported(x, "this initializer"));

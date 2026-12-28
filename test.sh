@@ -100,6 +100,12 @@ dotnet run sample/Order.cs > out/order/dotnet.txt
 ./out/order/order > out/order/native.txt
 diff out/order/dotnet.txt out/order/native.txt && echo "same output ($(wc -l < out/order/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Gaps.cs (initializers after constructors, Func values, tuples, HashSet), native output vs .NET output"
+./sangre.sh build sample/Gaps.cs
+dotnet run sample/Gaps.cs > out/gaps/dotnet.txt
+./out/gaps/gaps > out/gaps/native.txt
+diff out/gaps/dotnet.txt out/gaps/native.txt && echo "same output ($(wc -l < out/gaps/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt
