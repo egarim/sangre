@@ -52,8 +52,51 @@ class Stack<T>
     public Box<T> Boxed() => new Box<T>(Items[Items.Count - 1]);
 }
 
+// generic methods inside a generic class, and inside classes with a base class
+class Bag<T>
+{
+    public List<T> Items = new List<T>();
+    public void Add(T item) => Items.Add(item);
+    public string With<TOther>(TOther other) => $"{Items.Count} and {other}";
+    public Bag<TOther> Same<TOther>(TOther filler)
+    {
+        var made = new Bag<TOther>();
+        foreach (var item in Items) made.Add(filler);
+        return made;
+    }
+}
+
+abstract class Animal
+{
+    public string Name = "";
+    public abstract string Sound();
+    public string Tell<T>(T extra) => $"{Name} says {Sound()} {extra}";
+}
+class Dog : Animal
+{
+    public override string Sound() => "guau";
+    public List<T> Fetch<T>(T thing, int times)
+    {
+        var all = new List<T>();
+        for (var i = 0; i < times; i++) all.Add(thing);
+        return all;
+    }
+}
+
 static class Generics
 {
+    static void InClasses()
+    {
+        var ints = new Bag<int>();
+        ints.Add(1); ints.Add(2);
+        var words = new Bag<string>();
+        words.Add("a");
+        Console.WriteLine($"{ints.With("x")} | {ints.With(2.5)} | {words.With(7)} | {ints.Same("z").Items[1]} | {words.Same(3).With(true)}");
+        var dog = new Dog { Name = "Fido" };
+        Animal pet = dog;
+        Console.WriteLine($"{pet.Tell(3)} | {pet.Tell("ok")} | {dog.Fetch("stick", 3).Count} | {dog.Fetch(1.5, 2)[0]}");
+    }
+
     // generic methods: one native function for each type they are used with
     static T Last<T>(List<T> items) => items[items.Count - 1];
 
@@ -139,5 +182,6 @@ static class Generics
         foreach (var entry in ages) Console.Write($"{entry.Key}={entry.Value} ");
         Console.WriteLine();
         Methods();
+        InClasses();
     }
 }

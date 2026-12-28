@@ -167,8 +167,12 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - Generic classes of your own: `class Box<T>`, `class Pair<TKey, TValue>`, also one using another (`Stack<T>` giving a
   `Box<T>`), and generic methods: `static T Largest<T>(List<T> items) where T : IComparable<T>`, `Swap<T>(ref T a, ref T b)`.
   Each use becomes its own Blood struct or function (`Box<int>` is `Box_i32`, `Largest<string>` is `Largest_str`).
-  `CompareTo` works on numbers and strings (strings byte by byte, where .NET follows the culture). Not there: a
-  generic method inside a generic class or a class with a base class, a generic class with a base class or an interface.
+  Generic methods also work inside generic classes and classes with a base class (not as virtual methods).
+  Not there: a generic class with a base class or an interface.
+- Strings compare and sort as .NET does for plain text: `CompareTo`, `string.Compare`, `list.Sort()` and `OrderBy`
+  put "a" before "A" before "b", signs before digits before letters ([Order.cs](../sample/Order.cs) checks every
+  pair of a word list against .NET). Letters outside ASCII (ñ, é) go by code point, after all of those.
+- `new List<T>(other)` makes a copy.
 - `Dictionary`: indexer, `Add`, `Remove`, `Clear`, `ContainsKey`, `ContainsValue`, `Count`, `Keys`, `Values`, `foreach`,
   and now `TryGetValue(key, out var value)`, `GetValueOrDefault`, `TryAdd` and `new Dictionary<string, int> { ["a"] = 1 }`.
   See [Generics.cs](../sample/Generics.cs).
@@ -228,14 +232,17 @@ Anything else stops the build with the file and the line.
 - Shared objects also work with base classes, interfaces and virtual methods, in window programs (the state can be
   a class and hold them, see [Team.cs](../sample/Team.cs)) and in libraries (each public function starts with a
   heap of its own, gone when it returns).
-- Shared objects are freed. At the end of each loop round in `Main`, and after each message of a window, the
+- Shared objects are freed. At the end of each loop round, in any method, and after each message of a window, the
   objects no variable reaches any more are blanked and their places used again; it runs when as many objects were
-  made as were alive the last time. [Free.cs](../sample/Free.cs) makes three million objects in two megabytes.
-  Limits: a long loop inside another method frees nothing until control is back in a loop of `Main`; a loop inside
-  a `foreach` over anything but a plain variable does not free; a program that keeps shared objects in a `Func`, a
-  tuple, a `HashSet` or as dictionary keys is not collected at all (it only grows, as before).
+  made as were alive the last time. Inside a method only what was made since the method began can go (its callers
+  may hold the rest); a full pass runs in the loops of `Main` and after each message.
+  [Free.cs](../sample/Free.cs) and [FreeInside.cs](../sample/FreeInside.cs) make millions of objects in two megabytes.
+  Dictionaries with objects as keys or values are followed too.
 - A list or a dictionary itself still has one owner (`box.Items = items;` then `items.Add(1);` is refused with the
-  line): only objects are shared. A drawing method of a window may read shared objects, not make or change them.
+  line): only objects are shared.
+- A drawing method of a window may make shared objects of its own. It works on a copy of the objects, so what it
+  would change in the state is gone after the frame, where .NET would keep it: change the state in the update
+  method. `s.X = ...` on the state inside a drawing method is refused; a change hidden in a method it calls is not seen.
   A field of such a class declared without `?` and never set reads as a blank object, where C# would throw.
 - A field declared without `?` is never null: an object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.

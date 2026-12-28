@@ -88,6 +88,18 @@ dotnet run sample/Free.cs > out/free/dotnet.txt
 ./out/free/free > out/free/native.txt
 diff out/free/dotnet.txt out/free/native.txt && echo "same output ($(wc -l < out/free/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/FreeInside.cs (shared objects are freed inside any method), native output vs .NET output"
+./sangre.sh build sample/FreeInside.cs
+dotnet run sample/FreeInside.cs > out/freeinside/dotnet.txt
+./out/freeinside/freeinside > out/freeinside/native.txt
+diff out/freeinside/dotnet.txt out/freeinside/native.txt && echo "same output ($(wc -l < out/freeinside/native.txt | tr -d ' ') lines)"
+
+echo "== program: sample/Order.cs (string order as in .NET), native output vs .NET output"
+./sangre.sh build sample/Order.cs
+dotnet run sample/Order.cs > out/order/dotnet.txt
+./out/order/order > out/order/native.txt
+diff out/order/dotnet.txt out/order/native.txt && echo "same output ($(wc -l < out/order/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

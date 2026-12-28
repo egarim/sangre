@@ -228,3 +228,42 @@ priv fn sangre_cmp<T: std.Ord>(a: T, b: T) -> i32 {
     }
     return 0
 }
+
+// string.CompareTo and the order of Sort and OrderBy, as .NET gives them for ASCII text: first by letter without
+// case and by the order of signs below, then lower case before upper case.
+priv fn sangre_rank(b: u8) -> i32 {
+    let c: i32 = b.to_i32()
+    if c >= 97 && c <= 122 { return 200 + c - 97 }
+    if c >= 65 && c <= 90 { return 200 + c - 65 }
+    if c >= 48 && c <= 57 { return 100 + c - 48 }
+    if c >= 128 { return 1000 + c }
+    let order = std.bytes.of_str(" _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$")
+    let i: u64 = 0
+    while i < order.len() {
+        if order[i] == b { return i.to_i32() }
+        i += 1
+    }
+    return c - 40
+}
+
+priv fn sangre_cmp_str(a: str, b: str) -> i32 {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    let i: u64 = 0
+    let case: i32 = 0
+    while i < x.len() && i < y.len() {
+        let p: i32 = sangre_rank(x[i])
+        let q: i32 = sangre_rank(y[i])
+        if p < q { return -1 }
+        if p > q { return 1 }
+        if case == 0 && x[i] != y[i] { case = if x[i] > y[i] { -1 } else { 1 } }
+        i += 1
+    }
+    if x.len() < y.len() { return -1 }
+    if x.len() > y.len() { return 1 }
+    return case
+}
+
+priv fn sangre_sort_str(mut v: Vec<str>) {
+    v.sort_by(|a, b| if sangre_cmp_str(a, b) < 0 { std.Ordering.Less } else if sangre_cmp_str(a, b) > 0 { std.Ordering.Greater } else { std.Ordering.Equal })
+}

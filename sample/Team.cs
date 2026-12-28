@@ -31,19 +31,28 @@ static class Team
 {
     static void Draw(State s, View v)
     {
-        v.Title("Team");
-        for (var i = 0; i < s.People.Count; i++)
-            v.Item(s.People[i].Label, s.Picked == s.People[i], Msg.Pick, i);
-        v.Divider();
-        if (s.Picked != null)
+        v.Row(r =>
         {
-            v.Hero(s.Picked.Name);
-            v.Muted($"{s.Picked.Age} years, {s.Birthdays} birthdays in all");
-        }
+            r.Title("Team");
+            r.Space();
+            r.Badge($"{s.People.Count} people", Tone.Accent);
+        });
+        v.Card("Members", "Click one to pick it", c =>
+        {
+            for (var i = 0; i < s.People.Count; i++)
+                c.Item(s.People[i].Label, s.Picked == s.People[i], Msg.Pick, i);
+        });
+        if (s.Picked != null)
+            v.Card("Picked", "", c =>
+            {
+                c.Hero(s.Picked.Name);
+                c.Muted($"{s.Picked.Age} years, {s.Birthdays} birthdays in all");
+            });
         v.Row(r =>
         {
             r.Button("Birthday", Msg.Birthday);
             r.Button("Make boss of all", Msg.MakeBoss, Kind.Secondary);
+            r.Space();
             r.Button("Add", Msg.Add, Kind.Secondary);
         });
     }
@@ -81,5 +90,5 @@ static class Team
         return s;
     }
 
-    static void Main() => App.Run<State, Msg>("Sangre team", 460, 420, Start(), Draw, On);
+    static void Main() => App.Run<State, Msg>("Sangre team", 480, 560, Start(), Draw, On);
 }
