@@ -127,14 +127,25 @@ static class Tiny
 That is the whole app. No project file, no XAML, no designer. A bigger one: [Counter.cs](sample/Counter.cs).
 
 A window can also have a text field, tabs, a list, scrolling text and side panels, and its code can read files.
-<p align="center"><img src="docs/media/studio.jpg" width="760" alt="Sangre Studio: a solution explorer on the left, the C# of Words.cs beside the Blood that Sangre wrote for it, a Build button and an output pane"></p>
+<p align="center"><img src="docs/media/studio.jpg" width="820" alt="Sangre Studio in the layout of Visual Studio: a menu bar, a toolbar with Build and Start, Hello.cs open in a tab with line numbers, the Output pane showing a build and the program's output, and the Solution Explorer and Properties docked at the right"></p>
 
-That is [Studio.cs](sample/Studio.cs), the start of Sangre Studio: pick a C# file, press Build, and read the Blood that
-Sangre wrote beside it. It is a hundred lines of C#, built by Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
+That is [Studio.cs](sample/Studio.cs): Sangre Studio, a small IDE in the layout of Visual Studio. Solution Explorer and
+Properties at the right, files in tabs, Error List and Output below, a menu bar with the usual keys. File > New Project
+makes a console app, a window app or a class library; Start builds it and runs it. Test > Run All Tests runs the
+`[Test]` methods, a click in the Error List jumps to the line, and Edit has Find, Replace All and Find in Files.
+The Test Explorer lists each test in green or red, the Solution Explorer adds and deletes files, and typing over
+(Name) in Properties renames the file. Debug > Set as Startup Project makes Start build that project whatever
+file is in front. `./install-studio.sh` installs the `sangre` tool and puts Sangre Studio.app in ~/Applications; it
+opens ~/SangreProjects. Every project it makes has a
+`.csproj`, so Visual Studio and `dotnet build` open it as well. It is written in C# and built by
+Sangre itself. A smaller one, [Browser.cs](sample/Browser.cs):
 
 <p align="center"><img src="docs/media/browser.jpg" width="640" alt="The Sangre browser sample: a file list with a filter field on the left, tabs and the source of Words.cs in a fixed-width font on the right"></p>
 
 ## Try it
+
+An agent (Claude Code, Codex and the like) can do all of this for you: point it at [AGENTS.md](AGENTS.md), which has
+the install steps, the checks and the rules for writing C# that Sangre takes.
 
 You need a Mac with Apple silicon, the .NET 10 SDK, the Xcode Command Line Tools and
 [Blood](https://github.com/anomalyco/blood#get-started). Then:
@@ -156,7 +167,7 @@ They are not on NuGet yet; until then, pack them from this repo:
 ```bash
 dotnet pack sangre -c Release -o pkg && dotnet pack templates -o pkg
 dotnet tool install -g Sangre --add-source pkg
-dotnet new install pkg/Sangre.Templates.0.1.0.nupkg
+dotnet new install pkg/Sangre.Templates.0.3.0.nupkg
 ```
 
 ```bash
@@ -164,6 +175,9 @@ sangre doctor                        # is everything installed? .NET, Blood, the
 dotnet new sangre-window -n MyApp    # or sangre-console, sangre-library
 cd MyApp && dotnet build             # also makes the native program, in out/
 sangre check MyApp.cs                # is this file inside what Sangre supports? Builds nothing
+sangre test MyApp                    # build and run its [Test] (or xUnit [Fact]) methods
+sangre debug MyApp --break MyApp.cs:12   # run it; show the variables each time that line is reached
+sangre app MyApp --name "My App"      # a window program as a macOS .app
 ```
 
 `sangre new window MyApp` writes the same files as the template, from the same source in [templates/](templates).
@@ -172,10 +186,13 @@ sangre check MyApp.cs                # is this file inside what Sangre supports?
 ## What it cannot do yet
 
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
-- **Classes have one owner.** Fields, properties, one constructor, methods, objects inside objects and in lists work.
-  Two variables for the same object, `null`, inheritance and interfaces do not: Sangre stops with the line.
-- No exceptions.
-- The window has six things: label, button, switch, row, column and space. No text field yet.
+- **Classes.** Fields, properties, one constructor, methods, generic classes and methods, shared objects (freed when nothing reaches them), objects inside objects and in lists work.
+  `null` works for anything declared with `?`, and so do base classes, virtual methods and interfaces.
+  One object in two lists or fields works too (linked lists, trees, object graphs): Sangre keeps such a class in a heap of its own.
+  That heap only grows, and it is not there yet for classes with a base class, window programs and libraries.
+- Exceptions work (`throw`, `try`, `catch`, `finally`), with the type name and the message. An index out of range or a division by zero still stops the program without one.
+- The debugger is small: `sangre debug Hello.cs --break Hello.cs:24` stops at that C# line every time and prints the
+  variables (Debug > Run to the Marked Line in the Studio). No stepping, and a string shows as an address, not its text.
 - A window app runs only as a native build. On .NET the window calls do nothing.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.
 - **It is not faster than .NET so far.** In the one test we ran, counting primes up to 3 million, both took about 0.3

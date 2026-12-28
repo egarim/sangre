@@ -85,11 +85,40 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Field(label, text, msg)` | A text field; each change sends `msg` carrying the new text |
 | `v.Tabs(labels, selected, msg)` | A strip of tabs; a click sends `msg` carrying the tab's number |
 | `v.Code(text)` | A line in a fixed-width font |
+| `v.Editor(lines, msg)` | A `List<string>` you can type in, one line each; see below |
+| `v.Property(name, value, typed, entered)` | A property grid row whose value can be typed over; Enter sends `entered` |
+| `v.Editor(lines, msg, mark, tone, top, caret, Pieces)` | The same in colour. Only line `caret` is a field you type in; the others are drawn from `Pieces(line)`, a static method of yours that gives kind, text, kind, text... (`k` keyword, `t` type, `s` string, `c` comment, `n` number, `""` plain). A click on a line or an arrow key sends `msg` with `Change` 3 and the line in `Number`: put it in `caret` |
+| `v.Editor(lines, msg, mark, tone, top, caret, Pieces, opens)` | The same for comments and strings over several lines: `opens[i]` says what line `i` starts inside (your own numbers), and it is handed on as `Pieces(line, open)`. When the program moves `caret` (a jump to an error), the keyboard goes to that line |
+| `v.Editor(lines, msg, mark, tone, top)` | The same, with line `mark` tinted (`-1` for none) and drawing started at line `top`, for a jump to an error or a search hit |
 | `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
 | `v.Scroll(height, s => { ... })` | Content that scrolls, in a fixed height |
 | `v.Split(r => { ... })` | A row as tall as the window, for panels side by side |
 | `v.Panel(width, p => { ... })` | A side column of fixed width with its own background |
 | `v.Fill(c => { ... })` | A column that takes the space that is left |
+| `v.Item(label, selected, msg, number, indent)` | A tree row, pushed in by `indent` levels |
+| `v.Tab(label, selected, msg, number)` | One document tab; put several in a `Bar` |
+| `v.Bar(b => { ... })` | A toolbar strip |
+| `v.Header(text)`, `v.Status(text)` | The caption of a tool window; the blue strip at the bottom |
+| `v.Property(name, value)`, `v.Category(text)` | One row of a property grid; a group title inside it |
+| `v.Tool(label, msg)`, `v.Tool(label, msg, Tone.Ok)` | A flat toolbar button; in a colour |
+| `v.Item(Tone.Ok, icon, label, selected, msg, number, indent)` | A tree row whose icon has its own colour |
+| `v.Cells(texts, widths)` | One row of a table. Add `true` for the header row, or `msg, number` for a row you can click |
+| `v.Dock(width, d => { ... })`, `v.Pane(p => { ... })` | A docked tool column; the column that takes the rest |
+| `v.Split(Layout.Edge, r => { ... })` | Panels side by side with no gap between them |
+| `v.Menu(titles, open, msg)` | The row of menu titles. A click sends the title's place, or -1 when it was open |
+| `v.Popup(open, left, top, width, close, number, p => { ... })` | A panel floating over the window: a menu's list, a dialog. A click outside it, or Escape, sends `close` |
+| `v.MenuItem(text, keys, msg)` | One row of a menu, with its keys shown at the right |
+| `v.Shortcut("Cmd+S", msg)` | A key that works wherever the caret is: `Cmd`, `Shift`, `Alt`, a letter, `F5`, `Enter` |
+| `v.Layers(l => { ... })` | Children lying over each other: the page first, then its `Popup`s |
+
+Pass `Layout.Edge` as the last argument of `App.Run` and the content reaches the window's edges, as a tool with docked
+panels wants. The state argument of `App.Run` can be a call, such as `Start()`, that loads what the window shows first.
+
+An `Editor` sends its message for every change, with `value.Number` as the line and `value.Change` saying what happened:
+0 means the line now reads `value.Text`, 1 means add an empty line after it, 2 means remove it, 3 means nothing changed.
+The update method applies that to its list, as [Studio.cs](../sample/Studio.cs) does. Enter adds a line below, Backspace
+on an empty line removes it, and the up and down arrows move between lines. It is built from one text field per line, so
+Enter cannot split a line at the caret and a selection cannot span lines.
 
 A message that carries something needs the longer update method: `static void On(ref State s, Msg msg, Value value)`.
 `value.Number` is the row or tab that was picked and `value.Text` is what was typed. The state can be a class, with
@@ -116,11 +145,73 @@ Only numbers and `bool` can cross between .NET and the library for now.
 - `Dictionary<K, V>`: `new Dictionary<K, V>()`, `d[key]`, `d[key] = value`, `d[key] += n`, `d[key]++`, `Add`, `ContainsKey`,
   `Remove`, `Clear`, `.Count`, `foreach` over the dictionary, its `.Keys` or its `.Values`. See [Words.cs](../sample/Words.cs).
 - Files: `File.ReadAllText`, `ReadAllLines`, `WriteAllText`, `AppendAllText`, `Exists`, `Delete`.
-- Folders and programs: `Directory.GetFiles(folder)` (sorted by name), `Shell.Run(program, args)` from `Sangre`, which
-  runs a program, waits, and gives back what it printed. `const` fields.
-- More text: `Split`, `Substring(start, length)`, `int.Parse`, `ToString()` on numbers.
+- Folders and programs: `Directory.GetFiles(folder)` and `GetDirectories(folder)` (sorted by name), `Directory.Exists`,
+  `CreateDirectory`, `GetCurrentDirectory`, and `Shell.Run(program, args)` from `Sangre`, which runs a program, waits,
+  and gives back what it printed. `const` fields.
+- Paths: `Path.GetFileName`, `GetExtension`, `GetFileNameWithoutExtension`, `Combine`.
+- The environment: `Environment.GetEnvironmentVariable(name) ?? fallback`.
+- More text: `Split`, `Substring(start)` and `Substring(start, length)`, `IndexOf`, `LastIndexOf`, `ToUpper`, `ToLower`,
+  `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
+- Inheritance and interfaces: a base class, `abstract`, `virtual` and `override` methods, `base.Method()`,
+  `: base(args)` on a constructor, interfaces with methods and plain properties, `x is Circle`, `x is Circle c`
+  and a cast `(Circle)x`. Classes joined by a base class or an interface become one Blood struct that carries the
+  fields of all of them, so two of them cannot have a field of the same name with different types. Not there:
+  virtual properties, `as`, generic classes in a hierarchy. A wrong cast is not checked. See [Shapes.cs](../sample/Shapes.cs).
+- LINQ over arrays and lists: `Where`, `Select`, `Any`, `All`, `Count`, `First`, `FirstOrDefault`, `Sum`, `Max`, `Min`,
+  `OrderBy`, `OrderByDescending`, `Take`, `Skip`, `Distinct`, `ToList`, `ToArray`, with `x => expression`. A query
+  becomes a loop written before the statement that uses it, so it runs where it is written. A query behind `&&`,
+  `||`, `??` or `?:`, or in a loop condition, is refused: give its result a name first. A query result of objects
+  can be looped over with `foreach` or read (`First(...).Name`), not kept in a list. See [Queries.cs](../sample/Queries.cs).
+- Generic classes of your own: `class Box<T>`, `class Pair<TKey, TValue>`, also one using another (`Stack<T>` giving a
+  `Box<T>`), and generic methods: `static T Largest<T>(List<T> items) where T : IComparable<T>`, `Swap<T>(ref T a, ref T b)`.
+  Each use becomes its own Blood struct or function (`Box<int>` is `Box_i32`, `Largest<string>` is `Largest_str`).
+  Generic methods also work inside generic classes and classes with a base class (not as virtual methods).
+  Not there: a generic class with a base class or an interface.
+- Strings compare and sort as .NET does for plain text: `CompareTo`, `string.Compare`, `list.Sort()` and `OrderBy`
+  put "a" before "A" before "b", signs before digits before letters ([Order.cs](../sample/Order.cs) checks every
+  pair of a word list against .NET). Letters outside ASCII (ñ, é) go by code point, after all of those.
+- `new List<T>(other)` makes a copy.
+- `Dictionary`: indexer, `Add`, `Remove`, `Clear`, `ContainsKey`, `ContainsValue`, `Count`, `Keys`, `Values`, `foreach`,
+  and now `TryGetValue(key, out var value)`, `GetValueOrDefault`, `TryAdd` and `new Dictionary<string, int> { ["a"] = 1 }`.
+  See [Generics.cs](../sample/Generics.cs).
+- Switch expressions and patterns: `x switch { < 0 or > 100 => ..., >= 90 => ..., Level.Mid when loud => ..., _ => ... }`
+  (the last arm must be `_`), `x is > 5 and < 10`, `x is not 7`, and the same patterns in `case`.
+- `StringBuilder`: `Append`, `AppendLine`, `Clear`, `ToString`, `Length`, as a local, a field or a parameter.
+- A lambda in a variable: `Func<int, int> twice = x => x * 2;` and `Action<string> say = m => Console.WriteLine(m);`.
+  Each call becomes the expression itself, so the lambda cannot be handed to another method or replaced later.
+  See [More.cs](../sample/More.cs).
+- `null`: a local, field, parameter or result declared with `?` (`string?`, `int?`, `Customer?`) can be null.
+  `x == null`, `x is null`, `x is not null`, `x ?? other`, `x ??= value`, `x?.Field`, `text?.Length`, `x!`,
+  `.HasValue` and `.Value` work. A null prints as nothing in a string. Using a null where a value is needed stops
+  the program; C# throws `NullReferenceException`. Something declared without `?` cannot be null: Sangre says so
+  with the line. `?.` takes a field or `Length`, not a method call. See [Nulls.cs](../sample/Nulls.cs).
+- Exceptions: `throw new SomeException("message")`, `try` / `catch (Type e)` / `catch when (...)` / `finally`, `throw;`,
+  your own `class TooHeavy : Exception`. `e.Message` is there; other members of the exception are not. An exception
+  nobody catches prints `Unhandled exception. System.X: message` and ends with exit code 134, as .NET does.
+  `int.Parse` throws `FormatException` or `OverflowException`. A file that cannot be read is an `IOException` inside
+  a `try`. Still a stop without an exception: an index out of range, a missing dictionary key, division by zero.
+  `return`, `break` and `continue` are not allowed inside a `try` that has a `finally`. See [Exceptions.cs](../sample/Exceptions.cs).
+- Tests: `[Test] public static void Name()` with `Assert.Equal(expected, actual)`, `Assert.True`, `Assert.False`
+  from `Sangre`. `sangre test <file.cs | folder>` builds them natively, runs each one and prints `ok` or
+  `FAILED file(line): expected 4, got 5  in Class.Test`; the exit code is 1 when one fails. Every test runs, also after a failure.
+  See [sample/calc](../sample/calc). xUnit's `[Fact]` and `Assert.Equal/True/False` are read the same way, so an
+  ordinary xUnit project runs under `dotnet test` and Visual Studio's Test Explorer, and natively under
+  `sangre test`; the test methods must be `static`. See [sample/checks](../sample/checks).
+- An app: `sangre app <file.cs | folder> [outdir] --name "My App" --folder Name` builds a window program and wraps it
+  in `My App.app` (macOS). Finder starts apps with a bare PATH and in `/`, so the app's launcher adds the usual
+  places of dotnet, blood and sangre, and with `--folder` starts in that folder under your home. It has no icon yet.
+- Debugging: `sangre debug <file.cs | folder> --break File.cs:12` (more than one `--break` is fine) builds with
+  Blood's line tables, runs the program under `lldb` and prints `-- stopped at File.cs(12)` with the variables each
+  time that line is reached; a line without a statement means the next one that has one. It needs `lldb` (Xcode's
+  command line tools). It does not step, numbers and objects show their values, a string shows as an address and a
+  list as its length. In the Studio: mark a line with Find, then Debug > Run to the Marked Line.
+
+  <p align="center"><img src="media/studio-debug.jpg" width="820" alt="Sangre Studio after Debug, Run to the Marked Line: line 24 of Hello.cs is marked, and the Output pane shows 'stopped at sample/Hello.cs(24)' followed by the variables limit = 60 and composite"></p>
+- A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
+  The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later
+  restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).
 - `enum` with plain members, `struct` with fields only, `new State { Count = 1 }`.
 - `if`, `while`, `for`, `foreach`, `switch` on a variable, `break`, `continue`, `return`, `?:`.
 - `Console.Write` and `Console.WriteLine` with one argument. `Math.Abs`, `Math.Min`, `Math.Max`.
@@ -130,12 +221,30 @@ Anything else stops the build with the file and the line.
 ## Where it is not like .NET
 
 - `.Length` of a string counts UTF-8 bytes. .NET counts UTF-16 units. For plain English text it is the same number.
-- `new string[n]` is filled with `""`, not `null`. There is no `null`.
-- An object has one owner: the variable, field or list that holds it. `var b = a`, `var x = list[0]` and keeping a
-  parameter in a field would make a second reference, and Sangre stops there with the line. Passing an object to a
-  method is fine, and so is changing it there or in a `foreach`.
-- After `list.Add(item)` the object lives in the list. Use `list[i]` from then on, not `item`.
-- There is no `null`. An object field you did not set holds an empty object, a list field an empty list.
+- `new string[n]` is filled with `""`, not `null`.
+- Shared objects. A Blood value has one owner, a C# object can be reached from many places. When your program
+  does that with a class (one object in two lists, in a list and a field, under two names, a `Node` with a
+  `Next`, a tree whose nodes know their parent, objects as `Dictionary` values that you change in place), Sangre
+  keeps the objects of that class in a heap of its own, one list per class, and the C# reference becomes the
+  place in that list. You write nothing for it: Sangre sees the second reference and builds that class this way.
+  `==` between two such objects asks if they are the same object, as in C#. See [Shared.cs](../sample/Shared.cs).
+  Classes that never get a second reference stay plain values, which is faster.
+- Shared objects also work with base classes, interfaces and virtual methods, in window programs (the state can be
+  a class and hold them, see [Team.cs](../sample/Team.cs)) and in libraries (each public function starts with a
+  heap of its own, gone when it returns).
+- Shared objects are freed. At the end of each loop round, in any method, and after each message of a window, the
+  objects no variable reaches any more are blanked and their places used again; it runs when as many objects were
+  made as were alive the last time. Inside a method only what was made since the method began can go (its callers
+  may hold the rest); a full pass runs in the loops of `Main` and after each message.
+  [Free.cs](../sample/Free.cs) and [FreeInside.cs](../sample/FreeInside.cs) make millions of objects in two megabytes.
+  Dictionaries with objects as keys or values are followed too.
+- A list or a dictionary itself still has one owner (`box.Items = items;` then `items.Add(1);` is refused with the
+  line): only objects are shared.
+- A drawing method of a window may make shared objects of its own. It works on a copy of the objects, so what it
+  would change in the state is gone after the frame, where .NET would keep it: change the state in the update
+  method. `s.X = ...` on the state inside a drawing method is refused; a change hidden in a method it calls is not seen.
+  A field of such a class declared without `?` and never set reads as a blank object, where C# would throw.
+- A field declared without `?` is never null: an object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.
 - A file that cannot be read or written ends the program with the system's message. .NET throws an exception.
 - A missing key in `d[key]`, a key added twice with `Add`, and `int.Parse` of text that is not a number stop the program.

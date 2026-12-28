@@ -7,7 +7,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sangre</ToolCommandName>
     <PackageId>Sangre</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.3.0</Version>
     <Authors>Jose Ojeda</Authors>
     <Description>C# for Blood: translates C# to Blood and builds it natively.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

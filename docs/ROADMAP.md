@@ -26,6 +26,21 @@ can later replace it with something cheaper where it can prove that this is safe
 | 3a | Several `.cs` files per build: `sangre build <folder>`. |
 | 9a | Window controls: text field, tabs, list rows, scrolling, side panel, code text. Messages that carry a number or text. State as a class; file access from the update method. |
 | 9b | Sangre Studio, first version ([Studio.cs](../sample/Studio.cs)): file list, C# beside the generated Blood, Build, output. Read-only. |
+| 9c | Editing in Sangre Studio: an `Editor` control, Save, and Build that saves first. |
+| 9e | A second name for an object (`var doc = s.Docs[i]`), with the unsafe cases refused. Output compared with .NET ([Names.cs](../sample/Names.cs)). |
+| 9o | Shared objects: a class whose objects get a second reference lives in a heap, found by Sangre itself. One object in two lists, linked lists, trees with parents. Output compared with .NET ([Shared.cs](../sample/Shared.cs)). Syntax colour in the Studio editor. |
+| 9p | Shared objects with base classes and interfaces, in window programs ([Team.cs](../sample/Team.cs)) and libraries; shared objects are freed by mark and sweep at safe points ([Free.cs](../sample/Free.cs)). Generic methods. In the Studio: the keyboard follows a jump to an error, comments and strings over several lines are coloured. |
+| 9q | Freeing inside the loops of any method (objects older than the method are kept), full passes that inner ones cannot starve, dictionaries with objects as keys; drawing methods may make shared objects; generic methods in generic and derived classes; string order as in .NET for ASCII ([Order.cs](../sample/Order.cs)). |
+| 9n | Generic classes (one Blood struct per use) and more of Dictionary. Output compared with .NET ([Generics.cs](../sample/Generics.cs)). `sangre app`, the Studio as an installed app, startup project. |
+| 9m | Debugger: `sangre debug --break File.cs:line` stops at C# lines through lldb and shows the variables; in the Studio as Debug > Run to the Marked Line. |
+| 9l | xUnit `[Fact]` and `Assert` run under `sangre test`; [sample/checks](../sample/checks) also runs under `dotnet test`. Version 0.2.0. |
+| 9k | Switch expressions and patterns, StringBuilder, lambdas in variables. Output compared with .NET ([More.cs](../sample/More.cs)). |
+| 9j | LINQ: Where, Select, Any, All, Count, First, Sum, Max, Min, OrderBy, Take, Skip, Distinct, ToList. Output compared with .NET ([Queries.cs](../sample/Queries.cs)). |
+| 9i | Inheritance and interfaces: base classes, abstract and virtual methods, overrides, base calls, interfaces, `is`. Output compared with .NET ([Shapes.cs](../sample/Shapes.cs)). |
+| 9h | `null`: nullable strings, numbers and objects as Blood's `Option`, with `??`, `?.`, `??=` and the null tests. Output compared with .NET ([Nulls.cs](../sample/Nulls.cs)). |
+| 9g | Exceptions: throw, try/catch/finally, typed catches, own exception classes, the .NET message and exit code when uncaught. Output compared with .NET ([Exceptions.cs](../sample/Exceptions.cs)). |
+| 9f | A test framework: `[Test]`, `Assert`, `sangre test`; Run All Tests in Sangre Studio. |
+| 9d | Sangre Studio in the layout of Visual Studio: menu bar, toolbar, Solution Explorer tree, Properties, document tabs, line numbers, Error List, Output, New Project, Start. Controls for menus, popups, shortcuts, tables and docked panels; text, path, folder and environment calls in the bridge. |
 | 2b | The bridge: a table of .NET calls and a Blood runtime. First entries: five `string` methods, `Math.Abs`, `Min`, `Max`. |
 
 ## Next
@@ -38,7 +53,6 @@ can later replace it with something cheaper where it can prove that this is safe
 | 6 | Folders, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |
 | 7 | Exceptions: `throw`, `try/catch` | Maps onto Blood's `fails` / `catch` | Medium |
 | 8 | Strings and arrays across the library boundary | Lets a .NET app hand real data to a Sangre library | Medium |
-| 10 | Shared objects: two variables for the same object, object graphs, `null` | C# assumes a garbage collector and Blood has none. This is the biggest bridge piece: build C#'s idea of an object in the runtime, first with reference counting (`Shared<T>`), then let the generator drop the counting where one owner is enough | High |
 | 11 | Interfaces, generics, lambdas and LINQ | Blood has traits, generics and closures, but the rules differ | High |
 
 ## Not planned

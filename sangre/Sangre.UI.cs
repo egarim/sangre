@@ -5,14 +5,53 @@ using System;
 
 namespace Sangre
 {
+    // Tests: `[Test] public static void Adds() { Assert.Equal(4, Calc.Add(2, 2)); }`, run with `sangre test`.
+    [AttributeUsage(AttributeTargets.Method)] public sealed class TestAttribute : Attribute { }
+    public static class Assert
+    {
+        public static void Equal<T>(T expected, T actual) { if (!Equals(expected, actual)) throw new Exception($"expected {expected}, got {actual}"); }
+        public static void True(bool condition) { if (!condition) throw new Exception("expected true, got false"); }
+        public static void False(bool condition) { if (condition) throw new Exception("expected false, got true"); }
+    }
+
     public enum Kind { Primary, Secondary, Ghost, Danger }
     public enum Tone { Neutral, Accent, Ok, Warn, Danger }
 
     // What a message brings with it: the number of the row or tab that was picked, or the text that was typed.
-    public struct Value { public int Number; public string Text; }
+    // Change is set by an Editor: 0 = line Number now reads Text, 1 = add an empty line after Number,
+    // 2 = remove line Number, 3 = nothing changed (the caret moved).
+    public struct Value { public int Number; public string Text; public int Change; }
+
+    public enum Layout { Edge }
 
     public sealed class View
     {
+        // The pieces of a tool window in the style of Visual Studio.
+        public void Item<TMsg>(string label, bool selected, TMsg msg, int number, int indent) where TMsg : Enum { }   // a tree row, pushed in by `indent` levels
+        public void Tab<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one document tab; put several in a Row
+        public void Cells(string[] texts, int[] widths) { }               // one row of a table; the last cell takes the rest
+        public void Cells(string[] texts, int[] widths, bool header) { }  // the table's header row
+        public void Cells<TMsg>(string[] texts, int[] widths, TMsg msg, int number) where TMsg : Enum { }   // a row you can click
+        public void Header(string text) { }                    // the caption strip of a docked panel
+        public void Property(string name, string value) { }    // one row of a property grid
+        public void Property<TMsg>(string name, string value, TMsg typed, TMsg entered) where TMsg : Enum { }   // a row whose value can be typed over; Enter sends `entered`
+        public void Status(string text) { }                    // the blue strip at the bottom of the window
+        public void Dock(int width, Action<View> body) { }     // a docked side column, square and flush
+        public void Pane(Action<View> body) { }                // a flush column that takes the space that is left
+        public void Bar(Action<View> body) { }                 // a toolbar strip
+        public void Tool<TMsg>(string label, TMsg msg) where TMsg : Enum { }                 // a flat toolbar button
+        public void Tool<TMsg>(string label, TMsg msg, int number) where TMsg : Enum { }
+        public void Tool<TMsg>(string label, TMsg msg, Tone tone) where TMsg : Enum { }      // in a colour, as the green of Start
+        public void Category(string text) { }                  // a group title inside a property grid
+        public void Item<TMsg>(Tone tone, string icon, string label, bool selected, TMsg msg, int number, int indent) where TMsg : Enum { }   // a tree row with a coloured icon
+        public void Layers(Action<View> body) { }              // children lie over each other: the page first, then its Popups
+        public void Menu<TMsg>(string[] titles, int open, TMsg msg) where TMsg : Enum { }   // the row of menu titles; a click sends the title's place, or -1 to close
+        public void Popup<TMsg>(bool open, int left, int top, int width, TMsg close, int number, Action<View> body) where TMsg : Enum { }   // a panel floating over the window
+        public void MenuItem<TMsg>(string text, string keys, TMsg msg) where TMsg : Enum { }                // one row of a menu
+        public void MenuItem<TMsg>(string text, string keys, TMsg msg, int number) where TMsg : Enum { }
+        public void Shortcut<TMsg>(string keys, TMsg msg) where TMsg : Enum { }                             // "Cmd+S", "Cmd+Shift+B", "F5"
+        public void Shortcut<TMsg>(string keys, TMsg msg, int number) where TMsg : Enum { }
+        public void Split(Layout layout, Action<View> body) { }   // Split without gaps between its panels
         public void Label(string text) { }
         public void Title(string text) { }   // a heading
         public void Hero(string text) { }    // one very large line, for the number that matters
@@ -23,9 +62,17 @@ namespace Sangre
         public void Button<TMsg>(string label, TMsg msg) where TMsg : Enum { }
         public void Button<TMsg>(string label, TMsg msg, Kind kind) where TMsg : Enum { }
         public void Button<TMsg>(string label, TMsg msg, int number) where TMsg : Enum { }   // the message carries `number`
+        public void Button<TMsg>(string label, TMsg msg, int number, Kind kind) where TMsg : Enum { }
         public void Item<TMsg>(string label, bool selected, TMsg msg, int number) where TMsg : Enum { }   // one row of a list
         public void Field<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }   // typing sends msg with value.Text
         public void Tabs<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }   // a click sends msg with value.Number
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg) where TMsg : Enum { }   // lines you can type in
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone) where TMsg : Enum { }   // with one line marked
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top) where TMsg : Enum { }   // drawn from line `top` on
+        // Coloured: only line `caret` is typed in, the rest are drawn from pieces(line): kind, text, kind, text... (k t s c n or "")
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top, int caret, Func<string, System.Collections.Generic.List<string>> pieces) where TMsg : Enum { }
+        // The same for comments and strings over several lines: opens[i] is what line i starts inside, handed to pieces(line, open)
+        public void Editor<TMsg>(System.Collections.Generic.List<string> lines, TMsg msg, int mark, Tone tone, int top, int caret, Func<string, int, System.Collections.Generic.List<string>> pieces, System.Collections.Generic.List<int> opens) where TMsg : Enum { }
         public void Code(string text) { }   // text in a fixed-width font
         public void Scroll(Action<View> body) { }
         public void Scroll(int height, Action<View> body) { }   // the same, with a fixed height   // its content scrolls; takes the space that is left
@@ -64,5 +111,7 @@ namespace Sangre
             Action<TState, View> draw, Update<TState, TMsg> update) where TMsg : Enum { }
         public static void Run<TState, TMsg>(string title, int width, int height, TState state,
             Action<TState, View> draw, UpdateWith<TState, TMsg> update) where TMsg : Enum { }
+        public static void Run<TState, TMsg>(string title, int width, int height, TState state,
+            Action<TState, View> draw, UpdateWith<TState, TMsg> update, Layout layout) where TMsg : Enum { }
     }
 }

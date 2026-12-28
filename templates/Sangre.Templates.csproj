@@ -3,7 +3,7 @@
   <PropertyGroup>
     <PackageType>Template</PackageType>
     <PackageId>Sangre.Templates</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.3.0</Version>
     <Authors>Jose Ojeda</Authors>
     <Description>Project templates for Sangre: C# that builds to native programs through Blood.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
