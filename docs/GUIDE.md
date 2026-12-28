@@ -185,6 +185,13 @@ Only numbers and `bool` can cross between .NET and the library for now.
   See [sample/calc](../sample/calc). xUnit's `[Fact]` and `Assert.Equal/True/False` are read the same way, so an
   ordinary xUnit project runs under `dotnet test` and Visual Studio's Test Explorer, and natively under
   `sangre test`; the test methods must be `static`. See [sample/checks](../sample/checks).
+- Debugging: `sangre debug <file.cs | folder> --break File.cs:12` (more than one `--break` is fine) builds with
+  Blood's line tables, runs the program under `lldb` and prints `-- stopped at File.cs(12)` with the variables each
+  time that line is reached; a line without a statement means the next one that has one. It needs `lldb` (Xcode's
+  command line tools). It does not step, numbers and objects show their values, a string shows as an address and a
+  list as its length. In the Studio: mark a line with Find, then Debug > Run to the Marked Line.
+
+  <p align="center"><img src="media/studio-debug.jpg" width="820" alt="Sangre Studio after Debug, Run to the Marked Line: line 24 of Hello.cs is marked, and the Output pane shows 'stopped at sample/Hello.cs(24)' followed by the variables limit = 60 and composite"></p>
 - A second name for an object: `var doc = s.Docs[i]; doc.Modified = true;` changes the object in the list, as in C#.
   The name stands for the place `s.Docs[i]`, with `i` taken once. Sangre refuses it when that list is later
   restructured (`Add`, `RemoveAt`, ...) or replaced while the name is in use. See [Names.cs](../sample/Names.cs).

@@ -171,6 +171,7 @@ dotnet new sangre-window -n MyApp    # or sangre-console, sangre-library
 cd MyApp && dotnet build             # also makes the native program, in out/
 sangre check MyApp.cs                # is this file inside what Sangre supports? Builds nothing
 sangre test MyApp                    # build and run its [Test] (or xUnit [Fact]) methods
+sangre debug MyApp --break MyApp.cs:12   # run it; show the variables each time that line is reached
 ```
 
 `sangre new window MyApp` writes the same files as the template, from the same source in [templates/](templates).
@@ -183,7 +184,8 @@ sangre test MyApp                    # build and run its [Test] (or xUnit [Fact]
   A local second name for an object works (`var doc = docs[i]`). `null` works for anything declared with `?`, and so do base classes, virtual methods and interfaces.
   One object in two lists or fields does not: Sangre stops with the line.
 - Exceptions work (`throw`, `try`, `catch`, `finally`), with the type name and the message. An index out of range or a division by zero still stops the program without one.
-- No debugger yet: Start runs the program, and a crash shows where it stopped in the output.
+- The debugger is small: `sangre debug Hello.cs --break Hello.cs:24` stops at that C# line every time and prints the
+  variables (Debug > Run to the Marked Line in the Studio). No stepping, and a string shows as an address, not its text.
 - A window app runs only as a native build. On .NET the window calls do nothing.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.
 - **It is not faster than .NET so far.** In the one test we ran, counting primes up to 3 million, both took about 0.3

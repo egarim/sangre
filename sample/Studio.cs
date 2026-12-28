@@ -87,7 +87,7 @@ class State
     public string Status = "Ready";
 }
 
-enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Rename, RenameDone, Delete, TestRow, Dialog, Template, NewName, Create, Refresh }
+enum Msg { Node, Filter, Tab, Close, Edit, New, Save, SaveAll, Build, Run, Bottom, Problem, Menu, CloseAll, Collapse, About, Stop, Test, Find, FindText, FindNext, FindPrev, ReplaceText, ReplaceAll, FindInFiles, Found, Above, Rename, RenameDone, Delete, TestRow, Debug, Dialog, Template, NewName, Create, Refresh }
 
 static class Studio
 {
@@ -327,12 +327,14 @@ static class Studio
         {
             m.MenuItem("Build", "⌘B", Msg.Build);
         });
-        v.Popup(s.Menu == 4, 294, 27, 250, Msg.Menu, -1, m =>
+        v.Popup(s.Menu == 4, 294, 27, 420, Msg.Menu, -1, m =>
         {
             m.MenuItem("Start", "F5", Msg.Run);
             m.MenuItem("Stop", "⇧F5", Msg.Stop);
             m.Divider();
-            m.Muted("      There is no debugger yet: a crash shows where it stopped in Output.");
+            m.MenuItem("Run to the Marked Line", "⌥F5", Msg.Debug);
+            m.Muted("      Mark a line with Find or a click in the Error List; each time the");
+            m.Muted("      program reaches it, Output shows the variables there.");
         });
         v.Popup(s.Menu == 5, 348, 27, 250, Msg.Menu, -1, m =>
         {
@@ -388,6 +390,7 @@ static class Studio
         v.Shortcut("Cmd+Shift+F", Msg.FindInFiles);
         v.Shortcut("Cmd+T", Msg.Test);
         v.Shortcut("Shift+F5", Msg.Stop);
+        v.Shortcut("Alt+F5", Msg.Debug);
         v.Layers(all =>
         {
             all.Pane(page =>
@@ -629,6 +632,24 @@ static class Studio
         }
     }
 
+    // Debug > Run to the Marked Line: `sangre debug` stops there every time and prints the variables.
+    static void Debug(State s)
+    {
+        if (s.Mark < 0) { s.Status = "Mark a line first: Find, or a click in the Error List"; return; }
+        SaveAll(s);
+        var target = Target(s);
+        var place = $"{Path.GetFileName(s.Docs[s.Active].Path)}:{s.Mark + 1}";
+        // ponytail: waits for the program to end, so this is for console programs; a window program needs the debugger kept open.
+        var printed = Shell.Run(Sangre(), new[] { "debug", target, BuildFolder, "--break", place });
+        s.Output.Clear();
+        s.Output.Add($"Debug started: {target}, stopping at {place}");
+        foreach (var line in printed.Split('\n'))
+            if (line != "") s.Output.Add(line);
+        ReadProblems(s);
+        s.Bottom = s.Problems.Count > 0 ? 0 : 1;
+        s.Status = "Debug run ended";
+    }
+
     // Inside the Sangre repo the translator runs from source; anywhere else it is the installed `sangre` tool.
     static string Sangre() => File.Exists("./sangre.sh") ? "./sangre.sh" : "sangre";
 
@@ -775,6 +796,7 @@ static class Studio
         else if (msg == Msg.SaveAll) SaveAll(s);
         else if (msg == Msg.Build && s.Active >= 0) Build(s);
         else if (msg == Msg.Test && s.Active >= 0) Test(s);
+        else if (msg == Msg.Debug && s.Active >= 0) Debug(s);
         else if (msg == Msg.Stop && s.Running != "")
         {
             Shell.Run("/usr/bin/pkill", new[] { "-f", s.Running });
@@ -860,6 +882,7 @@ static class Studio
             else if (parts[0] == "renamedone") On(ref s, Msg.RenameDone, value);
             else if (parts[0] == "delete") On(ref s, Msg.Delete, value);
             else if (parts[0] == "testrow") On(ref s, Msg.TestRow, value);
+            else if (parts[0] == "debug") On(ref s, Msg.Debug, value);
             else if (parts[0] == "test") On(ref s, Msg.Test, value);
             else if (parts[0] == "filter") On(ref s, Msg.Filter, value);
         }

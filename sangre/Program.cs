@@ -16,9 +16,13 @@ var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.User
 var blood = File.Exists(home) ? home : "blood";
 if (args is ["doctor"]) return Doctor();
 if (args is ["new", var kind and ("console" or "library" or "window"), var name]) return New(kind, name);
-if (args.Length < 2 || args[0] is not ("build" or "check" or "test"))
+// `sangre debug Hello.cs --break Hello.cs:12`: the places to stop are taken out of the arguments first.
+var breaks = new List<string>();
+for (var i = args.Length - 2; i >= 1; i--)
+    if (args[i] == "--break") { breaks.Insert(0, args[i + 1]); args = [.. args[..i], .. args[(i + 2)..]]; }
+if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 // One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
@@ -67,7 +71,18 @@ catch (Unsupported u) { Console.Error.WriteLine(u.Message); return 1; }
 if (args[0] == "check") { Console.WriteLine($"sangre: {args[1]} is ok: a {(t.IsUi ? "window" : t.IsExe ? "console program" : $"library with {t.Exports.Count} exported methods")}"); return 0; }
 
 Directory.CreateDirectory(outDir);
-File.WriteAllText(Path.Combine(outDir, "lib.blood"), t.Blood.ToString());
+// Every statement left a mark on the first Blood line it wrote: taken out here, they say which C# line a Blood line is.
+var lineMap = new List<(int Blood, string File, int Line)>();
+var bloodLines = t.Blood.ToString().Split('\n');
+for (var i = 0; i < bloodLines.Length; i++)
+{
+    var cut = bloodLines[i].IndexOf('\u0001');
+    if (cut < 0) continue;
+    var mark = bloodLines[i][(cut + 1)..].Split('\u0002');
+    lineMap.Add((i + 1, mark[0], int.Parse(mark[1])));
+    bloodLines[i] = bloodLines[i][..cut];
+}
+File.WriteAllText(Path.Combine(outDir, "lib.blood"), string.Join('\n', bloodLines));
 File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")));
 const string UiDeps = "    deps: [\n        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n    ]\n";
 File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
@@ -86,6 +101,47 @@ int Blood(params string[] bloodArgs)
 }
 if (t.IsUi && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui packages
 var lib = OperatingSystem.IsWindows() ? $"{pkg}.dll" : OperatingSystem.IsMacOS() ? $"lib{pkg}.dylib" : $"lib{pkg}.so";
+if (args[0] == "debug")
+{
+    // Blood writes line tables with --dev --symbols; lldb stops on the Blood line a C# line became and shows the variables.
+    if (!t.IsExe) { Console.Error.WriteLine("sangre: debug needs a program with a Main"); return 1; }
+    if (breaks.Count == 0) { Console.Error.WriteLine("sangre: say where to stop: sangre debug Hello.cs --break Hello.cs:12"); return 2; }
+    var stops = new List<(int Blood, string File, int Line)>();
+    foreach (var b in breaks)
+    {
+        var colon = b.LastIndexOf(':');
+        if (colon < 0 || !int.TryParse(b[(colon + 1)..], out var wanted)) { Console.Error.WriteLine($"sangre: '{b}' is not File.cs:line"); return 2; }
+        // The line itself, or the next line after it that has a statement, as debuggers do.
+        var hit = lineMap.Where(m => Path.GetFileName(m.File) == Path.GetFileName(b[..colon]) && m.Line >= wanted).OrderBy(m => m.Line).ThenBy(m => m.Blood).FirstOrDefault();
+        if (hit.File == null) { Console.Error.WriteLine($"sangre: no statement at or after {b}"); return 1; }
+        stops.Add(hit);
+    }
+    if (Blood("build", $"{pkg}.main", "--dev", "--symbols", "-o", pkg) is var built and not 0) return built;
+    var lldb = new ProcessStartInfo("lldb") { WorkingDirectory = outDir, RedirectStandardOutput = true, RedirectStandardError = true };
+    lldb.ArgumentList.Add("-b");
+    foreach (var stop in stops)
+    {
+        lldb.ArgumentList.Add("-o");
+        lldb.ArgumentList.Add($"breakpoint set --file lib.blood --line {stop.Blood} -G true -C 'script print(\"sangre-stop {stop.File}({stop.Line})\")' -C 'frame variable'");
+    }
+    lldb.ArgumentList.Add("-o");
+    lldb.ArgumentList.Add("run");
+    lldb.ArgumentList.Add($"./{pkg}");
+    using var session = Process.Start(lldb)!;
+    session.ErrorDataReceived += (_, e) => { };
+    session.BeginErrorReadLine();
+    while (session.StandardOutput.ReadLine() is { } line)
+    {
+        if (line.StartsWith("sangre-stop ")) Console.WriteLine($"-- stopped at {line[12..]}");
+        else if (line.StartsWith("(lldb)") || line.StartsWith("Current executable set") || line.StartsWith("Breakpoint ") || line.StartsWith("Process ") && line.Contains("launched")) { }
+        else if (line.StartsWith("Process ") && line.Contains("exited")) Console.WriteLine($"-- the program ended{(line.Contains("status = 0 ") ? "" : ": " + line[(line.IndexOf("status"))..])}");
+        // `(Shape) shape = (...)`: the Blood type in front says nothing a C# reader needs
+        else if (line.StartsWith('(') && line.IndexOf(") ") is var close and > 0 && line.Contains(" = ")) Console.WriteLine("     " + line[(close + 2)..].Replace("sangre_type = ", "class # = "));
+        else Console.WriteLine(line);
+    }
+    session.WaitForExit();
+    return 0;
+}
 var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
 if (testing && code == 0)
 {
@@ -546,7 +602,18 @@ class Translator(Models model, string pkg)
         },
     };
 
-    void Line(string s) => Blood.Append(' ', depth * 4).AppendLine(s);
+    StatementSyntax? marking; // the C# statement whose first Blood line is about to be written
+    void Line(string s)
+    {
+        Blood.Append(' ', depth * 4).Append(s);
+        if (marking != null && !s.Contains('\n'))
+        {
+            var where = marking.GetLocation().GetLineSpan();
+            Blood.Append($"\u0001{where.Path}\u0002{where.StartLinePosition.Line + 1}");
+            marking = null;
+        }
+        Blood.AppendLine();
+    }
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
@@ -1255,6 +1322,7 @@ class Translator(Models model, string pkg)
 
     void Stmt(StatementSyntax s)
     {
+        if (s is not BlockSyntax) marking = s;
         switch (s) // the queries this statement is sure to run, as loops in front of it
         {
             case ExpressionStatementSyntax x: Queries(x.Expression); break;

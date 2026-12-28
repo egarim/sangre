@@ -64,6 +64,12 @@ diff out/more/dotnet.txt out/more/native.txt && echo "same output ($(wc -l < out
 echo "== tests: sample/checks is an xUnit project; the same [Fact] methods run natively"
 ./sangre.sh test sample/checks
 
+if command -v lldb >/dev/null; then
+  echo "== debugger: a stop at a C# line shows the variables there"
+  ./sangre.sh debug sample/Shapes.cs --break Shapes.cs:83 > out/shapes/debug.txt
+  grep -q "stopped at sample/Shapes.cs(83)" out/shapes/debug.txt && grep -q "total = 31" out/shapes/debug.txt && echo "stopped at Shapes.cs(83) with total = 31"
+fi
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt

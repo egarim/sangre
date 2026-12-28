@@ -28,6 +28,8 @@ can later replace it with something cheaper where it can prove that this is safe
 | 9b | Sangre Studio, first version ([Studio.cs](../sample/Studio.cs)): file list, C# beside the generated Blood, Build, output. Read-only. |
 | 9c | Editing in Sangre Studio: an `Editor` control, Save, and Build that saves first. |
 | 9e | A second name for an object (`var doc = s.Docs[i]`), with the unsafe cases refused. Output compared with .NET ([Names.cs](../sample/Names.cs)). |
+| 9m | Debugger: `sangre debug --break File.cs:line` stops at C# lines through lldb and shows the variables; in the Studio as Debug > Run to the Marked Line. |
+| 9l | xUnit `[Fact]` and `Assert` run under `sangre test`; [sample/checks](../sample/checks) also runs under `dotnet test`. Version 0.2.0. |
 | 9k | Switch expressions and patterns, StringBuilder, lambdas in variables. Output compared with .NET ([More.cs](../sample/More.cs)). |
 | 9j | LINQ: Where, Select, Any, All, Count, First, Sum, Max, Min, OrderBy, Take, Skip, Distinct, ToList. Output compared with .NET ([Queries.cs](../sample/Queries.cs)). |
 | 9i | Inheritance and interfaces: base classes, abstract and virtual methods, overrides, base calls, interfaces, `is`. Output compared with .NET ([Shapes.cs](../sample/Shapes.cs)). |
