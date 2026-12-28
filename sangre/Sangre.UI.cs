@@ -147,6 +147,86 @@ namespace Sangre
         }
     }
 
+    // A ready handler for Http.Local: collections of JSON documents kept on this machine.
+    //   Http.Local("app://data", Store.Answer);
+    //   GET app://data/customers            every document, as a list   ?limit=20  ?after=41  ?field=value  ?where=criteria (last)
+    //   GET app://data/customers/7          one document
+    //   POST app://data/customers           adds the body, numbers it ("id"), returns it
+    //   PUT app://data/customers/7          replaces it        DELETE removes it and returns what it was
+    // The folder is $SANGRE_STORE, or "store" under the folder the program runs in. Natively it is Blood's kv store;
+    // on .NET this class keeps one file for each document, so the two folders are not the same files.
+    public static class Store
+    {
+        static string WithId(long id, string body)
+        {
+            var rest = body.Trim().Substring(1).Trim();
+            return rest == "}" ? $"{{\"id\":{id}}}" : $"{{\"id\":{id},{rest}";
+        }
+
+        public static string Answer(string method, string url, string body)
+        {
+            try
+            {
+                var folder = Environment.GetEnvironmentVariable("SANGRE_STORE") ?? "store";
+                var cut = url.IndexOf("://");
+                var path = cut < 0 ? url : url.Substring(cut + 3);
+                var query = "";
+                if (path.IndexOf('?') is var q and >= 0) { query = path.Substring(q + 1); path = path.Substring(0, q); }
+                var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) return "";
+                var dir = System.IO.Path.Combine(folder, parts[1]);
+                System.IO.Directory.CreateDirectory(dir);
+                string File(long id) => System.IO.Path.Combine(dir, id.ToString("D12") + ".json");
+                long limit = 0, after = 0;
+                var filters = new System.Collections.Generic.List<(string, string)>();
+                var criteria = "";   // ?where=... goes last, and runs to the end of the address
+                if (query.StartsWith("where=")) { criteria = query.Substring(6); query = ""; }
+                else if (query.IndexOf("&where=") is var w and >= 0) { criteria = query.Substring(w + 7); query = query.Substring(0, w); }
+                foreach (var pair in query.Split('&'))
+                {
+                    var eq = pair.IndexOf('=');
+                    if (eq < 0) continue;
+                    var (field, value) = (pair.Substring(0, eq), pair.Substring(eq + 1));
+                    if (field == "limit") limit = long.Parse(value);
+                    else if (field == "after") after = long.Parse(value);
+                    else filters.Add((field, value));
+                }
+                if (parts.Length == 2 && method == "GET")
+                {
+                    var found = new System.Collections.Generic.List<string>();
+                    var files = System.IO.Directory.GetFiles(dir, "*.json");
+                    Array.Sort(files, StringComparer.Ordinal);
+                    foreach (var file in files)
+                    {
+                        if (long.Parse(System.IO.Path.GetFileNameWithoutExtension(file)) <= after) continue;
+                        var doc = System.IO.File.ReadAllText(file);
+                        if (!filters.TrueForAll(f => Json.Text(doc, f.Item1) == f.Item2)) continue;
+                        if (!Json.Matches(doc, criteria)) continue;
+                        found.Add(doc);
+                        if (limit > 0 && found.Count >= limit) break;
+                    }
+                    return "[" + string.Join(",", found) + "]";
+                }
+                if (parts.Length == 2 && method == "POST")
+                {
+                    var counter = System.IO.Path.Combine(dir, "next");
+                    var next = System.IO.File.Exists(counter) ? long.Parse(System.IO.File.ReadAllText(counter)) + 1 : 1;
+                    System.IO.File.WriteAllText(counter, next.ToString());
+                    System.IO.File.WriteAllText(File(next), WithId(next, body));
+                    return WithId(next, body);
+                }
+                if (parts.Length < 3) return "";
+                var id = long.Parse(parts[2]);
+                var was = System.IO.File.Exists(File(id)) ? System.IO.File.ReadAllText(File(id)) : "";
+                if (method == "GET" || was == "") return was;
+                if (method == "DELETE") { System.IO.File.Delete(File(id)); return was; }
+                if (method == "PUT") { System.IO.File.WriteAllText(File(id), WithId(id, body)); return WithId(id, body); }
+                return "";
+            }
+            catch (Exception) { return ""; }
+        }
+    }
+
     // Reads JSON by path: "name", "items.0.price"; "" is the whole text. Nothing here throws: what is not there is "", 0 or empty.
     public static class Json
     {
@@ -178,6 +258,105 @@ namespace Sangre
             var keys = new System.Collections.Generic.List<string>();
             if (At(json, path) is { ValueKind: System.Text.Json.JsonValueKind.Object } e) foreach (var field in e.EnumerateObject()) keys.Add(field.Name);
             return keys;
+        }
+        // A filter written as text, tested against one document:
+        //   team = 'red' and (seats >= 10 or not active = true)     name contains 'an'     [address.city] != 'Lima'
+        // Words: and, or, not, contains, startswith, endswith. Values: 'text' ('' is one quote), a number, true, false,
+        // null. A field that is not in the document equals nothing: only != is true for it. "" matches everything.
+        public static bool Matches(string json, string criteria)
+        {
+            var t = Tokens(criteria);
+            if (t.Count == 0) return true;
+            var at = 0;
+            return Or(json, t, ref at);
+        }
+        static System.Collections.Generic.List<string> Tokens(string text)
+        {
+            var o = new System.Collections.Generic.List<string>();
+            var i = 0;
+            while (i < text.Length)
+            {
+                var c = text[i];
+                if (c is ' ' or '\t' or '\n' or '\r') { i++; continue; }
+                if (c == '\'')
+                {
+                    var quoted = new System.Text.StringBuilder("'");
+                    for (i++; i < text.Length; i++)
+                    {
+                        if (text[i] != '\'') { quoted.Append(text[i]); continue; }
+                        if (i + 1 < text.Length && text[i + 1] == '\'') { quoted.Append('\''); i++; continue; }
+                        break;
+                    }
+                    i++;
+                    o.Add(quoted.ToString());
+                    continue;
+                }
+                if (c is '(' or ')') { o.Add(c.ToString()); i++; continue; }
+                var start = i;
+                if (c is '=' or '!' or '<' or '>')
+                {
+                    for (i++; i < text.Length && text[i] is '=' or '>'; i++) { }
+                    o.Add(text.Substring(start, i - start));
+                    continue;
+                }
+                if (c == '[')
+                {
+                    while (i < text.Length && text[i] != ']') i++;
+                    o.Add(text.Substring(start + 1, i - start - 1));
+                    i++;
+                    continue;
+                }
+                while (i < text.Length && !(text[i] is ' ' or '\t' or '\n' or '\r' or '(' or ')' or '=' or '!' or '<' or '>' or '\'')) i++;
+                o.Add(text.Substring(start, i - start));
+            }
+            return o;
+        }
+        static bool Test(string doc, string field, string op, string value)
+        {
+            if (At(doc, field) is not { } e) return op is "!=" or "<>";
+            int order;
+            if (value.StartsWith("'"))
+            {
+                var (have, want) = (Text(doc, field), value.Substring(1));
+                if (op == "contains") return have.Contains(want, StringComparison.Ordinal);
+                if (op == "startswith") return have.StartsWith(want, StringComparison.Ordinal);
+                if (op == "endswith") return have.EndsWith(want, StringComparison.Ordinal);
+                order = Math.Sign(string.CompareOrdinal(have, want));
+            }
+            else if (value.ToLowerInvariant() is "true" or "false" or "null") order = e.GetRawText() == value.ToLowerInvariant() ? 0 : 1;
+            else
+            {
+                if (!double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var want)) return false;
+                if (e.ValueKind != System.Text.Json.JsonValueKind.Number) return false;
+                order = e.GetDouble().CompareTo(want);
+            }
+            return op switch { "=" or "==" => order == 0, "!=" or "<>" => order != 0, "<" => order < 0, "<=" => order <= 0, ">" => order > 0, ">=" => order >= 0, _ => false };
+        }
+        static bool One(string doc, System.Collections.Generic.List<string> t, ref int at)
+        {
+            if (at < t.Count && t[at].ToLowerInvariant() == "not") { at++; return !One(doc, t, ref at); }
+            if (at < t.Count && t[at] == "(")
+            {
+                at++;
+                var inner = Or(doc, t, ref at);
+                if (at < t.Count && t[at] == ")") at++;
+                return inner;
+            }
+            if (at + 2 >= t.Count) { at = t.Count; return false; }
+            at += 3;
+            return Test(doc, t[at - 3], t[at - 2].ToLowerInvariant(), t[at - 1]);
+        }
+        static bool And(string doc, System.Collections.Generic.List<string> t, ref int at)
+        {
+            var result = One(doc, t, ref at);
+            while (at < t.Count && t[at].ToLowerInvariant() == "and") { at++; var right = One(doc, t, ref at); result = result && right; }
+            return result;
+        }
+        static bool Or(string doc, System.Collections.Generic.List<string> t, ref int at)
+        {
+            var result = And(doc, t, ref at);
+            while (at < t.Count && t[at].ToLowerInvariant() == "or") { at++; var right = And(doc, t, ref at); result = result || right; }
+            return result;
         }
         public static string Quote(string text) => System.Text.Json.JsonSerializer.Serialize(text, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });   // text as a JSON string, quotes included
     }

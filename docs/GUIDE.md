@@ -254,6 +254,17 @@ Only numbers and `bool` can cross between .NET and the library for now.
   on a server are read and written the same way, and moving from one to the other is a change of address. The
   prefix is a constant and the handler a method's name. [sample/web](../sample/web) has a store of JSON documents
   behind it: list, read, add, delete, one file for each collection.
+- A ready store: `Http.Local("app://data", Store.Answer);` keeps collections of JSON documents on this machine, in
+  Blood's `kv` store. `POST app://data/customers` adds a document and numbers it (`"id"`), `GET .../customers/7`
+  reads one, `PUT` replaces, `DELETE` removes, and `GET .../customers` lists, with `?limit=20`, `?after=41` (the
+  next page), `?team=red` and `?where=` a criteria text, which goes last. Documents stay on disk: a page is read
+  from its place. The folder is `$SANGRE_STORE`, or `store` where the program runs. A request takes about 2 ms,
+  because the store is opened and closed each time; a filter walks the collection, there are no indexes yet.
+- Criteria, a filter written as text: `Json.Matches(document, "team = 'red' and (seats >= 10 or not active = true)")`.
+  Comparisons `=`, `!=`, `<`, `<=`, `>`, `>=`; `contains`, `startswith`, `endswith`; `and`, `or`, `not` and
+  brackets; values are `'text'` (`''` is one quote), a number, `true`, `false`, `null`; a field is a path, in `[ ]`
+  if you like: `[address.city]`. A field that is not there equals nothing. The same text works in the store's
+  `?where=`. No sorting yet.
 - JSON by path: `Json.Text(json, "lines.0.item")`, `Json.Number`, `Json.Has`, `Json.Count` (items of a list or fields
   of an object), `Json.Keys`, `Json.Raw` (that part, still JSON) and `Json.Quote(text)` to write a string into JSON.
   What is not there is `""`, `0` or empty: nothing throws. `System.Text.Json` and its attributes are not supported.
