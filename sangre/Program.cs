@@ -364,14 +364,44 @@ class Translator(Models model, string pkg)
             foreach (var arg in n.TypeArguments) Collect(arg);
             if (Mine(n) && n.TypeKind is TypeKind.Class or TypeKind.Struct && !instances.Contains(n, SymbolEqualityComparer.Default)) instances.Add((INamedTypeSymbol)n.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
         }
-        foreach (var node in all.Where(x => x is ExpressionSyntax)) Collect(model.GetTypeInfo(node).Type);
-        for (var i = 0; i < instances.Count; i++)
+        // Generic methods the same way: Largest<int> and Largest<string> are two Blood functions.
+        void Look(IEnumerable<SyntaxNode> nodes)
         {
-            SetArgs(instances[i]);
-            foreach (var node in instances[i].DeclaringSyntaxReferences[0].GetSyntax().DescendantNodes().Where(x => x is ExpressionSyntax)) Collect(model.GetTypeInfo(node).Type);
+            foreach (var node in nodes.Where(x => x is ExpressionSyntax))
+            {
+                Collect(model.GetTypeInfo(node).Type);
+                if (node is not InvocationExpressionSyntax || model.GetSymbolInfo(node).Symbol is not IMethodSymbol { IsGenericMethod: true } called || !Mine(called)) continue;
+                var use = called.OriginalDefinition.Construct(called.TypeArguments.Select(x => Real(x)!).ToArray());
+                if (use.TypeArguments.Any(Open) || methodInstances.Contains(use, SymbolEqualityComparer.Default)) continue;
+                foreach (var arg in use.TypeArguments) Collect(arg);
+                methodInstances.Add(use);
+            }
+        }
+        Look(all);
+        for (int i = 0, j = 0; i < instances.Count || j < methodInstances.Count;)
+        {
+            if (i < instances.Count)
+            {
+                SetArgs(instances[i]);
+                Look(instances[i++].DeclaringSyntaxReferences[0].GetSyntax().DescendantNodes());
+            }
+            else
+            {
+                typeArgs.Clear();
+                SetMethodArgs(methodInstances[j]);
+                Look(methodInstances[j++].DeclaringSyntaxReferences[0].GetSyntax().DescendantNodes());
+            }
         }
         typeArgs.Clear();
     }
+    readonly List<IMethodSymbol> methodInstances = [];
+    void SetMethodArgs(IMethodSymbol use)
+    {
+        for (var i = 0; i < use.TypeArguments.Length; i++) typeArgs[use.OriginalDefinition.TypeParameters[i]] = use.TypeArguments[i];
+    }
+    // The end of a generic method's name: Largest_i32. Inside the method itself T is read through typeArgs.
+    string Gen(IMethodSymbol m) => !m.IsGenericMethod ? ""
+        : "_" + string.Join("_", m.TypeArguments.Select(a => new string(Ty(a, m.DeclaringSyntaxReferences[0].GetSyntax()).Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray()).Trim('_')));
 
     public readonly StringBuilder Blood = new(), Bindings = new();
     public readonly List<string> Exports = [];
@@ -396,6 +426,11 @@ class Translator(Models model, string pkg)
     static readonly Dictionary<string, string> Bridge = new()
     {
         ["String.Contains"] = "{0}.contains({1})",
+        // ponytail: strings compare byte by byte here; .NET's string.CompareTo follows the culture (same for plain lowercase words)
+        ["IComparable.CompareTo"] = "sangre_cmp({0}, {1})",
+        ["Int32.CompareTo"] = "sangre_cmp({0}, {1})",
+        ["Double.CompareTo"] = "sangre_cmp({0}, {1})",
+        ["String.CompareTo"] = "sangre_cmp({0}, {1})",
         ["String.StartsWith"] = "{0}.starts_with({1})",
         ["String.EndsWith"] = "{0}.ends_with({1})",
         ["String.Trim"] = "{0}.trim()",
@@ -846,7 +881,17 @@ class Translator(Models model, string pkg)
                         break; // abstract: the classes below say what it does
                     case MethodDeclarationSyntax m:
                         if (!seen.Add(sym!.IsStatic ? m.Identifier.Text : $"{(family.ContainsKey(type) ? type.Name : TypeName(type))}.{m.Identifier.Text}")) throw new Unsupported(m, "overloads or duplicate method names");
-                        Method(m);
+                        if (sym is IMethodSymbol { IsGenericMethod: true } generic)
+                        {
+                            if (type.IsGenericType || family.ContainsKey(type)) throw new Unsupported(m, "a generic method in a generic class, or in a class with a base class or interface");
+                            foreach (var use in methodInstances.Where(u => SymbolEqualityComparer.Default.Equals(u.OriginalDefinition, generic)).ToList())
+                            {
+                                SetMethodArgs(use);
+                                Method(m);
+                            }
+                            foreach (var tp in generic.TypeParameters) typeArgs.Remove(tp);
+                        }
+                        else Method(m);
                         break;
                     case ConstructorDeclarationSyntax c when !sym!.IsStatic:
                         Method(c);
@@ -1090,14 +1135,13 @@ class Translator(Models model, string pkg)
         var owner = TypeName(sym.ContainingType);
         if (ctor is { Initializer: { } other } && other.ThisOrBaseKeyword.Text != "base") throw new Unsupported(m, "a constructor that calls another constructor of its own class");
         if (ctor != null && m.DescendantNodes().OfType<ReturnStatementSyntax>().Any()) throw new Unsupported(m, "return inside a constructor");
-        if (sym.IsGenericMethod) throw new Unsupported(m, "generic methods");
         foreach (var p in sym.Parameters) if (p.RefKind is not (RefKind.None or RefKind.Ref)) throw new Unsupported(m, "out/in parameters");
 
         drawing = sym.Parameters.Any(p => IsView(p.Type));
         thisType = sym.ContainingType;
         structThis = ctor != null;
-        var name = ctor != null ? "create" : sym.Name;
-        var isMain = name == "Main" && sym.IsStatic;
+        var name = ctor != null ? "create" : sym.Name + Gen(sym);
+        var isMain = sym.Name == "Main" && sym.IsStatic && ctor == null;
         if (isMain && OnlyMain != null && sym.ContainingType.Name != OnlyMain) return;
         var exported = !IsExe && sym.IsStatic && ctor == null && sym.DeclaredAccessibility == Accessibility.Public;
         if (isMain && !sym.ReturnsVoid) throw new Unsupported(m, "a Main that returns a value");
@@ -2584,7 +2628,7 @@ class Translator(Models model, string pkg)
                     throw new Unsupported(inv, $"'{inv.Expression}': it is not in this file and not in the bridge table");
                 var toBase = inv.Expression is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax }; // base.Method(): that class's own code
                 var recv = callee.IsStatic ? "" : inv.Expression is MemberAccessExpressionSyntax target && !toBase ? Atom(Expr(target.Expression)) : "this";
-                var fn = callee.IsStatic ? Id(callee.Name) : IsDispatched(callee) && !toBase ? Dispatcher(callee) : Fn(callee);
+                var fn = callee.IsStatic ? Id(callee.Name + Gen(callee)) : IsDispatched(callee) && !toBase ? Dispatcher(callee) : Fn(callee, callee.Name + Gen(callee));
                 if (!callee.IsStatic && IsShared(callee.ContainingType))
                 {
                     if (structThis && recv == "this") throw new Unsupported(inv, "calling a method of the object from its own constructor, in a class whose objects are shared (do it after `new`)");

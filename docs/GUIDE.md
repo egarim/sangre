@@ -165,8 +165,10 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `||`, `??` or `?:`, or in a loop condition, is refused: give its result a name first. A query result of objects
   can be looped over with `foreach` or read (`First(...).Name`), not kept in a list. See [Queries.cs](../sample/Queries.cs).
 - Generic classes of your own: `class Box<T>`, `class Pair<TKey, TValue>`, also one using another (`Stack<T>` giving a
-  `Box<T>`). Each use becomes its own Blood struct with its own methods (`Box<int>` is `Box_i32`). Not there: generic
-  methods, constraints that are used (`where T : IShape`), a generic class with a base class or an interface.
+  `Box<T>`), and generic methods: `static T Largest<T>(List<T> items) where T : IComparable<T>`, `Swap<T>(ref T a, ref T b)`.
+  Each use becomes its own Blood struct or function (`Box<int>` is `Box_i32`, `Largest<string>` is `Largest_str`).
+  `CompareTo` works on numbers and strings (strings byte by byte, where .NET follows the culture). Not there: a
+  generic method inside a generic class or a class with a base class, a generic class with a base class or an interface.
 - `Dictionary`: indexer, `Add`, `Remove`, `Clear`, `ContainsKey`, `ContainsValue`, `Count`, `Keys`, `Values`, `foreach`,
   and now `TryGetValue(key, out var value)`, `GetValueOrDefault`, `TryAdd` and `new Dictionary<string, int> { ["a"] = 1 }`.
   See [Generics.cs](../sample/Generics.cs).

@@ -1,4 +1,4 @@
-// Generic classes of your own, and more of Dictionary.
+// Generic classes and generic methods of your own, and more of Dictionary.
 // `sangre build sample/Generics.cs` makes a native executable; test.sh compares it with .NET.
 using System;
 using System.Collections.Generic;
@@ -54,6 +54,55 @@ class Stack<T>
 
 static class Generics
 {
+    // generic methods: one native function for each type they are used with
+    static T Last<T>(List<T> items) => items[items.Count - 1];
+
+    static void Swap<T>(ref T a, ref T b)
+    {
+        var keep = a;
+        a = b;
+        b = keep;
+    }
+
+    static T Largest<T>(List<T> items) where T : IComparable<T>
+    {
+        var best = items[0];
+        foreach (var item in items)
+            if (item.CompareTo(best) > 0) best = item;
+        return best;
+    }
+
+    static List<T> Repeat<T>(T item, int times)
+    {
+        var all = new List<T>();
+        for (var i = 0; i < times; i++) all.Add(item);
+        return all;
+    }
+
+    static string Describe<T>(string what, T value) => $"{what}: {value}";
+
+    static Box<T> Wrap<T>(T value) => new Box<T>(value);
+
+    static string Both<TA, TB>(TA a, TB b) => Describe("first", a) + ", " + Describe("second", b);
+
+    static void Methods()
+    {
+        var numbers = new List<int> { 3, 9, 4 };
+        var words = new List<string> { "pera", "uva", "manzana" };
+        Console.WriteLine($"{Last(numbers)} {Last(words)} {Largest(numbers)} {Largest(words)}");
+        var x = 1;
+        var y = 2;
+        Swap(ref x, ref y);
+        var left = "left";
+        var right = "right";
+        Swap(ref left, ref right);
+        Console.WriteLine($"{x} {y} {left} {right}");
+        Console.WriteLine($"{Repeat("ab", 3).Count} {Repeat(1.5, 2)[1]} {Describe("pi", 3.5)} {Describe("ok", true)}");
+        var wrapped = Wrap(7);
+        var word = Wrap("siete");
+        Console.WriteLine($"{wrapped.Get() + 1} {word.Get()} {Both(1, "uno")} {Both("dos", 2.5)}");
+    }
+
     static void Main()
     {
         var number = new Box<int>(41);
@@ -89,5 +138,6 @@ static class Generics
         ages["ana"] += 1;
         foreach (var entry in ages) Console.Write($"{entry.Key}={entry.Value} ");
         Console.WriteLine();
+        Methods();
     }
 }

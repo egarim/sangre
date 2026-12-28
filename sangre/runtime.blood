@@ -218,3 +218,13 @@ priv fn sangre_run(program: str, args: [str]) -> str needs { std.sys.Process } f
     let out = std.sys.Process.run_status(cmd)?
     return "${out.stdout}${out.stderr}"
 }
+
+priv fn sangre_cmp<T: std.Ord>(a: T, b: T) -> i32 {
+    if a < b {
+        return -1
+    }
+    if a > b {
+        return 1
+    }
+    return 0
+}
