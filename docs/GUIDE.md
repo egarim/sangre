@@ -255,16 +255,37 @@ Only numbers and `bool` can cross between .NET and the library for now.
   prefix is a constant and the handler a method's name. [sample/web](../sample/web) has a store of JSON documents
   behind it: list, read, add, delete, one file for each collection.
 - A ready store: `Http.Local("app://data", Store.Answer);` keeps collections of JSON documents on this machine, in
-  Blood's `kv` store. `POST app://data/customers` adds a document and numbers it (`"id"`), `GET .../customers/7`
-  reads one, `PUT` replaces, `DELETE` removes, and `GET .../customers` lists, with `?limit=20`, `?after=41` (the
-  next page), `?team=red` and `?where=` a criteria text, which goes last. Documents stay on disk: a page is read
-  from its place. The folder is `$SANGRE_STORE`, or `store` where the program runs. A request takes about 2 ms,
-  because the store is opened and closed each time; a filter walks the collection, there are no indexes yet.
+  Blood's `kv` store. With the address after `app://data`:
+
+  | Request | What it does |
+  |---|---|
+  | `POST /customers` | Adds the document in the body, numbers it (`"id"`) and returns it. |
+  | `GET /customers/7`, `PUT /customers/7`, `DELETE /customers/7` | Reads, replaces, removes one. |
+  | `GET /customers` | A list. `?limit=20`, `?skip=40`, `?after=41` (documents numbered above 41), `?order=seats` or `?order=seats desc`, `?team=red`, and `?where=` a criteria text, which goes last. |
+  | `POST /_index` with `{"collection":"customers","field":"team"}` | From then on `?team=red` and `?order=team` read the index and not the whole collection. |
+  | `POST /_batch` with `[{"method":"POST","path":"/customers","body":{...}}, ...]` | Several writes: all of them happen, or none. |
+  | `POST /_backup` with `{"name":"monday"}` | A copy of the whole store in the folder `<store>.backup-monday`, which must be new. To go back to it, stop the program and use that folder as the store. |
+
+  "" is "not found" (status 404 through `Http.Ask`). The folder is `$SANGRE_STORE`, or `store` where the program
+  runs; it stays open while the program runs, and only one program can have it open. Documents stay on disk: one is
+  read in about 40 microseconds, and an add takes about 5 ms because it is safely on disk when the answer comes
+  (1,000 adds in one `_batch` take 0.4 s). A collection's name is letters, digits, `-` and `_`. Without an index a
+  filter or an order walks the collection (about 6 ms for 20,000 documents); `?where=` always does. `?after=` is
+  for lists with no order; with `?order=` use `?skip=`. Under .NET the same class keeps one file for each
+  document, so an index changes nothing there and the two do not share a folder.
+- A server: `Http.Serve(8080, Store.Answer, token);` answers other programs on this machine at
+  `http://127.0.0.1:8080/data/customers` with the same requests; `Http.ServeAll` answers other machines too and
+  needs the token. The second argument is any method `(method, url, body) => answer` of yours; "" is status 404.
+  With a token a request must carry the header `"Authorization", "Bearer " + token`, or it gets 401. It does not
+  return, and it is for a console program. Requests are answered one at a time, which is what keeps many clients
+  safe. The traffic is not encrypted: over the internet put it behind a private network or a proxy with HTTPS.
+  One token is the whole sign-in: there are no users or rights yet. A client escapes what it puts in an address:
+  `$"{server}/data/customers?where={Http.Escape("team = 'red'")}"`. See `sample/server` and `sample/web`.
 - Criteria, a filter written as text: `Json.Matches(document, "team = 'red' and (seats >= 10 or not active = true)")`.
   Comparisons `=`, `!=`, `<`, `<=`, `>`, `>=`; `contains`, `startswith`, `endswith`; `and`, `or`, `not` and
   brackets; values are `'text'` (`''` is one quote), a number, `true`, `false`, `null`; a field is a path, in `[ ]`
   if you like: `[address.city]`. A field that is not there equals nothing. The same text works in the store's
-  `?where=`. No sorting yet.
+  `?where=`.
 - JSON by path: `Json.Text(json, "lines.0.item")`, `Json.Number`, `Json.Has`, `Json.Count` (items of a list or fields
   of an object), `Json.Keys`, `Json.Raw` (that part, still JSON) and `Json.Quote(text)` to write a string into JSON.
   What is not there is `""`, `0` or empty: nothing throws. `System.Text.Json` and its attributes are not supported.

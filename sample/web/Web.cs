@@ -52,6 +52,18 @@ static class Web
             "boss = null", "boss != null", "age > 5", "age != 5", "name contains 'x' or not (seats >= 13)", "seats = 'twelve'", "name >= 'Am' and name < 'Ao'", "" })
             Console.WriteLine($"  {criteria} -> {Json.Matches(doc, criteria)}");
 
+        // Order, pages, indexes, several writes at once and a backup, inside the program...
+        Shop("app://data", "");
+        // ...and the same against a server (sample/server), when SANGRE_SERVER names one: http://127.0.0.1:8787
+        var server = Environment.GetEnvironmentVariable("SANGRE_SERVER") ?? "";
+        if (server != "")
+        {
+            Shop(server + "/data", Environment.GetEnvironmentVariable("SERVER_TOKEN") ?? "");
+            var (refused, why) = Http.Ask("GET", server + "/data/shop", new[] { "Authorization", "Bearer wrong" }, "");
+            var (unsigned, silence) = Http.Ask("GET", server + "/data/shop", new string[0], "");
+            Console.WriteLine($"a wrong token: status {refused}; no token: status {unsigned}{why}{silence}");
+        }
+
         // The network part prints the same on .NET and native only while the server answers the same; test.sh leaves it out.
         var live = Environment.GetEnvironmentVariable("SANGRE_WEB") ?? "";
         if (live != "1") return;
@@ -60,6 +72,61 @@ static class Web
         var (lost, nothing) = Http.Ask("GET", "https://nope.invalid/", new string[0], "");
         var (missing, page) = Http.Ask("GET", "https://httpbin.org/status/404", new string[0], "");
         Console.WriteLine($"no such host: status {lost}, body '{nothing}'; a page that is not there: status {missing}");
+    }
+
+    static string Names(string list)
+    {
+        var names = "";
+        for (var i = 0; i < Json.Count(list, ""); i++) names += (i == 0 ? "" : " ") + Json.Text(list, $"{i}.name");
+        return names;
+    }
+
+    // The same requests work inside the program (app://data) and against a server (http://...): only the address
+    // changes, and what goes over the network has its spaces and signs escaped.
+    static void Shop(string at, string token)
+    {
+        var remote = at.StartsWith("http");
+        var headers = new string[0];
+        if (token != "") headers = new[] { "Authorization", "Bearer " + token };
+        var names = new[] { "saw", "nail", "glue", "rope", "tape", "file" };
+        var prices = new[] { "12.5", "0.05", "3", "-1", "null", "3" };
+        for (var i = 0; i < names.Length; i++)
+            Http.Send("POST", $"{at}/shop", headers, $"{{\"name\":\"{names[i]}\",\"price\":{prices[i]},\"kind\":\"{(i % 2 == 0 ? "tool" : "part")}\"}}");
+        Http.Send("POST", $"{at}/shop", headers, "{\"name\":\"gift\"}");
+
+        var down = remote ? Http.Escape("price desc") : "price desc";
+        var where = "price >= 3 and kind = 'tool'";
+        if (remote) where = Http.Escape(where);
+        var byPrice = Names(Http.Send("GET", $"{at}/shop?order=price", headers, ""));
+        var dearest = Names(Http.Send("GET", $"{at}/shop?order={down}&limit=2", headers, ""));
+        var parts = Names(Http.Send("GET", $"{at}/shop?kind=part&after=2", headers, ""));
+        Console.WriteLine($"shop at {(remote ? "a server" : at)}");
+        Console.WriteLine($"  by price: {byPrice}; the dearest two: {dearest}; parts after number 2: {parts}");
+        Console.WriteLine($"  by name, the second page: {Names(Http.Send("GET", $"{at}/shop?order=name&skip=2&limit=2", headers, ""))}");
+        Console.WriteLine($"  tools from 3 up, by price: {Names(Http.Send("GET", $"{at}/shop?order=price&where={where}", headers, ""))}");
+
+        // An index: the same answers, read from the index and not by walking the collection.
+        Console.WriteLine($"  {Http.Send("POST", $"{at}/_index", headers, "{\"collection\":\"shop\",\"field\":\"price\"}")}");
+        Http.Send("POST", $"{at}/_index", headers, "{\"collection\":\"shop\",\"field\":\"kind\"}");
+        Console.WriteLine($"  the same with indexes: {byPrice == Names(Http.Send("GET", $"{at}/shop?order=price", headers, ""))} {dearest == Names(Http.Send("GET", $"{at}/shop?order={down}&limit=2", headers, ""))} {parts == Names(Http.Send("GET", $"{at}/shop?kind=part&after=2", headers, ""))}");
+        Http.Send("PUT", $"{at}/shop/2", headers, "{\"name\":\"nail\",\"price\":99,\"kind\":\"part\"}");
+        Http.Send("DELETE", $"{at}/shop/1", headers, "");
+        Console.WriteLine($"  after a change and a delete: {Names(Http.Send("GET", $"{at}/shop?order=price", headers, ""))}; parts: {Names(Http.Send("GET", $"{at}/shop?kind=part", headers, ""))}");
+
+        // Several writes that happen together or not at all.
+        var good = "[{\"method\":\"POST\",\"path\":\"/shop\",\"body\":{\"name\":\"axe\",\"price\":40,\"kind\":\"tool\"}},{\"method\":\"DELETE\",\"path\":\"/shop/3\"},{\"method\":\"PUT\",\"path\":\"/shop/4\",\"body\":{\"name\":\"rope\",\"price\":7,\"kind\":\"part\"}}]";
+        Console.WriteLine($"  a batch: {Http.Send("POST", $"{at}/_batch", headers, good)}");
+        var bad = "[{\"method\":\"POST\",\"path\":\"/shop\",\"body\":{\"name\":\"ghost\"}},{\"method\":\"PUT\",\"path\":\"/shop/999\",\"body\":{\"name\":\"nobody\"}}]";
+        var (failed, nothing) = Http.Ask("POST", $"{at}/_batch", headers, bad);
+        Console.WriteLine($"  a batch with one write that cannot be done: status {failed}{nothing}; by price now: {Names(Http.Send("GET", $"{at}/shop?order=price", headers, ""))}");
+
+        // A copy of the whole store, taken while it is in use. A name is used once.
+        var (copied, copy) = Http.Ask("POST", $"{at}/_backup", headers, "{\"name\":\"copy1\"}");
+        var (again, second) = Http.Ask("POST", $"{at}/_backup", headers, "{\"name\":\"copy1\"}");
+        Console.WriteLine($"  backup: status {copied}, {Json.Has(copy, "documents")}; the same name again: status {again}{second}");
+        var (nonsense, a) = Http.Ask("POST", $"{at}/shop", headers, "nonsense");
+        var (badName, b) = Http.Ask("POST", $"{at}/bad.name", headers, "{}");
+        Console.WriteLine($"  a body that is not an object: status {nonsense}{a}; a name with a dot: status {badName}{b}");
     }
 }
 
