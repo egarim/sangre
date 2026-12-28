@@ -1,6 +1,7 @@
 // C# that Sangre refused before: an initializer after a constructor call, tuples, HashSet,
 // and generic methods that are virtual or that an interface asks for.
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -114,6 +115,8 @@ static class Gaps
         grid[(1, 2)] = "a";
         grid[(2, 1)] = "b";
         Console.WriteLine($"{grid.Keys.Count(k => k.Item1 > 1)} {string.Join("", grid.Values.OrderByDescending(v => v))}");
+        Thread.Sleep(1);
+        Console.WriteLine($"{Math.Sqrt(16)} {Math.Floor(2.7)} {Math.Pow(2, 10)} {(int)(Math.Cos(0) * 10 + (3 + 4) * 0.5)}");
         var who = new Person { Name = "Di", Age = 9, Home = (5, 6) };
         who.Home.X = 50;
         var (n2, _) = who.Pair();
