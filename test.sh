@@ -31,12 +31,33 @@ dotnet run --project sample/shop > out/shop/dotnet.txt
 ./out/shop/shop > out/shop/native.txt
 diff out/shop/dotnet.txt out/shop/native.txt && echo "same output ($(wc -l < out/shop/native.txt | tr -d ' ') lines)"
 
-echo "== program: sample/web (JSON by path, criteria as text, Http.Local, the kv document store), native output vs .NET output"
+echo "== program: sample/web with sample/server (JSON by path, criteria, Http.Local, the document store, the same store behind Http.Serve), native output vs .NET output"
 ./sangre.sh build sample/web
-rm -rf out/web/store-net out/web/store-native
-SANGRE_STORE=out/web/store-net dotnet run --project sample/web > out/web/dotnet.txt
-SANGRE_STORE=out/web/store-native ./out/web/web > out/web/native.txt
+./sangre.sh build sample/server
+dotnet build sample/server -v q > /dev/null
+rm -rf out/web/store-* out/server/store-*
+SANGRE_STORE=out/server/store-native SERVER_TOKEN=test SERVER_PORT=18791 ./out/server/server > /dev/null &
+native_server=$!
+SANGRE_STORE=out/server/store-net SERVER_TOKEN=test SERVER_PORT=18792 dotnet sample/server/bin/Debug/net10.0/server.dll > /dev/null &
+net_server=$!
+trap 'kill $native_server $net_server 2> /dev/null || true' EXIT
+for port in 18791 18792; do
+    tries=0
+    until curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"; do tries=$((tries + 1)); [ "$tries" -lt 50 ] || { echo "the server on port $port did not start"; exit 1; }; sleep 0.2; done
+done
+SANGRE_STORE=out/web/store-net SANGRE_SERVER=http://127.0.0.1:18792 SERVER_TOKEN=test dotnet run --project sample/web > out/web/dotnet.txt
+SANGRE_STORE=out/web/store-native SANGRE_SERVER=http://127.0.0.1:18791 SERVER_TOKEN=test ./out/web/web > out/web/native.txt
 diff out/web/dotnet.txt out/web/native.txt && echo "same output ($(wc -l < out/web/native.txt | tr -d ' ') lines)"
+# Many clients at once: 60 adds from 12 clients must leave 60 documents, numbered 1 to 60.
+seq 1 60 | xargs -P 12 -I{} curl -s -m 10 -o /dev/null -H "Authorization: Bearer test" -d '{"n":{}}' http://127.0.0.1:18791/data/crowd
+crowd=$(curl -s -H "Authorization: Bearer test" "http://127.0.0.1:18791/data/crowd?order=id%20desc&limit=1" | grep -c '"id":60,')
+[ "$crowd" = 1 ] && echo "60 adds from 12 clients at once: 60 documents" || { echo "the crowd lost a document"; exit 1; }
+# What a stranger may send must not stop the server.
+for bad in '{' '' '[1]' '{"a":1e999999}'; do curl -s -m 5 -o /dev/null -H "Authorization: Bearer test" -d "$bad" http://127.0.0.1:18791/data/crowd; done
+for bad in 'limit=abc' 'order=' 'where=((((((((' 'where=not%20not%20not' 'skip=-1' 'after=99999999999999999999999999'; do curl -s -m 5 -o /dev/null -H "Authorization: Bearer test" "http://127.0.0.1:18791/data/crowd?$bad"; done
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer test' http://127.0.0.1:18791/data/crowd/60)" = 200 ] && echo "still answering after bad requests" || { echo "the server stopped"; exit 1; }
+kill $native_server $net_server
+trap - EXIT
 
 echo "== program: sample/Lists.cs (List<T>), native output vs .NET output"
 ./sangre.sh build sample/Lists.cs

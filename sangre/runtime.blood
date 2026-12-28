@@ -384,6 +384,30 @@ priv fn sangre_crit(doc: str, text: str) -> bool {
     return sangre_crit_run(doc, sangre_crit_tokens(text))
 }
 
+// Text made safe to put in an address: every byte but letters, digits and - _ . ~ becomes %XX.
+priv fn sangre_escape(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let plain = (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 45u8 || c == 95u8 || c == 46u8 || c == 126u8
+        if !plain {
+            out.push(text[from..i])
+            out.push("%")
+            let high = (c / 16u8).to_u64()
+            let low = (c % 16u8).to_u64()
+            out.push(hex[high..(high + 1)])
+            out.push(hex[low..(low + 1)])
+            from = i + 1
+        }
+        i += 1
+    }
+    out.push(text[from..])
+    return out
+}
+
 priv fn sangre_sleep(ms: i32) needs { std.sys.Clock } {
     std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
 }
@@ -530,21 +554,88 @@ priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str nee
 }
 
 // ---- store
-// Collections of JSON documents in Blood's kv store, as the answers of a small server:
-//   GET /name                 every document, as a list      ?limit=20  ?after=41  ?field=value  ?where=criteria (last)
-//   GET /name/7               one document
-//   POST /name                adds the body, numbers it, returns it
-//   PUT /name/7               replaces it          DELETE /name/7   removes it and returns what it was
-// "" is "not found". Keys are name/000000000007, so a collection is one sorted run on disk: a page is read from its
-// place, and nothing is loaded but the documents that are returned.
-// ponytail: a filter walks the collection from `after`; an index on the field is the upgrade.
-priv fn sangre_store_key(name: str, id: u64) -> str {
-    let digits = "${id}"
-    let key = "${name}/"
+// Collections of JSON documents in Blood's kv store, as the answers of a small server. The address is
+// anything://host/name... or /host/name...; only what follows the host matters.
+//   GET /name            a list      ?limit=20 ?skip=40 ?after=41 ?order=seats or ?order=seats desc ?field=value ?where=criteria (last)
+//   GET /name/7          one document
+//   POST /name           adds the body, numbers it ("id"), returns it
+//   PUT /name/7          replaces it          DELETE /name/7   removes it and returns what it was
+//   POST /_index         {"collection":"people","field":"team"}: field=value and order=field then read only what they need
+//   POST /_batch         [{"method":"POST","path":"/people","body":{...}}, ...]: all of them or none
+//   POST /_backup        {"name":"monday"}: a copy of the whole store in the folder <store>.backup-monday, which must be new
+// A collection's name is letters, digits, - and _.
+// "" is "not found". Keys: name/000000000007 is a document, #/name its counter, #i/name its indexed fields,
+// ~/name/field/sortkey/000000000007 an index entry. Keys are sorted on disk, so a page or one value of an
+// indexed field is read from its place.
+service SangreDb {
+    fn ask(method: str, url: str, body: str) -> str
+}
+
+priv fn sangre_store_close(move db: std.sync.Shared<std.sync.Mutex<kv.KvDb>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move db) { move value => value.close_quiet() }
+}
+
+// The store stays open while the program runs: main opens it once and provides this layer.
+layer SangreDb.Live(move db: std.sync.Shared<std.sync.Mutex<kv.KvDb>>, folder: str): SangreDb needs { std.sys.Fs } {
+    defer sangre_store_close(move db)
+
+    fn ask(method: str, url: str, body: str) -> str {
+        std.sync.Shared.with_mutex(db, { mut open => try { sangre_store_do(mut open, folder, method, url, body)? } catch { _ => "" } })
+    }
+}
+
+// The folder is $SANGRE_STORE, or "store" under the folder the program runs in. Only one program can have it open.
+priv fn sangre_store_folder() -> str needs { std.sys.Env } {
+    return match std.sys.Env.var("SANGRE_STORE") { .Some(set) => set, .None => "store" }
+}
+
+priv fn sangre_store_open(folder: str) -> std.sync.Shared<std.sync.Mutex<kv.KvDb>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    loop {
+        match try kv.KvDb.open(folder) {
+            .Ok(db) => { return std.sync.Shared.new_mutex<kv.KvDb>(db) },
+            .Err(_) => {
+                std.sys.Stdio.eprintln("sangre: the store in '${folder}' cannot be opened; another program may have it open")
+                std.sys.Process.exit(1u8)
+            }
+        }
+    }
+}
+
+priv fn sangre_store(method: str, url: str, body: str) -> str needs { SangreDb } {
+    return SangreDb.ask(method, url, body)
+}
+
+priv fn sangre_store_pad(n: u64, width: u64) -> str {
+    let digits = "${n}"
+    let out = ""
     let i: u64 = digits.len()
-    while i < 12 { key.push("0"); i += 1 }
-    key.push(digits)
-    return key
+    while i < width { out.push("0"); i += 1 }
+    out.push(digits)
+    return out
+}
+
+priv fn sangre_store_key(name: str, id: u64) -> str {
+    return "${name}/${sangre_store_pad(id, 12)}"
+}
+
+priv fn sangre_store_name_ok(name: str) -> bool {
+    if name.len() == 0 || name.len() > 64 || name.byte(0) == 95u8 { return false }
+    let i: u64 = 0
+    while i < name.len() {
+        let c = name.byte(i)
+        if !((c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 45u8 || c == 95u8) { return false }
+        i += 1
+    }
+    return true
+}
+
+// A document is one JSON object, whole and well formed: a broken one would break every list it is in.
+priv fn sangre_store_is_object(body: str) -> bool {
+    let bytes = std.bytes.of_str(body)
+    let at: u64 = std.json.skip_ws(bytes, 0)
+    if at >= bytes.len() || bytes[at] != 123u8 { return false }
+    try { std.json.skip_value(bytes, mut at)? } catch { _ => { return false } }
+    return std.json.skip_ws(bytes, at) == bytes.len()
 }
 
 priv fn sangre_store_with_id(id: u64, body: str) -> str {
@@ -553,92 +644,320 @@ priv fn sangre_store_with_id(id: u64, body: str) -> str {
     return "{\"id\":${id},${rest}"
 }
 
-priv fn sangre_store_matches(doc: str, filters: [str]) -> bool {
+// What a field sorts by: nothing and null first, then numbers by size, then texts by their letters.
+priv fn sangre_store_sortkey_of(raw: str, text: str) -> str {
+    if raw.len() == 0 { return "!" }
+    if raw.byte(0) == 34u8 { return "s${text}" }
+    let number: f64 = try { std.num.parse_f64(raw)? } catch { _ => { return "!${raw}" } }
+    // ponytail: six decimals, and numbers up to about four million millions, fit the sortable form
+    let held: f64 = if number > 4000000000000.0 { 4000000000000.0 } else if number < -4000000000000.0 { -4000000000000.0 } else { number }
+    let micro = std.f64.floor(held * 1000000.0 + 0.5).to_i64() + 4611686018427387904
+    return "n${sangre_store_pad(micro.to_u64(), 20)}"
+}
+
+priv fn sangre_store_sortkey(doc: str, field: str) -> str {
+    return sangre_store_sortkey_of(sangre_json_raw(doc, field), sangre_json_text(doc, field))
+}
+
+priv fn sangre_store_matches(doc: str, filters: [str], criteria: Vec<str>) -> bool {
     let i: u64 = 0
     while i + 1 < filters.len() {
         if sangre_json_text(doc, filters[i]) != filters[i + 1] { return false }
         i += 2
     }
-    return true
+    return sangre_crit_run(doc, criteria)
 }
 
-priv fn sangre_store_do(mut db: kv.KvDb, method: str, url: str, body: str) -> str needs { std.sys.Fs } fails { kv.Error, std.Malformed, std.Overflow } {
-    let cut = (try url.find("://")).ok()
-    let path: str = match cut { .Some(at) => url[(at + 3)..].clone(), .None => url.clone() }
-    let query: str = ""
-    match (try path.find("?")).ok() { .Some(at) => { query = path[(at + 1)..].clone(); path = path[..at].clone() }, .None => {} }
+priv fn sangre_store_fields(mut db: kv.KvDb, name: str) -> Vec<str> needs { std.sys.Fs } fails { kv.Error, std.Malformed } {
+    let fields: Vec<str> = []
+    match db.get(std.bytes.of_str("#i/${name}"))? {
+        .Some(list) => { for field in std.text.split(std.bytes.to_str(list)?, ",") { if field.len() > 0 { fields.push(field.clone()) } } },
+        .None => {}
+    }
+    return fields
+}
+
+// The ids an index holds under a prefix, in the index's order.
+priv fn sangre_store_ids(db: kv.KvDb, prefix: str) -> Vec<u64> needs { std.sys.Fs } fails { kv.Error } {
+    let ids: Vec<u64> = []
+    let _ = db.scan_prefix_each(std.bytes.of_str(prefix)) { k, v =>
+        let key = std.bytes.to_str(k) ?? ""
+        if key.len() >= 12 { ids.push(std.num.parse_u64(key[(key.len() - 12)..]) ?? 0) }
+    }?
+    return ids
+}
+
+priv fn sangre_store_list(mut db: kv.KvDb, name: str, query: str) -> str needs { std.sys.Fs } fails { kv.Error, std.Malformed, std.Overflow } {
+    let rest: str = query.clone()
     let criteria: Vec<str> = []       // ?where=... is a criteria text; it goes last, and runs to the end of the address
-    if std.text.starts_with(query, "where=") { criteria = sangre_crit_tokens(query[6..]); query = "" }
-    match (try query.find("&where=")).ok() { .Some(at) => { criteria = sangre_crit_tokens(query[(at + 7)..]); query = query[..at].clone() }, .None => {} }
-    let parts: Vec<str> = []
-    for part in std.text.split(path, "/") { if part.len() > 0 { parts.push(part.clone()) } }
-    if parts.len() < 2 { return "" }           // parts[0] is the host of the address: app://data/customers/7
-    let name = parts[1].clone()
+    if std.text.starts_with(rest, "where=") { criteria = sangre_crit_tokens(rest[6..]); rest = "" }
+    match (try rest.find("&where=")).ok() { .Some(at) => { criteria = sangre_crit_tokens(rest[(at + 7)..]); rest = rest[..at].clone() }, .None => {} }
     let limit: u64 = 0
+    let skip: u64 = 0
     let after: u64 = 0
+    let order: str = ""
+    let down = false
     let filters: Vec<str> = []
-    for pair in std.text.split(query, "&") {
+    for pair in std.text.split(rest, "&") {
         match (try pair.find("=")).ok() {
             .Some(at) => {
                 let field = pair[..at].clone()
                 let value = pair[(at + 1)..].clone()
                 if field == "limit" { limit = std.num.parse_u64(value)? }
+                else if field == "skip" { skip = std.num.parse_u64(value)? }
                 else if field == "after" { after = std.num.parse_u64(value)? }
+                else if field == "order" {
+                    down = std.text.ends_with(value, " desc")
+                    order = if down { value[..(value.len() - 5)].clone() } else if std.text.ends_with(value, " asc") { value[..(value.len() - 4)].clone() } else { value }
+                }
                 else { filters.push(field); filters.push(value) }
             },
             .None => {}
         }
     }
-    if parts.len() == 2 && method == "GET" {
-        let out = "["
-        let taken: u64 = 0
-        let bad = false
+    let indexed = sangre_store_fields(mut db, name)?
+    // Which documents to look at, and in which order. `ids` is used when an index gave them.
+    let ids: Vec<u64> = []
+    let by_ids = false
+    if order.len() > 0 && sangre_index_of(indexed, order) >= 0 {
+        ids = sangre_store_ids(db, "~/${name}/${order}/")?
+        if down { ids.reverse() }
+        by_ids = true
+    } else if order.len() == 0 {
+        let i: u64 = 0
+        while i + 1 < filters.len() && !by_ids {
+            if sangre_index_of(indexed, filters[i]) >= 0 {
+                // The value may be stored as a text, as a number, or as true, false or null.
+                ids = sangre_store_ids(db, "~/${name}/${filters[i]}/s${filters[i + 1]}\u{1}")?
+                for id in sangre_store_ids(db, "~/${name}/${filters[i]}/!${filters[i + 1]}\u{1}")? { ids.push(id) }
+                if filters[i + 1].len() == 0 { for id in sangre_store_ids(db, "~/${name}/${filters[i]}/!null\u{1}")? { ids.push(id) } }
+                let as_number = sangre_store_sortkey_of(filters[i + 1], "")
+                if as_number.byte(0) == 110u8 { for id in sangre_store_ids(db, "~/${name}/${filters[i]}/${as_number}\u{1}")? { ids.push(id) } }
+                ids.sort_u64()
+                by_ids = true
+            }
+            i += 2
+        }
+    }
+    let out = "["
+    let taken: u64 = 0
+    let passed: u64 = 0
+    if by_ids {
+        for id in ids {
+            if order.len() == 0 && id <= after { continue }
+            if limit > 0 && taken >= limit { break }
+            let doc: str = match db.get(std.bytes.of_str(sangre_store_key(name, id)))? { .Some(v) => std.bytes.to_str(v)?, .None => "" }
+            if doc.len() == 0 || !sangre_store_matches(doc, filters, criteria) { continue }
+            passed += 1
+            if passed <= skip { continue }
+            if taken > 0 { out.push(",") }
+            out.push(doc)
+            taken += 1
+        }
+        out.push("]")
+        return out
+    }
+    if order.len() == 0 {
         let _ = db.scan_each_while(.Some(std.bytes.of_str(sangre_store_key(name, after + 1))), .Some(std.bytes.of_str("${name}0"))) { k, v =>
             let doc = std.bytes.to_str(v) ?? ""
-            if doc.len() == 0 { bad = true }
-            if doc.len() > 0 && sangre_store_matches(doc, filters) && sangre_crit_run(doc, criteria) {
-                if taken > 0 { out.push(",") }
-                out.push(doc)
-                taken += 1
+            if doc.len() > 0 && sangre_store_matches(doc, filters, criteria) {
+                passed += 1
+                if passed > skip {
+                    if taken > 0 { out.push(",") }
+                    out.push(doc)
+                    taken += 1
+                }
             }
             limit == 0 || taken < limit
         }?
         out.push("]")
         return out
     }
-    if parts.len() == 2 && method == "POST" {
-        let counter = std.bytes.of_str("#/${name}")
-        let next: u64 = match db.get(counter)? { .Some(n) => std.num.parse_u64(std.bytes.to_str(n)?)? + 1, .None => 1 }
-        let doc = sangre_store_with_id(next, body)
-        let batch = kv.WriteBatch.new()
-        batch.put(counter, std.bytes.of_str("${next}"))
-        batch.put(std.bytes.of_str(sangre_store_key(name, next)), std.bytes.of_str(doc))
-        db.write_batch(batch)?
-        return doc
+    // ponytail: an order with no index reads every matching document and sorts them in memory; index the field.
+    let rows: Vec<str> = []
+    let _ = db.scan_each(.Some(std.bytes.of_str(sangre_store_key(name, 0))), .Some(std.bytes.of_str("${name}0"))) { k, v =>
+        let doc = std.bytes.to_str(v) ?? ""
+        let key = std.bytes.to_str(k) ?? ""
+        if doc.len() > 0 && key.len() >= 12 && sangre_store_matches(doc, filters, criteria) {
+            rows.push("${sangre_store_sortkey(doc, order)}\u{1}${key[(key.len() - 12)..]}")
+        }
+    }?
+    rows.sort()
+    if down { rows.reverse() }
+    for row in rows {
+        passed += 1
+        if passed <= skip { continue }
+        if limit > 0 && taken >= limit { break }
+        if taken > 0 { out.push(",") }
+        out.push(match db.get(std.bytes.of_str("${name}/${row[(row.len() - 12)..]}"))? { .Some(v) => std.bytes.to_str(v)?, .None => "" })
+        taken += 1
     }
-    if parts.len() < 3 { return "" }
-    let id = std.num.parse_u64(parts[2])?
-    let key = std.bytes.of_str(sangre_store_key(name, id))
-    let found: str = match db.get(key)? { .Some(v) => std.bytes.to_str(v)?, .None => "" }
-    if method == "GET" || found.len() == 0 { return found }
-    if method == "DELETE" { db.delete(key)?; return found }
-    if method == "PUT" {
-        let doc = sangre_store_with_id(id, body)
-        db.put(key, std.bytes.of_str(doc))?
-        return doc
-    }
-    return ""
+    out.push("]")
+    return out
 }
 
-// The folder is $SANGRE_STORE, or "store" under the folder the program runs in.
-priv fn sangre_store(method: str, url: str, body: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    let folder: str = match std.sys.Env.var("SANGRE_STORE") { .Some(set) => set, .None => "store" }
-    try {
-        // ponytail: the store is opened and closed for each request (about 2 ms), because a handler has nowhere to keep it
-        // open. A small memtable keeps the log that is read back on open short. Keeping it open is the upgrade.
-        let db = kv.KvDb.open_with(folder, kv.Config { memtable_bytes: 262144 })?
-        let out: str = try { sangre_store_do(mut db, method, url, body)? } catch { _ => { "" } }
-        db.close_quiet()
+// One write, put into `batch` and not yet into the store: the document it leaves, or "" when it cannot be done.
+// `counters` holds name, next, name, next for collections this batch already numbered.
+priv fn sangre_store_plan(mut db: kv.KvDb, mut batch: kv.WriteBatch, mut counters: Vec<str>, method: str, parts: Vec<str>, body: str) -> str needs { std.sys.Fs } fails { kv.Error, std.Malformed, std.Overflow } {
+    if parts.len() == 0 || !sangre_store_name_ok(parts[0]) { return "" }
+    if method != "DELETE" && !sangre_store_is_object(body) { return "" }
+    let name = parts[0].clone()
+    let fields = sangre_store_fields(mut db, name)?
+    if parts.len() == 1 && method == "POST" {
+        let next: u64 = 0
+        let i: u64 = 0
+        while i + 1 < counters.len() {
+            if counters[i] == name { next = std.num.parse_u64(counters[i + 1])? + 1; counters[i + 1] = "${next}" }
+            i += 2
+        }
+        if next == 0 {
+            next = match db.get(std.bytes.of_str("#/${name}"))? { .Some(n) => std.num.parse_u64(std.bytes.to_str(n)?)? + 1, .None => 1 }
+            counters.push(name.clone())
+            counters.push("${next}")
+        }
+        let doc = sangre_store_with_id(next, body)
+        batch.put(std.bytes.of_str("#/${name}"), std.bytes.of_str("${next}"))
+        batch.put(std.bytes.of_str(sangre_store_key(name, next)), std.bytes.of_str(doc))
+        for field in fields { batch.put(std.bytes.of_str("~/${name}/${field}/${sangre_store_sortkey(doc, field)}\u{1}${sangre_store_pad(next, 12)}"), std.bytes.of_str("")) }
+        return doc
+    }
+    if parts.len() < 2 || (method != "PUT" && method != "DELETE") { return "" }
+    let id = std.num.parse_u64(parts[1])?
+    let key = std.bytes.of_str(sangre_store_key(name, id))
+    let was: str = match db.get(key)? { .Some(v) => std.bytes.to_str(v)?, .None => "" }
+    if was.len() == 0 { return "" }
+    for field in fields { batch.delete(std.bytes.of_str("~/${name}/${field}/${sangre_store_sortkey(was, field)}\u{1}${sangre_store_pad(id, 12)}")) }
+    if method == "DELETE" { batch.delete(key); return was }
+    let doc = sangre_store_with_id(id, body)
+    batch.put(key, std.bytes.of_str(doc))
+    for field in fields { batch.put(std.bytes.of_str("~/${name}/${field}/${sangre_store_sortkey(doc, field)}\u{1}${sangre_store_pad(id, 12)}"), std.bytes.of_str("")) }
+    return doc
+}
+
+priv fn sangre_store_parts(path: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    for part in std.text.split(path, "/") { if part.len() > 0 { parts.push(part.clone()) } }
+    return parts
+}
+
+priv fn sangre_store_do(mut db: kv.KvDb, folder: str, method: str, url: str, body: str) -> str needs { std.sys.Fs } fails { kv.Error, std.Malformed, std.Overflow } {
+    let path: str = match (try url.find("://")).ok() { .Some(at) => url[(at + 3)..].clone(), .None => url.clone() }
+    let query: str = ""
+    match (try path.find("?")).ok() { .Some(at) => { query = path[(at + 1)..].clone(); path = path[..at].clone() }, .None => {} }
+    let all = sangre_store_parts(path)
+    if all.len() < 2 { return "" }           // all[0] is the host of the address: app://data/customers/7
+    let parts: Vec<str> = []
+    let i: u64 = 1
+    while i < all.len() { parts.push(all[i].clone()); i += 1 }
+    let name = parts[0].clone()
+    if name == "_index" && method == "POST" {
+        let collection = sangre_json_text(body, "collection")
+        let field = sangre_json_text(body, "field")
+        if !sangre_store_name_ok(collection) || field.len() == 0 || field.len() > 64 { return "" }
+        if (try field.find("/")).ok() is .Some(_) || (try field.find("\u{1}")).ok() is .Some(_) { return "" }
+        let fields = sangre_store_fields(mut db, collection)?
+        let batch = kv.WriteBatch.new()
+        let count: u64 = 0
+        let _ = db.scan_each(.Some(std.bytes.of_str(sangre_store_key(collection, 0))), .Some(std.bytes.of_str("${collection}0"))) { k, v =>
+            let doc = std.bytes.to_str(v) ?? ""
+            let key = std.bytes.to_str(k) ?? ""
+            if doc.len() > 0 && key.len() >= 12 {
+                batch.put(std.bytes.of_str("~/${collection}/${field}/${sangre_store_sortkey(doc, field)}\u{1}${key[(key.len() - 12)..]}"), std.bytes.of_str(""))
+                count += 1
+            }
+        }?
+        if sangre_index_of(fields, field) < 0 {
+            fields.push(field.clone())
+            batch.put(std.bytes.of_str("#i/${collection}"), std.bytes.of_str(std.text.join(fields, ",")))
+        }
+        db.write_batch(batch)?
+        return "{\"collection\":${std.json.encode(collection)},\"field\":${std.json.encode(field)},\"documents\":${count}}"
+    }
+    if name == "_batch" && method == "POST" {
+        let batch = kv.WriteBatch.new()
+        let counters: Vec<str> = []
+        let out = "["
+        let n = sangre_json_count(body, "")
+        let at: i32 = 0
+        while at < n {
+            let op = sangre_json_raw(body, "${at}")
+            let done = sangre_store_plan(mut db, mut batch, mut counters, sangre_json_text(op, "method"), sangre_store_parts(sangre_json_text(op, "path")), sangre_json_raw(op, "body"))?
+            if done.len() == 0 { return "" }      // nothing was written: the batch is dropped whole
+            if at > 0 { out.push(",") }
+            out.push(done)
+            at += 1
+        }
+        db.write_batch(batch)?
+        out.push("]")
         return out
-    } catch { _ => { return "" } }
+    }
+    if name == "_backup" && method == "POST" {
+        let label = sangre_json_text(body, "name")
+        if !sangre_store_name_ok(label) { return "" }
+        let copy = kv.KvDb.open("${folder}.backup-${label}")?
+        let result: str = try {
+            if copy.count()? > 0 { "" } else {
+                // ponytail: the copy is gathered in memory and written at once; a store larger than memory needs it in parts.
+                let batch = kv.WriteBatch.new()
+                let documents: u64 = 0
+                let _ = db.scan_each(.None, .None) { k, v =>
+                    batch.put(k, v)
+                    if k.len() > 0 && k[0] != 35u8 && k[0] != 126u8 { documents += 1 }
+                }?
+                copy.write_batch(batch)?
+                copy.flush()?
+                "{\"name\":${std.json.encode(label)},\"documents\":${documents}}"
+            }
+        } catch { _ => { "" } }
+        copy.close_quiet()
+        return result
+    }
+    if !sangre_store_name_ok(name) { return "" }
+    if method == "GET" && parts.len() == 1 { return sangre_store_list(mut db, name, query)? }
+    if method == "GET" {
+        return match db.get(std.bytes.of_str(sangre_store_key(name, std.num.parse_u64(parts[1])?)))? { .Some(v) => std.bytes.to_str(v)?, .None => "" }
+    }
+    let batch = kv.WriteBatch.new()
+    let counters: Vec<str> = []
+    let done = sangre_store_plan(mut db, mut batch, mut counters, method, parts, body)?
+    if done.len() > 0 { db.write_batch(batch)? }
+    return done
+}
+
+// ---- serve
+// Http.Serve: every request goes to one method of the program, which gets the method, the address after the
+// host with %XX read back, and the body, and returns the answer; "" is 404. With a token, a request must carry
+// "Authorization: Bearer <token>" or it gets 401. Requests are answered one at a time. The traffic is not encrypted.
+layer SangreServe(token: str): http.App needs { SANGRE_NEEDS } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if token.len() > 0 && !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(token)) { return http.Response.text(401, "") }
+        let method = match req.method() { .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE", .Patch => "PATCH", _ => "" }
+        if method.len() == 0 { return http.Response.text(405, "") }
+        let url = ""
+        std.enc.push_percent_decode_lossy(mut url, std.bytes.to_str(req.path()) ?? "")
+        let query = std.bytes.to_str(req.query()) ?? ""
+        if query.len() > 0 {
+            url.push("?")
+            std.enc.push_percent_decode_lossy(mut url, query)
+        }
+        let body = std.bytes.to_str(req.body_bytes()) ?? ""
+        let out: str = SANGRE_SERVED
+        if out.len() == 0 { return http.Response.text(404, "") }
+        if out.byte(0) == 123u8 || out.byte(0) == 91u8 { return http.Response.text(200, out).with_content_type("application/json") }
+        return http.Response.text(200, out)
+    }
+}
+
+priv fn sangre_serve(port: i32, token: str, network: bool) needs { SANGRE_NEEDS } {
+    if network && token.len() == 0 {
+        std.sys.Stdio.eprintln("sangre: Http.ServeAll needs a token; nothing is served")
+        return
+    }
+    let options = http.ServeOptions { addr: if network { http.ANY_ADDR } else { http.LOOPBACK } }
+    try {
+        provide { SangreServe(token) } { http.serve_with(port.to_u16(), options, { _ => .Continue })? }
+    } catch { _ => { std.sys.Stdio.eprintln("sangre: cannot serve on port ${port}") } }
 }

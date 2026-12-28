@@ -125,6 +125,42 @@ namespace Sangre
         // them. "" from the handler is status 404. Write it once, in Main, with the prefix as a constant and the handler
         // as a method's name: `Http.Local("app://data", Answer);`
         public static void Local(string prefix, Func<string, string, string, string> handler) => locals.Add((prefix, handler));
+        // Answers requests from other programs on this machine: http://127.0.0.1:<port>/... `handler(method, url, body)`
+        // gets the address after the host, with %XX read back, and returns the answer; "" is status 404. With a token,
+        // a request must carry the header "Authorization", "Bearer <token>" or it gets 401. It does not return.
+        // Requests are answered one at a time, and the traffic is not encrypted.
+        public static void Serve(int port, Func<string, string, string, string> handler, string token = "") => Listen(port, handler, token, false);
+        // The same for other machines too. It needs a token.
+        public static void ServeAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true);
+        public static void SangreServe(int port, string token, bool network) { }   // what Sangre turns the two above into
+        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network)
+        {
+            if (network && token == "") { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
+            var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add($"http://{(network ? "+" : "127.0.0.1")}:{port}/");
+            try { listener.Start(); } catch (Exception) { Console.Error.WriteLine($"sangre: cannot serve on port {port}"); return; }
+            while (true)
+            {
+                var context = listener.GetContext();
+                var (request, response) = (context.Request, context.Response);
+                var answer = "";
+                if (token != "" && request.Headers["Authorization"] != "Bearer " + token) response.StatusCode = 401;
+                else if (request.HttpMethod is not ("GET" or "POST" or "PUT" or "DELETE" or "PATCH")) response.StatusCode = 405;
+                else
+                {
+                    var body = new System.IO.StreamReader(request.InputStream, System.Text.Encoding.UTF8).ReadToEnd();
+                    try { answer = handler(request.HttpMethod, Uri.UnescapeDataString(request.RawUrl ?? ""), body); } catch (Exception) { }
+                    response.StatusCode = answer == "" ? 404 : 200;
+                    response.ContentType = answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
+                }
+                var bytes = System.Text.Encoding.UTF8.GetBytes(answer);
+                response.ContentLength64 = bytes.Length;
+                response.OutputStream.Write(bytes, 0, bytes.Length);
+                response.Close();
+            }
+        }
+        // Text made safe to put in an address: "people?where=" + Http.Escape("team = 'red'")
+        public static string Escape(string text) => Uri.EscapeDataString(text);
         public static string Get(string url) => Send("GET", url, new string[0], "");
         public static string Post(string url, string json) => Send("POST", url, new string[0], json);
         // headers: name, value, name, value. A body is sent as JSON.
@@ -155,12 +191,114 @@ namespace Sangre
     //   PUT app://data/customers/7          replaces it        DELETE removes it and returns what it was
     // The folder is $SANGRE_STORE, or "store" under the folder the program runs in. Natively it is Blood's kv store;
     // on .NET this class keeps one file for each document, so the two folders are not the same files.
+    // Collections of JSON documents on this machine, as the answers of a small server. Use it as a handler:
+    //   Http.Local("app://data", Store.Answer);      inside the program
+    //   Http.Serve(8080, Store.Answer, token);       for other programs: http://host:8080/data/customers
+    // Then, with the address after the host:
+    //   GET /customers          a list   ?limit=20 ?skip=40 ?after=41 ?order=seats or ?order=seats desc ?field=value ?where=criteria (last)
+    //   GET /customers/7        one document
+    //   POST /customers         adds the body, numbers it ("id"), returns it
+    //   PUT /customers/7        replaces it            DELETE /customers/7   removes it and returns what it was
+    //   POST /_index            {"collection":"customers","field":"team"}: field=value and order=field then read only what they need
+    //   POST /_batch            [{"method":"POST","path":"/customers","body":{...}}, ...]: all of them or none
+    //   POST /_backup           {"name":"monday"}: a copy of the whole store in the folder <store>.backup-monday, which must be new
+    // "" is "not found". The folder is $SANGRE_STORE, or "store" where the program runs; only one program can have it
+    // open. A collection's name is letters, digits, - and _. Built by Sangre the documents are in Blood's kv store;
+    // under .NET this class keeps one file for each, so the two do not share a folder, and an index changes nothing.
     public static class Store
     {
         static string WithId(long id, string body)
         {
             var rest = body.Trim().Substring(1).Trim();
             return rest == "}" ? $"{{\"id\":{id}}}" : $"{{\"id\":{id},{rest}";
+        }
+        static bool NameOk(string name) => name.Length is > 0 and <= 64 && name[0] != '_' && System.Linq.Enumerable.All(name, c => c is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '-' or '_');
+        // What a field sorts by: nothing and null first, then numbers by size, then texts by their letters.
+        static string SortKey(string doc, string field)
+        {
+            var raw = Json.Raw(doc, field);
+            if (raw == "") return "!";
+            if (raw[0] == '"') return "s" + Json.Text(doc, field);
+            if (!double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n)) return "!" + raw;
+            return "n" + ((long)Math.Floor(Math.Clamp(n, -4000000000000.0, 4000000000000.0) * 1000000.0 + 0.5) + 4611686018427387904).ToString("D20");
+        }
+        static string[] Files(string dir)
+        {
+            if (!System.IO.Directory.Exists(dir)) return new string[0];
+            var files = System.IO.Directory.GetFiles(dir, "*.json");
+            Array.Sort(files, StringComparer.Ordinal);
+            return files;
+        }
+        static string List(string dir, string query)
+        {
+            long limit = 0, skip = 0, after = 0;
+            var (order, down, criteria) = ("", false, "");   // ?where=... goes last, and runs to the end of the address
+            var filters = new System.Collections.Generic.List<(string, string)>();
+            if (query.StartsWith("where=")) { criteria = query.Substring(6); query = ""; }
+            else if (query.IndexOf("&where=") is var w and >= 0) { criteria = query.Substring(w + 7); query = query.Substring(0, w); }
+            foreach (var pair in query.Split('&'))
+            {
+                var eq = pair.IndexOf('=');
+                if (eq < 0) continue;
+                var (field, value) = (pair.Substring(0, eq), pair.Substring(eq + 1));
+                if (field == "limit") limit = long.Parse(value);
+                else if (field == "skip") skip = long.Parse(value);
+                else if (field == "after") after = long.Parse(value);
+                else if (field == "order") { down = value.EndsWith(" desc"); order = down ? value.Substring(0, value.Length - 5) : value.EndsWith(" asc") ? value.Substring(0, value.Length - 4) : value; }
+                else filters.Add((field, value));
+            }
+            var rows = new System.Collections.Generic.List<(string Key, long Id, string Doc)>();
+            foreach (var file in Files(dir))
+            {
+                var id = long.Parse(System.IO.Path.GetFileNameWithoutExtension(file));
+                if (order == "" && id <= after) continue;
+                var doc = System.IO.File.ReadAllText(file);
+                if (!filters.TrueForAll(f => Json.Text(doc, f.Item1) == f.Item2) || !Json.Matches(doc, criteria)) continue;
+                rows.Add((order == "" ? "" : SortKey(doc, order), id, doc));
+            }
+            if (order != "") rows.Sort((x, y) => string.CompareOrdinal(x.Key, y.Key) is var c and not 0 ? c : x.Id.CompareTo(y.Id));
+            if (down) rows.Reverse();
+            var found = new System.Collections.Generic.List<string>();
+            foreach (var row in rows)
+            {
+                if (skip-- > 0) continue;
+                if (limit > 0 && found.Count >= limit) break;
+                found.Add(row.Doc);
+            }
+            return "[" + string.Join(",", found) + "]";
+        }
+        // One write, not yet done: the document it leaves, or "" when it cannot be done. `writes` gets file and text; null removes.
+        static string Plan(string folder, string method, string[] parts, string body, System.Collections.Generic.Dictionary<string, long> counters, System.Collections.Generic.List<(string, string)> writes)
+        {
+            if (parts.Length == 0 || !NameOk(parts[0])) return "";
+            // A document is one JSON object, whole and well formed: a broken one would break every list it is in.
+            if (method != "DELETE" && System.Text.Json.JsonDocument.Parse(body).RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return "";
+            var dir = System.IO.Path.Combine(folder, parts[0]);
+            string File(long id) => System.IO.Path.Combine(dir, id.ToString("D12") + ".json");
+            if (parts.Length == 1 && method == "POST")
+            {
+                var counter = System.IO.Path.Combine(dir, "next");
+                var next = (counters.TryGetValue(dir, out var c) ? c : System.IO.File.Exists(counter) ? long.Parse(System.IO.File.ReadAllText(counter)) : 0) + 1;
+                counters[dir] = next;
+                writes.Add((counter, next.ToString()));
+                writes.Add((File(next), WithId(next, body)));
+                return WithId(next, body);
+            }
+            if (parts.Length < 2 || method != "PUT" && method != "DELETE") return "";
+            var id = long.Parse(parts[1]);
+            if (!System.IO.File.Exists(File(id))) return "";
+            if (method == "DELETE") { writes.Add((File(id), null)); return System.IO.File.ReadAllText(File(id)); }
+            writes.Add((File(id), WithId(id, body)));
+            return WithId(id, body);
+        }
+        static void Write(System.Collections.Generic.List<(string File, string Text)> writes)
+        {
+            foreach (var w in writes)
+            {
+                if (w.Text == null) { System.IO.File.Delete(w.File); continue; }
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(w.File)!);
+                System.IO.File.WriteAllText(w.File, w.Text);
+            }
         }
 
         public static string Answer(string method, string url, string body)
@@ -172,56 +310,59 @@ namespace Sangre
                 var path = cut < 0 ? url : url.Substring(cut + 3);
                 var query = "";
                 if (path.IndexOf('?') is var q and >= 0) { query = path.Substring(q + 1); path = path.Substring(0, q); }
-                var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 2) return "";
-                var dir = System.IO.Path.Combine(folder, parts[1]);
-                System.IO.Directory.CreateDirectory(dir);
-                string File(long id) => System.IO.Path.Combine(dir, id.ToString("D12") + ".json");
-                long limit = 0, after = 0;
-                var filters = new System.Collections.Generic.List<(string, string)>();
-                var criteria = "";   // ?where=... goes last, and runs to the end of the address
-                if (query.StartsWith("where=")) { criteria = query.Substring(6); query = ""; }
-                else if (query.IndexOf("&where=") is var w and >= 0) { criteria = query.Substring(w + 7); query = query.Substring(0, w); }
-                foreach (var pair in query.Split('&'))
+                var all = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (all.Length < 2) return "";           // all[0] is the host of the address: app://data/customers/7
+                var parts = all[1..];
+                var name = parts[0];
+                var counters = new System.Collections.Generic.Dictionary<string, long>();
+                var writes = new System.Collections.Generic.List<(string, string)>();
+                if (name == "_index" && method == "POST")
                 {
-                    var eq = pair.IndexOf('=');
-                    if (eq < 0) continue;
-                    var (field, value) = (pair.Substring(0, eq), pair.Substring(eq + 1));
-                    if (field == "limit") limit = long.Parse(value);
-                    else if (field == "after") after = long.Parse(value);
-                    else filters.Add((field, value));
+                    var (collection, field) = (Json.Text(body, "collection"), Json.Text(body, "field"));
+                    if (!NameOk(collection) || field.Length is 0 or > 64 || field.Contains('/') || field.Contains('\u0001')) return "";
+                    return $"{{\"collection\":{Json.Quote(collection)},\"field\":{Json.Quote(field)},\"documents\":{Files(System.IO.Path.Combine(folder, collection)).Length}}}";
                 }
-                if (parts.Length == 2 && method == "GET")
+                if (name == "_batch" && method == "POST")
                 {
-                    var found = new System.Collections.Generic.List<string>();
-                    var files = System.IO.Directory.GetFiles(dir, "*.json");
-                    Array.Sort(files, StringComparer.Ordinal);
-                    foreach (var file in files)
+                    var done = new System.Collections.Generic.List<string>();
+                    for (var at = 0; at < Json.Count(body, ""); at++)
                     {
-                        if (long.Parse(System.IO.Path.GetFileNameWithoutExtension(file)) <= after) continue;
-                        var doc = System.IO.File.ReadAllText(file);
-                        if (!filters.TrueForAll(f => Json.Text(doc, f.Item1) == f.Item2)) continue;
-                        if (!Json.Matches(doc, criteria)) continue;
-                        found.Add(doc);
-                        if (limit > 0 && found.Count >= limit) break;
+                        var op = Json.Raw(body, at.ToString());
+                        var one = Plan(folder, Json.Text(op, "method"), Json.Text(op, "path").Split('/', StringSplitOptions.RemoveEmptyEntries), Json.Raw(op, "body"), counters, writes);
+                        if (one == "") return "";        // nothing was written: the batch is dropped whole
+                        done.Add(one);
                     }
-                    return "[" + string.Join(",", found) + "]";
+                    Write(writes);
+                    return "[" + string.Join(",", done) + "]";
                 }
-                if (parts.Length == 2 && method == "POST")
+                if (name == "_backup" && method == "POST")
                 {
-                    var counter = System.IO.Path.Combine(dir, "next");
-                    var next = System.IO.File.Exists(counter) ? long.Parse(System.IO.File.ReadAllText(counter)) + 1 : 1;
-                    System.IO.File.WriteAllText(counter, next.ToString());
-                    System.IO.File.WriteAllText(File(next), WithId(next, body));
-                    return WithId(next, body);
+                    var label = Json.Text(body, "name");
+                    if (!NameOk(label)) return "";
+                    var to = folder + ".backup-" + label;
+                    if (System.IO.Directory.Exists(to) && System.IO.Directory.GetFileSystemEntries(to).Length > 0) return "";
+                    var documents = 0;
+                    foreach (var file in System.IO.Directory.Exists(folder) ? System.IO.Directory.GetFiles(folder, "*", System.IO.SearchOption.AllDirectories) : new string[0])
+                    {
+                        var copy = System.IO.Path.Combine(to, System.IO.Path.GetRelativePath(folder, file));
+                        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(copy)!);
+                        System.IO.File.Copy(file, copy);
+                        if (file.EndsWith(".json")) documents++;
+                    }
+                    System.IO.Directory.CreateDirectory(to);
+                    return $"{{\"name\":{Json.Quote(label)},\"documents\":{documents}}}";
                 }
-                if (parts.Length < 3) return "";
-                var id = long.Parse(parts[2]);
-                var was = System.IO.File.Exists(File(id)) ? System.IO.File.ReadAllText(File(id)) : "";
-                if (method == "GET" || was == "") return was;
-                if (method == "DELETE") { System.IO.File.Delete(File(id)); return was; }
-                if (method == "PUT") { System.IO.File.WriteAllText(File(id), WithId(id, body)); return WithId(id, body); }
-                return "";
+                if (!NameOk(name)) return "";
+                var dir = System.IO.Path.Combine(folder, name);
+                if (method == "GET" && parts.Length == 1) return List(dir, query);
+                if (method == "GET")
+                {
+                    var file = System.IO.Path.Combine(dir, long.Parse(parts[1]).ToString("D12") + ".json");
+                    return System.IO.File.Exists(file) ? System.IO.File.ReadAllText(file) : "";
+                }
+                var result = Plan(folder, method, parts, body, counters, writes);
+                if (result != "") Write(writes);
+                return result;
             }
             catch (Exception) { return ""; }
         }

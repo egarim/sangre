@@ -97,8 +97,8 @@ for (var i = 0; i < bloodLines.Length; i++)
 }
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), string.Join('\n', bloodLines));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
-var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n"], StringSplitOptions.None);
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : ""));
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- serve\n"], StringSplitOptions.None);
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.Served is { } served ? runtime[3].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : ""));
 var UiDeps = "    deps: [\n"
     + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
@@ -241,30 +241,36 @@ int New(string kind, string name)
 // Http call goes through a method written into the class that called Http.Local, which asks the handler when the
 // address starts with the prefix and the network otherwise. So a handler is translated like any other method.
 // Nothing here adds a line break, so the line numbers in messages stay those of the file.
-sealed class LocalHttp(string owner) : CSharpSyntaxRewriter
+sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
 {
     static bool IsHttp(InvocationExpressionSyntax inv, out string name)
     {
         name = inv.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Http" } } m ? m.Name.Identifier.Text : "";
-        return name is "Get" or "Post" or "Send" or "Ask" or "Local";
+        return name is "Get" or "Post" or "Send" or "Ask" or "Local" or "Serve" or "ServeAll";
     }
 
     public static List<SyntaxTree> Apply(List<SyntaxTree> trees)
     {
         var locals = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n == "Local" && i.ArgumentList.Arguments.Count == 2).ToList();
-        if (locals.Count == 0) return trees;
-        if (locals[0].Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is not { } home) return trees;
+        // Http.Serve(port, Handler, token): the handler becomes a method with a fixed name, which the server calls.
+        var serves = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n is "Serve" or "ServeAll" && i.ArgumentList.Arguments.Count >= 2).ToList();
+        if (locals.Count == 0 && serves.Count == 0) return trees;
+        if (serves.Count > 1) throw new Unsupported(serves[1], "a second Http.Serve in one program");
+        if ((locals.Count > 0 ? locals[0] : serves[0]).Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is not { } home) return trees;
         var owner = home.Identifier.Text;
         var asks = string.Concat(locals.Select(l => $"if (url.StartsWith({l.ArgumentList.Arguments[0]})) {{ var sangreLocal = {l.ArgumentList.Arguments[1]}(method, url, body); return (sangreLocal == \"\" ? 404 : 200, sangreLocal); }} "));
         var sends = string.Concat(locals.Select(l => $"if (url.StartsWith({l.ArgumentList.Arguments[0]})) return {l.ArgumentList.Arguments[1]}(method, url, body); "));
-        var added = new[]
+        var added = new List<string>();
+        if (locals.Count > 0)
         {
-            $" internal static (int, string) SangreAsk(string method, string url, string[] headers, string body) {{ {asks}return Sangre.Http.Ask(method, url, headers, body); }}",
-            $" internal static string SangreSend(string method, string url, string[] headers, string body) {{ {sends}return Sangre.Http.Send(method, url, headers, body); }} ",
-        };
+            added.Add($" internal static (int, string) SangreAsk(string method, string url, string[] headers, string body) {{ {asks}return Sangre.Http.Ask(method, url, headers, body); }}");
+            added.Add($" internal static string SangreSend(string method, string url, string[] headers, string body) {{ {sends}return Sangre.Http.Send(method, url, headers, body); }} ");
+        }
+        if (serves.Count > 0) added.Add($" internal static string SangreServed(string method, string url, string body) {{ return {serves[0].ArgumentList.Arguments[1]}(method, url, body); }} ");
+        var local = locals.Count > 0;
         return trees.Select(t =>
         {
-            var root = new LocalHttp(owner).Visit(t.GetRoot());
+            var root = new LocalHttp(owner, local).Visit(t.GetRoot());
             if (t == home.SyntaxTree)
             {
                 var now = root.DescendantNodes().OfType<ClassDeclarationSyntax>().First(c => c.Identifier.Text == owner);
@@ -284,6 +290,8 @@ sealed class LocalHttp(string owner) : CSharpSyntaxRewriter
         var inv = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         if (!IsHttp(inv, out var n) || n == "Local") return inv;
         var a = inv.ArgumentList.Arguments.Select(x => x.ToString()).ToList();
+        if (n is "Serve" or "ServeAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n == "ServeAll" ? "true" : "false")})").WithTriviaFrom(inv);
+        if (!local) return inv;
         var call = n switch
         {
             "Get" when a.Count == 1 => $"{owner}.SangreSend(\"GET\", {a[0]}, new string[0], \"\")",
@@ -588,6 +596,20 @@ class Translator(Models model, string pkg)
     public readonly StringBuilder Blood = new(), Bindings = new();
     public readonly List<string> Exports = [];
     public bool IsExe, IsUi;
+    string StoreNeed => UsesStore ? ", SangreDb" : "";
+    // Http.Serve: the method that answers (LocalHttp named it SangreServed), as the server's layer calls it.
+    public (string Needs, string Call)? Served
+    {
+        get
+        {
+            var decl = model.Nodes.OfType<MethodDeclarationSyntax>().FirstOrDefault(d => d.Identifier.Text == "SangreServed");
+            if (decl == null || model.GetDeclaredSymbol(decl) is not IMethodSymbol sym) return null;
+            if (TakesHeap(sym)) throw new Unsupported(decl, "a method for Http.Serve that uses objects of a class; keep what it needs in files or the store");
+            var call = $"{Fn(sym)}(method, url, body)";
+            return ("std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed,
+                throws.Contains(sym) || io.Contains(sym) ? $"try {{ {call}? }} catch {{ _ => \"\" }}" : call);
+        }
+    }
     public bool UsesStore => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Store", ContainingNamespace.Name: "Sangre" } });
     public bool UsesHttp => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Http", ContainingNamespace.Name: "Sangre" } });
     public string? OnlyMain; // `sangre test`: the class whose Main runs; any other Main is left out
@@ -639,7 +661,7 @@ class Translator(Models model, string pkg)
         ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})", ["Store.Answer"] = "sangre_store({0}, {1}, {2})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
-        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})",
+        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
         ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
         ["Directory.Exists"] = "std.sys.Fs.exists({0})?",
@@ -1232,7 +1254,7 @@ class Translator(Models model, string pkg)
     // After everything else: the records, the function of each shape, and the lambdas themselves.
     void EmitFns()
     {
-        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
+        string Row(string sig) => (fnIo.Contains(sig) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : "") + FailsRow(fnIo.Contains(sig), fnThrows.Contains(sig));
         var heapPar = SharedNames.Count > 0 ? "mut sangre_heap: SangreHeap, " : "";
         foreach (var (sig, (pars, ret)) in fnSigs.OrderBy(x => x.Key).ToList())
         {
@@ -1626,7 +1648,7 @@ class Translator(Models model, string pkg)
                 var pars = string.Concat(entry.Parameters.Select(p => $", {(Mut(p) ? "mut " : "")}{Id(p.Name)}: {TyDecl(p.Type, at)}"));
                 var args = string.Join(", ", entry.Parameters.Select(p => $"{(Mut(p) ? "mut " : "")}{Id(p.Name)}"));
                 var onHeap = SharedNames.Contains(fam);
-                var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
+                var fx = (io.Contains(entry) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : "") + FailsRow(io.Contains(entry), throws.Contains(entry));
                 Blood.AppendLine();
                 Line($"priv fn {fam}.{Dispatcher(entry)}{gen}({HeapPar(entry, true)}{(mutThis.Contains(entry) && !onHeap ? "mut " : "")}this: {(onHeap ? "u64" : fam)}{pars}){(entry.ReturnsVoid ? "" : $" -> {TyDecl(entry.ReturnType, at)}")}{fx} {{");
                 foreach (var t in Concrete(fam))
@@ -1721,6 +1743,14 @@ class Translator(Models model, string pkg)
             depth++;
             Line("provide { std.sys.Host } {");
             depth++;
+            if (UsesStore)
+            {
+                // The store is opened once and stays open while the program runs.
+                Line("let sangre_folder: str = sangre_store_folder()");
+                Line("let sangre_opened = sangre_store_open(sangre_folder)");
+                Line("provide { SangreDb.Live(move sangre_opened, sangre_folder) } {");
+                depth++;
+            }
             if (sym.Parameters.Length == 1) Line($"let {Id(sym.Parameters[0].Name)}: Vec<str> = std.os.args()");
             if (SharedNames.Count > 0) NewHeap();
             if (throws.Contains(sym)) { Line("try {"); depth++; }
@@ -1733,7 +1763,7 @@ class Translator(Models model, string pkg)
             if (!sym.IsStatic) name = $"{owner}.{Fn(sym, name)}";
             var ret = ctor != null ? $" -> {owner}" : sym.ReturnsVoid ? "" : $" -> {TyDecl(sym.ReturnType, m)}";
             returnsOpt = !sym.ReturnsVoid && ctor == null && IsNullableType(sym.ReturnType);
-            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
+            var fx = (io.Contains(sym) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : "") + FailsRow(io.Contains(sym), throws.Contains(sym));
             Line($"{(exported ? $"@export(\"{name}\") pub" : "priv")} fn {(sym.IsStatic ? Id(name) : name)}({pars}){ret}{fx} {{");
             depth++;
             if (exported && Heapy(sym)) NewHeap();
@@ -1798,6 +1828,7 @@ class Translator(Models model, string pkg)
             if (Raises((SyntaxNode?)m.Body ?? m.ExpressionBody!).Io) Line("    _ => ?");
             Line("}");
         }
+        if (isMain && UsesStore) { depth--; Line("}"); }
         if (isMain) { depth--; Line("}"); }
         depth--;
         Line("}");
@@ -1821,7 +1852,8 @@ class Translator(Models model, string pkg)
     // Main of a UI program is exactly one App.Run(title, width, height, state, draw, update).
     void UiMain(MethodDeclarationSyntax m)
     {
-        var call = m.Body?.Statements is [ExpressionStatementSyntax { Expression: InvocationExpressionSyntax only }] ? only : m.ExpressionBody?.Expression as InvocationExpressionSyntax;
+        // An Http.Local line before App.Run is gone by now: LocalHttp left an empty block in its place.
+        var call = m.Body?.Statements.Where(x => x is not BlockSyntax { Statements.Count: 0 }).ToList() is [ExpressionStatementSyntax { Expression: InvocationExpressionSyntax only }] ? only : m.ExpressionBody?.Expression as InvocationExpressionSyntax;
         if (call == null || !IsAppRun(call)) throw new Unsupported(m, "anything in Main besides a single App.Run(...) call in a UI program");
         var a = call.ArgumentList.Arguments.Select(x => x.Expression).ToList();
         string Size(ExpressionSyntax e) => model.GetConstantValue(e) is { HasValue: true, Value: int n } ? $"{n}.0" : throw new Unsupported(e, "a window size that is not a constant");
@@ -1850,7 +1882,7 @@ class Translator(Models model, string pkg)
         Line("    }");
         Line("}");
         Blood.AppendLine();
-        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }" : "")} {{");
+        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
         Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
         if (FollowsCaret)
@@ -1878,11 +1910,13 @@ class Translator(Models model, string pkg)
         Blood.AppendLine();
         Line($"pub fn main() -> u8{FailsRow(io.Count > 0, throws.Count > 0)} {{");
         Line(io.Count > 0 ? "    provide { ui.WindowHost, std.sys.Host } {" : "    provide { ui.WindowHost } {");
+        if (UsesStore) { Line("    let sangre_folder: str = sangre_store_folder()"); Line("    let sangre_opened = sangre_store_open(sangre_folder)"); Line("    provide { SangreDb.Live(move sangre_opened, sangre_folder) } {"); }
         if (heaped)
         {
             depth += 2; NewHeap(); Line($"let sangre_state: {Ty(stateType, m)} = {Expr(a[3])}"); depth -= 2;
         }
         Line($"        ui.app.run({Str(a[0])}, {Size(a[1])}, {Size(a[2])}, {(heaped ? "SangreApp { heap: sangre_heap, state: sangre_state }" : Expr(a[3]))}, sangre_draw, sangre_on)");
+        if (UsesStore) Line("    }");
         Line("    }");
         Line("}");
     }
