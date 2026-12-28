@@ -384,6 +384,82 @@ priv fn sangre_crit(doc: str, text: str) -> bool {
     return sangre_crit_run(doc, sangre_crit_tokens(text))
 }
 
+// ---- secrets: passwords, tokens, and files as text.
+// A password is kept as "pbkdf2$<rounds>$<salt>$<hash>": PBKDF2 with HMAC-SHA-256, the same as .NET's Rfc2898DeriveBytes.
+priv fn sangre_pbkdf2(password: str, salt: [u8], rounds: u64) -> [u8; 32] {
+    let key = std.bytes.of_str(password)
+    let first: Vec<u8> = []
+    for b in salt { first.push(b) }
+    first.push(0u8); first.push(0u8); first.push(0u8); first.push(1u8)
+    let u = std.crypto.hmac_sha256(key, first)
+    let out = u
+    let round: u64 = 1
+    while round < rounds {
+        u = std.crypto.hmac_sha256(key, u)
+        let i: u64 = 0
+        while i < 32 { out[i] = out[i] ^ u[i]; i += 1 }
+        round += 1
+    }
+    return out
+}
+
+priv fn sangre_random_hex(n: u64) -> str needs { std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    loop {
+        match try std.sys.Random.bytes(n) {
+            .Ok(bytes) => { return std.enc.hex_str(bytes) },
+            .Err(_) => {
+                std.sys.Stdio.eprintln("sangre: this machine gave no random numbers; stopping, so that no secret can be guessed")
+                std.sys.Process.exit(1u8)
+            }
+        }
+    }
+}
+
+priv fn sangre_unhex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < text.len() {
+        let high: u8 = std.enc.hex_nibble(text.byte(i)) ?? 0u8
+        let low: u8 = std.enc.hex_nibble(text.byte(i + 1)) ?? 0u8
+        out.push(high * 16u8 + low)
+        i += 2
+    }
+    return out
+}
+
+priv fn sangre_secret_hash(password: str) -> str needs { std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    let salt = sangre_random_hex(16)
+    let out = "pbkdf2$100000$"
+    out.push(salt)
+    out.push("$")
+    out.push(std.enc.hex_str(sangre_pbkdf2(password, sangre_unhex(salt), 100000)))
+    return out
+}
+
+priv fn sangre_secret_check(password: str, kept: str) -> bool {
+    let parts: Vec<str> = []
+    for part in std.text.split(kept, "$") { parts.push(part.clone()) }
+    if parts.len() != 4 || parts[0] != "pbkdf2" { return false }
+    let rounds: u64 = std.num.parse_u64(parts[1]) ?? 0
+    if rounds == 0 || rounds > 10000000 { return false }
+    let made = std.enc.hex_str(sangre_pbkdf2(password, sangre_unhex(parts[2]), rounds))
+    return std.crypto.ct_eq(std.bytes.of_str(made), std.bytes.of_str(parts[3]))
+}
+
+priv fn sangre_secret_digest(text: str) -> str {
+    return std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))
+}
+
+// A file as base64 text, to carry a picture inside JSON; "" when it cannot be read. And back; false when it cannot be written.
+priv fn sangre_file_base64(path: str) -> str needs { std.sys.Fs } {
+    return try { std.enc.base64_str(std.sys.Fs.read(path)?, .Standard) } catch { _ => "" }
+}
+
+priv fn sangre_base64_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?)? } catch { _ => { return false } }
+    return true
+}
+
 // Text made safe to put in an address: every byte but letters, digits and - _ . ~ becomes %XX.
 priv fn sangre_escape(text: str) -> str {
     let hex = "0123456789ABCDEF"
@@ -1073,6 +1149,7 @@ layer SangreServe(token: str): http.App needs { SANGRE_NEEDS } {
             std.enc.push_percent_decode_lossy(mut url, query)
         }
         let body = std.bytes.to_str(req.body_bytes()) ?? ""
+        let bearer = req.bearer() ?? ""
         let out: str = SANGRE_SERVED
         if out.len() == 0 { return http.Response.text(404, "") }
         if out.byte(0) == 123u8 || out.byte(0) == 91u8 { return http.Response.text(200, out).with_content_type("application/json") }
@@ -1080,8 +1157,9 @@ layer SangreServe(token: str): http.App needs { SANGRE_NEEDS } {
     }
 }
 
-priv fn sangre_serve(port: i32, token: str, network: bool) needs { SANGRE_NEEDS } {
-    if network && token.len() == 0 {
+// `checks`: the method takes the caller's token and decides itself, so no shared token is asked for.
+priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool) needs { SANGRE_NEEDS } {
+    if network && token.len() == 0 && !checks {
         std.sys.Stdio.eprintln("sangre: Http.ServeAll needs a token; nothing is served")
         return
     }

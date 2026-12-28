@@ -246,7 +246,7 @@ int New(string kind, string name)
 // Http call goes through a method written into the class that called Http.Local, which asks the handler when the
 // address starts with the prefix and the network otherwise. So a handler is translated like any other method.
 // Nothing here adds a line break, so the line numbers in messages stay those of the file.
-sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
+sealed class LocalHttp(string owner, bool local, bool checks) : CSharpSyntaxRewriter
 {
     static bool IsHttp(InvocationExpressionSyntax inv, out string name)
     {
@@ -271,11 +271,19 @@ sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
             added.Add($" internal static (int, string) SangreAsk(string method, string url, string[] headers, string body) {{ {asks}return Sangre.Http.Ask(method, url, headers, body); }}");
             added.Add($" internal static string SangreSend(string method, string url, string[] headers, string body) {{ {sends}return Sangre.Http.Send(method, url, headers, body); }} ");
         }
-        if (serves.Count > 0) added.Add($" internal static string SangreServed(string method, string url, string body) {{ return {serves[0].ArgumentList.Arguments[1]}(method, url, body); }} ");
+        // A method with four parameters also gets the token the request carried, and decides itself who may do what.
+        var checks = false;
+        if (serves.Count > 0)
+        {
+            var handler = serves[0].ArgumentList.Arguments[1].ToString();
+            var named = handler.Substring(handler.LastIndexOf('.') + 1);
+            checks = handler != "Store.Answer" && trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).Any(d => d.Identifier.Text == named && d.ParameterList.Parameters.Count == 4);
+            added.Add($" internal static string SangreServed(string method, string url, string token, string body) {{ return {handler}(method, url, {(checks ? "token, " : "")}body); }} ");
+        }
         var local = locals.Count > 0;
         return trees.Select(t =>
         {
-            var root = new LocalHttp(owner, local).Visit(t.GetRoot());
+            var root = new LocalHttp(owner, local, checks).Visit(t.GetRoot());
             if (t == home.SyntaxTree)
             {
                 var now = root.DescendantNodes().OfType<ClassDeclarationSyntax>().First(c => c.Identifier.Text == owner);
@@ -295,7 +303,7 @@ sealed class LocalHttp(string owner, bool local) : CSharpSyntaxRewriter
         var inv = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         if (!IsHttp(inv, out var n) || n == "Local") return inv;
         var a = inv.ArgumentList.Arguments.Select(x => x.ToString()).ToList();
-        if (n is "Serve" or "ServeAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n == "ServeAll" ? "true" : "false")})").WithTriviaFrom(inv);
+        if (n is "Serve" or "ServeAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n == "ServeAll" ? "true" : "false")}, {(checks ? "true" : "false")})").WithTriviaFrom(inv);
         if (!local) return inv;
         var call = n switch
         {
@@ -610,7 +618,7 @@ class Translator(Models model, string pkg)
             var decl = model.Nodes.OfType<MethodDeclarationSyntax>().FirstOrDefault(d => d.Identifier.Text == "SangreServed");
             if (decl == null || model.GetDeclaredSymbol(decl) is not IMethodSymbol sym) return null;
             if (TakesHeap(sym)) throw new Unsupported(decl, "a method for Http.Serve that uses objects of a class; keep what it needs in files or the store");
-            var call = $"{Fn(sym)}(method, url, body)";
+            var call = $"{Fn(sym)}(method, url, bearer, body)";
             return ("std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed,
                 throws.Contains(sym) || io.Contains(sym) ? $"try {{ {call}? }} catch {{ _ => \"\" }}" : call);
         }
@@ -669,7 +677,9 @@ class Translator(Models model, string pkg)
         ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})", ["Store.Answer"] = "sangre_store({0}, {1}, {2})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
-        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2})",
+        ["Json.Quote"] = "std.json.encode({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3})",
+        ["Secret.Hash"] = "sangre_secret_hash({0})", ["Secret.Check"] = "sangre_secret_check({0}, {1})", ["Secret.Token"] = "sangre_random_hex(32)", ["Secret.Digest"] = "sangre_secret_digest({0})",
+        ["Clock.Seconds"] = "(std.sys.Clock.wall().ns / 1000000000).to_i32()", ["Files.ToBase64"] = "sangre_file_base64({0})", ["Files.FromBase64"] = "sangre_base64_file({0}, {1})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
         ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
         ["Directory.Exists"] = "std.sys.Fs.exists({0})?",
@@ -1049,7 +1059,7 @@ class Translator(Models model, string pkg)
 
     bool IsConsole(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol
         { Name: "Write" or "WriteLine", ContainingType: { Name: "Console", ContainingNamespace.Name: "System" } };
-    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http" or "Store" or "Sql", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
+    bool IsFile(InvocationExpressionSyntax inv) => model.GetSymbolInfo(inv).Symbol is IMethodSymbol { ContainingType: { Name: "File" or "Directory", ContainingNamespace.Name: "IO" } or { Name: "Shell" or "Http" or "Store" or "Sql" or "Secret" or "Files" or "Clock", ContainingNamespace.Name: "Sangre" } or { Name: "Environment", ContainingNamespace.Name: "System" } or { Name: "Thread", ContainingNamespace.Name: "Threading" } };
 
     // ---- Lambdas and methods as values (Func, Action, your own delegates).
     // Blood can keep a function in a variable only when it captures nothing. So, as the C# compiler does, each

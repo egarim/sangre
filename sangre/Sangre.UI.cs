@@ -131,19 +131,29 @@ namespace Sangre
         // gets the address after the host, with %XX read back, and returns the answer; "" is status 404. With a token,
         // a request must carry the header "Authorization", "Bearer <token>" or it gets 401. It does not return.
         // Requests are answered one at a time, and the traffic is not encrypted.
-        public static void Serve(int port, Func<string, string, string, string> handler, string token = "") => Listen(port, handler, token, false);
+        public static void Serve(int port, Func<string, string, string, string> handler, string token = "") => Listen(port, handler, token, false, null);
         // The same for other machines too. It needs a token.
-        public static void ServeAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true);
-        public static void SangreServe(int port, string token, bool network) { }   // what Sangre turns the two above into
-        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network)
+        public static void ServeAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true, null);
+        // With a method of four parameters, (method, url, token, body), the method gets the token the request carried
+        // ("" when none) and decides itself who may do what: that is how each person signs in as themselves.
+        public static void Serve(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", false, handler);
+        public static void ServeAll(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", true, handler);
+        public static void SangreServe(int port, string token, bool network, bool checks) { }   // what Sangre turns the four above into
+        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking)
         {
-            if (network && token == "") { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
+            if (network && token == "" && checking == null) { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
             var listener = new System.Net.HttpListener();
             listener.Prefixes.Add($"http://{(network ? "+" : "127.0.0.1")}:{port}/");
             try { listener.Start(); } catch (Exception) { Console.Error.WriteLine($"sangre: cannot serve on port {port}"); return; }
             while (true)
             {
-                var context = listener.GetContext();
+                try { Answer(listener.GetContext(), handler, token, checking); }
+                catch (Exception) { }   // a client that went away mid-answer must not stop the server
+            }
+        }
+        static void Answer(System.Net.HttpListenerContext context, Func<string, string, string, string> handler, string token, Func<string, string, string, string, string> checking)
+        {
+            {
                 var (request, response) = (context.Request, context.Response);
                 var answer = "";
                 if (token != "" && request.Headers["Authorization"] != "Bearer " + token) response.StatusCode = 401;
@@ -151,7 +161,9 @@ namespace Sangre
                 else
                 {
                     var body = new System.IO.StreamReader(request.InputStream, System.Text.Encoding.UTF8).ReadToEnd();
-                    try { answer = handler(request.HttpMethod, Uri.UnescapeDataString(request.RawUrl ?? ""), body); } catch (Exception) { }
+                    var carried = request.Headers["Authorization"] ?? "";
+                    var bearer = carried.StartsWith("Bearer ") ? carried.Substring(7) : "";
+                    try { answer = checking != null ? checking(request.HttpMethod, Uri.UnescapeDataString(request.RawUrl ?? ""), bearer, body) : handler(request.HttpMethod, Uri.UnescapeDataString(request.RawUrl ?? ""), body); } catch (Exception) { }
                     response.StatusCode = answer == "" ? 404 : 200;
                     response.ContentType = answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
                 }
@@ -368,6 +380,47 @@ namespace Sangre
             }
             catch (Exception) { return ""; }
         }
+    }
+
+    // Passwords and tokens.
+    public static class Secret
+    {
+        // What to keep in place of a password: "pbkdf2$100000$<salt>$<hash>". Different every time, also for the same password.
+        public static string Hash(string password)
+        {
+            var salt = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
+            return $"pbkdf2$100000${Convert.ToHexString(salt).ToLowerInvariant()}${Convert.ToHexString(Derive(password, salt, 100000)).ToLowerInvariant()}";
+        }
+        // Is this the password that was kept? False for anything that Hash did not make.
+        public static bool Check(string password, string kept)
+        {
+            try
+            {
+                var parts = kept.Split('$');
+                if (parts.Length != 4 || parts[0] != "pbkdf2" || !int.TryParse(parts[1], out var rounds) || rounds <= 0 || rounds > 10000000) return false;
+                var made = Convert.ToHexString(Derive(password, Convert.FromHexString(parts[2]), rounds)).ToLowerInvariant();
+                return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(made), System.Text.Encoding.UTF8.GetBytes(parts[3]));
+            }
+            catch (Exception) { return false; }
+        }
+        static byte[] Derive(string password, byte[] salt, int rounds) =>
+            System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(System.Text.Encoding.UTF8.GetBytes(password), salt, rounds, System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
+        // 64 letters nobody can guess: what a person carries after signing in.
+        public static string Token() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        // SHA-256 of a text, as 64 letters: keep this of a token, and a stolen database signs nobody in.
+        public static string Digest(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+    }
+
+    public static class Clock
+    {
+        public static int Seconds() => (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();   // seconds since 1970, the same everywhere
+    }
+
+    // A file as text, to carry a picture inside JSON.
+    public static class Files
+    {
+        public static string ToBase64(string file) { try { return Convert.ToBase64String(System.IO.File.ReadAllBytes(file)); } catch (Exception) { return ""; } }   // "" when it cannot be read
+        public static bool FromBase64(string file, string text) { try { System.IO.File.WriteAllBytes(file, Convert.FromBase64String(text)); return true; } catch (Exception) { return false; } }
     }
 
     // PostgreSQL. The rows come back as JSON: [{"id":7,"name":"Ana"}, ...], read with Json.
