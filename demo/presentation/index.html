@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sangre: Write C#. Ship Blood.</title>
+<style>
+:root {
+  --bg: #0b0607; --bg2: #160b0d; --ink: #f4eff0; --dim: #a79da0; --faint: #5d5356;
+  --red: #e5383b; --deep: #c1121f; --line: #2c1a1d; --card: #120a0b;
+  --blue: #79c0ff; --pink: #ff7b72; --violet: #d2a8ff; --pale: #a5d6ff; --green: #7ee787;
+  --sans: -apple-system, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-snap-type: y mandatory; scroll-behavior: smooth; background: var(--bg); }
+body { font-family: var(--sans); color: var(--ink); background: var(--bg); overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+::selection { background: var(--red); color: #fff; }
+
+/* ---------- the stage ---------- */
+#cells { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; opacity: .55; }
+section {
+  position: relative; z-index: 1; height: 100vh; min-height: 560px; scroll-snap-align: start; scroll-snap-stop: always;
+  display: flex; flex-direction: column; justify-content: center; padding: 7vh 8vw; overflow: hidden;
+}
+section::before { /* each slide has its own light */
+  content: ""; position: absolute; inset: -20%; z-index: -1; opacity: 0; transition: opacity 1.4s ease;
+  background: radial-gradient(60vw 50vh at var(--gx, 70%) var(--gy, 30%), rgba(229,56,59,.20), transparent 70%);
+}
+section.on::before { opacity: 1; }
+
+.kicker { font: 600 clamp(11px, 1.05vw, 15px)/1 var(--mono); letter-spacing: .28em; text-transform: uppercase; color: var(--red); margin-bottom: 3.2vh; }
+h1 { font-weight: 800; letter-spacing: -.045em; line-height: .92; font-size: clamp(54px, 11.5vw, 220px); }
+h2 { font-weight: 750; letter-spacing: -.035em; line-height: 1; font-size: clamp(36px, 6vw, 112px); max-width: 16ch; }
+h3 { font-weight: 700; letter-spacing: -.025em; line-height: 1.05; font-size: clamp(26px, 3.6vw, 64px); }
+p.lead { font-size: clamp(17px, 1.9vw, 32px); line-height: 1.35; color: var(--dim); max-width: 34ch; margin-top: 3.4vh; }
+p.lead b, .ink { color: var(--ink); font-weight: 600; }
+.red { color: var(--red); }
+code, .mono { font-family: var(--mono); }
+
+/* ---------- reveals: everything with .r waits for its slide ---------- */
+.r { opacity: 0; transform: translateY(34px); filter: blur(10px); transition: opacity .9s cubic-bezier(.2,.7,.2,1), transform .9s cubic-bezier(.2,.7,.2,1), filter .9s ease; transition-delay: calc(var(--i, 0) * 130ms + 120ms); }
+.on .r { opacity: 1; transform: none; filter: none; }
+.w { display: inline-block; opacity: 0; transform: translateY(.55em) rotate(2deg); transition: opacity .7s ease, transform .8s cubic-bezier(.2,.8,.2,1); transition-delay: calc(var(--i, 0) * 90ms + 150ms); }
+.on .w { opacity: 1; transform: none; }
+
+/* ---------- chrome ---------- */
+#bar { position: fixed; left: 0; top: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--deep), var(--red)); z-index: 20; transition: width .5s ease; box-shadow: 0 0 18px var(--red); }
+#dots { position: fixed; right: 2.2vw; top: 50%; transform: translateY(-50%); z-index: 20; display: flex; flex-direction: column; gap: 11px; }
+#dots button { width: 7px; height: 7px; border-radius: 9px; border: 0; background: var(--faint); cursor: pointer; transition: all .4s ease; padding: 0; }
+#dots button.at { height: 26px; background: var(--red); box-shadow: 0 0 12px var(--red); }
+#count { position: fixed; left: 2.4vw; bottom: 2.6vh; z-index: 20; font: 500 12px var(--mono); color: var(--faint); letter-spacing: .14em; }
+#brand { position: fixed; left: 2.4vw; top: 2.8vh; z-index: 20; font: 700 13px var(--mono); letter-spacing: .3em; color: var(--dim); display: flex; align-items: center; gap: 10px; }
+#brand i { width: 9px; height: 13px; background: var(--red); border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; transform: rotate(180deg); display: block; box-shadow: 0 0 14px var(--red); }
+#hint { position: fixed; right: 2.4vw; bottom: 2.6vh; z-index: 20; font: 500 12px var(--mono); color: var(--faint); letter-spacing: .1em; }
+kbd { border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; margin: 0 2px; color: var(--dim); }
+
+/* the cue for a live demo: what to type, in which folder */
+.live { position: absolute; top: 7vh; right: 8vw; display: flex; align-items: center; gap: 14px; font: 500 clamp(11px, 1vw, 15px) var(--mono); color: var(--dim);
+  border: 1px solid var(--line); background: rgba(18,10,11,.8); backdrop-filter: blur(8px); border-radius: 999px; padding: 10px 18px 10px 14px; cursor: copy; }
+.live b { color: #fff; background: var(--red); border-radius: 999px; padding: 4px 10px; font-size: .82em; letter-spacing: .16em; display: flex; align-items: center; gap: 7px; }
+.live b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: pulse 1.4s infinite; }
+.live span { color: var(--ink); }
+@keyframes pulse { 50% { opacity: .25; } }
+body.clean .live, body.clean #hint { display: none; }
+
+/* ---------- panels: code and terminal ---------- */
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 3.2vw; align-items: stretch; margin-top: 4.5vh; }
+.panel { background: linear-gradient(180deg, #170d0f, var(--card)); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 40px 90px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.02) inset; display: flex; flex-direction: column; min-height: 0; }
+.panel header { display: flex; align-items: center; gap: 8px; padding: 13px 16px; border-bottom: 1px solid var(--line); font: 500 12px var(--mono); color: var(--dim); }
+.panel header i { width: 11px; height: 11px; border-radius: 50%; background: #3a2629; }
+.panel header i:first-child { background: var(--red); }
+.panel header span { margin-left: 10px; letter-spacing: .06em; }
+.panel header em { margin-left: auto; font-style: normal; color: var(--faint); }
+pre { font: 500 clamp(11px, 1.12vw, 19px)/1.62 var(--mono); padding: 2.4vh 1.6vw; color: #e6e3ea; white-space: pre; overflow: hidden; flex: 1; }
+pre .l { display: block; opacity: 0; transform: translateX(-14px); transition: opacity .5s ease, transform .5s ease; transition-delay: calc(var(--n) * 55ms + 300ms); }
+.on pre .l { opacity: 1; transform: none; }
+.k { color: var(--pink); } .t { color: var(--blue); } .s { color: var(--pale); } .c { color: #6f6568; font-style: italic; } .f { color: var(--violet); } .n { color: var(--blue); }
+.term { color: #cfc8ca; }
+.term .p { color: var(--red); } .term .cmd { color: #fff; } .term .ok { color: var(--green); } .term .d { color: var(--faint); }
+.caret { display: inline-block; width: .58em; height: 1.1em; background: var(--red); vertical-align: -0.18em; animation: pulse 1s steps(1) infinite; }
+mark { background: rgba(229,56,59,.18); color: inherit; border-radius: 4px; box-shadow: 0 0 0 1px rgba(229,56,59,.45); padding: 0 2px; }
+
+/* ---------- 1 hero ---------- */
+#hero { align-items: flex-start; --gx: 22%; --gy: 62%; }
+#hero h1 span.b { color: var(--red); text-shadow: 0 0 90px rgba(229,56,59,.55); }
+#hero .sub { font-size: clamp(17px, 2vw, 34px); color: var(--dim); margin-top: 4.5vh; max-width: 30ch; line-height: 1.3; }
+#hero .down { position: absolute; bottom: 7vh; left: 8vw; font: 500 12px var(--mono); letter-spacing: .26em; color: var(--faint); display: flex; align-items: center; gap: 14px; }
+#hero .down::before { content: ""; width: 1px; height: 46px; background: linear-gradient(var(--red), transparent); animation: drip 2.2s ease-in-out infinite; transform-origin: top; }
+@keyframes drip { 0% { transform: scaleY(0); } 60% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1) translateY(20px); opacity: 0; } }
+
+/* ---------- 2 the new language ---------- */
+.trio { display: flex; gap: 4vw; margin-top: 5vh; flex-wrap: wrap; }
+.trio div { font-size: clamp(30px, 5.4vw, 100px); font-weight: 800; letter-spacing: -.04em; color: transparent; -webkit-text-stroke: 1.5px var(--faint); transition: color 1s ease, -webkit-text-stroke-color 1s ease; transition-delay: calc(var(--i) * 420ms + 500ms); }
+.on .trio div { color: var(--ink); -webkit-text-stroke-color: transparent; }
+.but { margin-top: 6vh; font-size: clamp(20px, 2.6vw, 46px); font-weight: 600; letter-spacing: -.02em; }
+.but s { text-decoration-color: var(--red); text-decoration-thickness: 3px; color: var(--dim); }
+
+/* ---------- 3 you know one ---------- */
+#know { align-items: center; text-align: center; --gx: 50%; --gy: 50%; }
+#know .sharp { font-size: clamp(120px, 30vw, 520px); font-weight: 800; letter-spacing: -.06em; line-height: .8; background: linear-gradient(180deg, #fff 20%, #6d5d60 120%); -webkit-background-clip: text; background-clip: text; color: transparent; transform: scale(.7); opacity: 0; transition: transform 1.4s cubic-bezier(.2,.8,.2,1), opacity 1s ease; }
+#know.on .sharp { transform: none; opacity: 1; }
+#know p.lead { max-width: 30ch; margin-inline: auto; }
+
+/* ---------- 4 pipeline ---------- */
+.pipe { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr; align-items: center; gap: 1.2vw; margin-top: 7vh; }
+.node { border: 1px solid var(--line); background: var(--card); border-radius: 18px; padding: 3.2vh 1.6vw; text-align: center; }
+.node b { display: block; font-size: clamp(20px, 2.5vw, 44px); letter-spacing: -.03em; }
+.node small { display: block; font: 500 clamp(10px, .95vw, 15px) var(--mono); color: var(--dim); margin-top: 10px; letter-spacing: .04em; }
+.node.hot { border-color: var(--red); background: linear-gradient(180deg, rgba(229,56,59,.22), rgba(229,56,59,.04)); box-shadow: 0 0 70px -10px rgba(229,56,59,.6); }
+.arrow { width: 4.4vw; height: 2px; background: var(--line); position: relative; overflow: hidden; }
+.arrow::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--red), transparent); transform: translateX(-100%); }
+.on .arrow::after { animation: flow 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * 300ms + 900ms); }
+@keyframes flow { to { transform: translateX(100%); } }
+
+/* ---------- numbers ---------- */
+.nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.4vw; margin-top: 6vh; }
+.num { border-top: 1px solid var(--line); padding-top: 3vh; }
+.num b { display: block; font-size: clamp(40px, 6.8vw, 132px); font-weight: 800; letter-spacing: -.05em; line-height: .95; font-variant-numeric: tabular-nums; }
+.num b sup { font-size: .32em; font-weight: 600; letter-spacing: 0; color: var(--red); margin-left: .25em; vertical-align: top; position: relative; top: .5em; }
+.num span { display: block; margin-top: 2vh; font-size: clamp(13px, 1.3vw, 22px); color: var(--dim); line-height: 1.35; max-width: 18ch; }
+
+/* ---------- chips ---------- */
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 3.4vh; max-width: 30vw; }
+.chips span { font: 500 clamp(11px, 1vw, 16px) var(--mono); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; color: var(--dim); opacity: 0; transform: scale(.8); transition: all .5s cubic-bezier(.2,.9,.3,1.3); transition-delay: calc(var(--i) * 70ms + 700ms); }
+.on .chips span { opacity: 1; transform: none; }
+.chips span.new { border-color: rgba(229,56,59,.6); color: var(--ink); }
+.cols { display: grid; grid-template-columns: .8fr 1.2fr; gap: 4vw; align-items: center; }
+
+/* ---------- proof ---------- */
+.stamp { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%) rotate(-8deg) scale(2.4); opacity: 0; font: 800 clamp(28px, 5vw, 92px)/1 var(--sans); letter-spacing: .04em; color: var(--red); border: 6px solid var(--red); border-radius: 14px; padding: .22em .5em; text-transform: uppercase; background: rgba(11,6,7,.72); backdrop-filter: blur(3px); transition: transform .45s cubic-bezier(.3,1.5,.4,1), opacity .25s ease; pointer-events: none; z-index: 3; }
+.stamp.hit { opacity: 1; transform: translate(-50%, -50%) rotate(-8deg) scale(1); }
+
+/* ---------- pictures ---------- */
+.shot { border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 60px 120px -30px #000, 0 0 120px -30px rgba(229,56,59,.35); display: block; max-width: 100%; }
+#studio { --gx: 50%; --gy: 80%; padding-bottom: 0; justify-content: flex-start; padding-top: 9vh; }
+#studio .frame { perspective: 1800px; margin-top: 4vh; flex: 1; min-height: 0; }
+#studio .shot { width: 100%; transform: rotateX(22deg) translateY(12vh) scale(.92); transform-origin: 50% 0; opacity: 0; transition: transform 1.6s cubic-bezier(.2,.7,.2,1), opacity 1s ease; transition-delay: .35s; }
+#studio.on .shot { transform: rotateX(var(--rx, 3deg)) rotateY(var(--ry, 0deg)); opacity: 1; }
+.thumbs { position: absolute; right: 8vw; top: 9vh; display: flex; gap: 10px; }
+.thumbs img { width: 9vw; border-radius: 8px; border: 1px solid var(--line); opacity: .55; cursor: pointer; transition: all .3s ease; }
+.thumbs img:hover, .thumbs img.at { opacity: 1; border-color: var(--red); transform: translateY(-3px); }
+#window .shot { width: min(34vw, 62vh); margin-inline: auto; }
+
+/* ---------- three ways ---------- */
+.ways { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.8vw; margin-top: 6vh; }
+.way { border: 1px solid var(--line); border-radius: 20px; padding: 4vh 2vw; background: linear-gradient(180deg, #170d0f, var(--card)); position: relative; overflow: hidden; }
+.way::after { content: ""; position: absolute; left: 0; top: 0; height: 2px; width: 100%; background: var(--red); transform: scaleX(0); transform-origin: left; transition: transform 1s ease; transition-delay: calc(var(--i) * 200ms + 600ms); }
+.on .way::after { transform: none; }
+.way code { font-size: clamp(12px, 1.1vw, 18px); color: var(--blue); }
+.way h3 { margin: 2.2vh 0 1.4vh; font-size: clamp(22px, 2.6vw, 46px); }
+.way p { color: var(--dim); font-size: clamp(13px, 1.25vw, 21px); line-height: 1.4; }
+.way b.size { display: block; margin-top: 3vh; font: 700 clamp(18px, 2vw, 34px) var(--mono); color: var(--red); }
+
+/* ---------- honest + end ---------- */
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3vw; margin-top: 6vh; }
+.facts div { border-left: 2px solid var(--red); padding-left: 1.4vw; }
+.facts b { display: block; font-size: clamp(18px, 2vw, 34px); letter-spacing: -.02em; }
+.facts span { display: block; color: var(--dim); margin-top: 1.2vh; font-size: clamp(13px, 1.25vw, 21px); line-height: 1.4; }
+#end { align-items: center; text-align: center; --gx: 50%; --gy: 55%; }
+#end h2 { max-width: none; font-size: clamp(36px, 6.6vw, 128px); }
+.cta { margin-top: 6vh; display: inline-flex; align-items: center; gap: 16px; font: 600 clamp(15px, 1.7vw, 28px) var(--mono); color: #fff; background: var(--red); padding: 18px 30px; border-radius: 999px; text-decoration: none; box-shadow: 0 20px 70px -12px rgba(229,56,59,.8); }
+.cta small { font-weight: 500; opacity: .8; }
+.fine { margin-top: 4vh; font: 500 13px var(--mono); color: var(--faint); letter-spacing: .08em; }
+
+@media (max-width: 900px) {
+  .split, .cols, .ways, .facts { grid-template-columns: 1fr; } .nums { grid-template-columns: 1fr 1fr; }
+  .pipe { grid-template-columns: 1fr; } .arrow { width: 2px; height: 22px; margin: 0 auto; }
+  .live, .thumbs, #hint { display: none; } .chips { max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) { .r, .w, pre .l, .trio div { transition: none !important; opacity: 1; transform: none; filter: none; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<canvas id="cells"></canvas>
+<div id="bar"></div>
+<div id="brand"><i></i>SANGRE</div>
+<nav id="dots"></nav>
+<div id="count"></div>
+<div id="hint"><kbd>↓</kbd><kbd>space</kbd> next · <kbd>↑</kbd> back · <kbd>C</kbd> hide cues</div>
+
+<!-- 1 -->
+<section id="hero">
+  <div class="kicker r">C# for Blood</div>
+  <h1><span class="w" style="--i:0">Write</span> <span class="w" style="--i:1">C#.</span><br><span class="w b" style="--i:3">Ship</span> <span class="w b" style="--i:4">Blood.</span></h1>
+  <p class="sub r" style="--i:6">The language you already know.<br>A native program with no runtime to install.</p>
+  <div class="down">SCROLL</div>
+</section>
+
+<!-- 2 -->
+<section style="--gx:80%;--gy:25%">
+  <div class="kicker r">The problem</div>
+  <h2 class="r" style="--i:1">A new language arrives.</h2>
+  <div class="trio"><div style="--i:0">Fast.</div><div style="--i:1">Small.</div><div style="--i:2">No runtime.</div></div>
+  <p class="but r" style="--i:14">Everybody is talking about it. To use it, you have to <span class="red">learn it.</span></p>
+</section>
+
+<!-- 3 -->
+<section id="know">
+  <div class="sharp">C#</div>
+  <p class="lead r" style="--i:5">You already know a language. It is well defined, it has great tools, and <b>you have used it for years.</b></p>
+</section>
+
+<!-- 4 -->
+<section style="--gx:50%;--gy:70%">
+  <div class="kicker r">The product</div>
+  <h2 class="r" style="--i:1">Keep C#. <span class="red">Sangre</span> does the rest.</h2>
+  <div class="pipe">
+    <div class="node r" style="--i:3"><b>Hello.cs</b><small>a normal C# file</small></div>
+    <div class="arrow" style="--i:0"></div>
+    <div class="node hot r" style="--i:5"><b>Sangre</b><small>translates it</small></div>
+    <div class="arrow" style="--i:1"></div>
+    <div class="node r" style="--i:7"><b>Blood</b><small>the compile target</small></div>
+    <div class="arrow" style="--i:2"></div>
+    <div class="node r" style="--i:9"><b>hello</b><small>a native program</small></div>
+  </div>
+  <p class="lead r" style="--i:11;max-width:40ch">C# is the language. Blood is only where it lands.</p>
+</section>
+
+<!-- 5 live: hello -->
+<section style="--gx:75%;--gy:60%">
+  <div class="live" data-copy="cd 1-hello &amp;&amp; sangre build Hello.cs &amp;&amp; ./out/hello/hello"><b>LIVE</b>folder <span>1-hello</span></div>
+  <div class="kicker r">Demo 1</div>
+  <h3 class="r" style="--i:1">One file. One command.</h3>
+  <div class="split">
+    <div class="panel r" style="--i:2"><header><i></i><i></i><i></i><span>Hello.cs</span><em>C#</em></header><pre class="code" data-lang="cs">using System;
+
+static class Hello
+{
+    static void Main()
+    {
+        Console.WriteLine("Hello from C#.");
+        Console.WriteLine("I am a native program now.");
+    }
+}</pre></div>
+    <div class="panel r" style="--i:3"><header><i></i><i></i><i></i><span>Terminal</span><em>zsh</em></header><pre class="term" data-type='[["p","sangre build Hello.cs"],["d","translating C# to Blood ..."],["ok","ok: built hello.main -> hello"],["",""],["p","./out/hello/hello"],["","Hello from C#."],["","I am a native program now."],["",""],["p","ls -lh out/hello/hello"],["ok","149K  hello"]]'></pre></div>
+  </div>
+</section>
+
+<!-- 6 numbers -->
+<section style="--gx:20%;--gy:30%">
+  <div class="kicker r">What comes out</div>
+  <h2 class="r" style="--i:1">Small. And nothing to install.</h2>
+  <div class="nums">
+    <div class="num r" style="--i:3"><b><i data-to="149">0</i><sup>KB</sup></b><span>The whole Hello program</span></div>
+    <div class="num r" style="--i:4"><b><i data-to="1.4" data-dec="1">0</i><sup>MB</sup></b><span>A native window app with buttons</span></div>
+    <div class="num r" style="--i:5"><b><i data-to="0">0</i></b><span>Runtimes your user has to install</span></div>
+    <div class="num r" style="--i:6"><b><i data-to="0">0</i></b><span>New languages you have to learn</span></div>
+  </div>
+</section>
+
+<!-- 7 live: real C# -->
+<section style="--gx:25%;--gy:65%">
+  <div class="live" data-copy="cd 2-real-csharp &amp;&amp; sangre build Orders.cs &amp;&amp; ./out/orders/orders"><b>LIVE</b>folder <span>2-real-csharp</span></div>
+  <div class="cols">
+    <div>
+      <div class="kicker r">Demo 2</div>
+      <h3 class="r" style="--i:1">Not a toy subset.<br><span class="red">Real C#.</span></h3>
+      <p class="lead r" style="--i:2">The C# you write every day, the way you write it.</p>
+      <div class="chips">
+        <span style="--i:0">classes</span><span style="--i:1">interfaces</span><span style="--i:2">generics</span><span style="--i:3">List&lt;T&gt;</span><span style="--i:4">Dictionary</span><span style="--i:5">LINQ</span><span style="--i:6">null and ?</span><span style="--i:7">exceptions</span><span style="--i:8">pattern matching</span><span class="new" style="--i:9">lambdas</span><span class="new" style="--i:10">tuples</span><span class="new" style="--i:11">HashSet</span><span style="--i:12">unit tests</span>
+      </div>
+    </div>
+    <div class="panel r" style="--i:3"><header><i></i><i></i><i></i><span>Orders.cs</span><em>C#</em></header><pre class="code" data-lang="cs">class Order
+{
+    public string Customer = "";
+    public int Units;
+    public double Price;
+    public double Total() => Units * Price;
+}
+
+static (string Name, double Spent) Best(List&lt;Order&gt; orders)
+{
+    var spent = new Dictionary&lt;string, double&gt;();
+    foreach (var o in orders)
+        spent[o.Customer] = spent.GetValueOrDefault(o.Customer) + o.Total();
+    var name = spent.Keys.OrderByDescending(k => spent[k]).First();
+    return (name, spent[name]);
+}
+
+Func&lt;Order, bool&gt; big = o => o.Total() > 100;
+var (best, spent) = Best(orders);
+Console.WriteLine($"Revenue: {orders.Sum(o => o.Total())}");</pre></div>
+  </div>
+</section>
+
+<!-- 8 proof -->
+<section id="proof" style="--gx:50%;--gy:40%">
+  <div class="live" data-copy="cd 2-real-csharp &amp;&amp; ../same.sh Orders.cs"><b>LIVE</b>run <span>../same.sh Orders.cs</span></div>
+  <div class="kicker r">The proof</div>
+  <h3 class="r" style="--i:1">The same file, two ways. Then we compare.</h3>
+  <div class="split">
+    <div class="panel r" style="--i:2"><header><i></i><i></i><i></i><span>on .NET</span><em>dotnet run Orders.cs</em></header><pre class="term" data-type='[["","Orders: 5, big ones: 2"],["","Revenue: 1739.7"],["","Best customer: Carla (1250)"],["","  Carla bought 1 x Laptop"],["","  Bruno bought 1 x Monitor"],["","  Ana bought 2 x Keyboard"]]' data-speed="9"></pre></div>
+    <div class="panel r" style="--i:3"><header><i></i><i></i><i></i><span>native, through Blood</span><em>./orders</em></header><pre class="term" data-type='[["","Orders: 5, big ones: 2"],["","Revenue: 1739.7"],["","Best customer: Carla (1250)"],["","  Carla bought 1 x Laptop"],["","  Bruno bought 1 x Monitor"],["","  Ana bought 2 x Keyboard"]]' data-speed="9"></pre></div>
+  </div>
+  <div class="stamp">Identical</div>
+  <p class="lead r" style="--i:5;max-width:60ch">Every feature is checked this way: <b>19 programs</b>, run on .NET and run native, compared line by line.</p>
+</section>
+
+<!-- 9 live: window -->
+<section id="window" style="--gx:70%;--gy:50%">
+  <div class="live" data-copy="cd 3-window &amp;&amp; sangre app Counter.cs out --name Counter &amp;&amp; open out/Counter.app"><b>LIVE</b>folder <span>3-window</span></div>
+  <div class="cols">
+    <div>
+      <div class="kicker r">Demo 3</div>
+      <h3 class="r" style="--i:1">A real window.<br>Still just C#.</h3>
+      <p class="lead r" style="--i:2">A native Mac app of <b>1.4 MB</b>. No web view inside. No framework to ship.</p>
+      <div class="panel r" style="--i:3;margin-top:4vh"><header><i></i><i></i><i></i><span>Counter.cs</span><em>C#</em></header><pre class="code" data-lang="cs">v.Card("", "", c =>
+{
+    c.Hero($"{s.Count}");
+    c.Muted(Describe(s.Count));
+});
+r.Button("−", Msg.Down, Kind.Secondary);
+r.Button("+", Msg.Up);</pre></div>
+    </div>
+    <img class="shot r" style="--i:4" src="media/counter.gif" alt="The counter window: a number, plus and minus buttons, a step button, reset and a lock switch">
+  </div>
+</section>
+
+<!-- 10 live: studio -->
+<section id="studio">
+  <div class="live" style="top:2.2vh;z-index:5" data-copy='open -a "Sangre Studio"'><b>LIVE</b>open <span>Sangre Studio</span></div>
+  <div class="kicker r">Demo 4</div>
+  <h3 class="r" style="--i:1;max-width:24ch">Sangre Studio. An IDE written in C#, <span class="red">built by Sangre.</span></h3>
+  <div class="thumbs r" style="--i:2">
+    <img class="at" src="media/studio.jpg" alt="Sangre Studio: editor"><img src="media/studio-new-project.jpg" alt="New project"><img src="media/studio-tests.jpg" alt="Tests"><img src="media/studio-debug.jpg" alt="Debugger">
+  </div>
+  <div class="frame"><img class="shot" id="big" src="media/studio.jpg" alt="Sangre Studio, a Visual Studio style window with Solution Explorer, editor, Properties and Output"></div>
+</section>
+
+<!-- 11 three ways -->
+<section style="--gx:30%;--gy:20%">
+  <div class="kicker r">What you get</div>
+  <h2 class="r" style="--i:1;max-width:none">One language.<br>Three things to ship.</h2>
+  <div class="ways">
+    <div class="way r" style="--i:3"><code>static void Main()</code><h3>A tool</h3><p>A native program for the terminal. It starts at once.</p><b class="size">149 KB</b></div>
+    <div class="way r" style="--i:4"><code>App.Run(...)</code><h3>A window app</h3><p>A small desktop app with native controls.</p><b class="size">1.4 MB</b></div>
+    <div class="way r" style="--i:5"><code>no Main</code><h3>A library</h3><p>One fast, small part for a .NET app, with the C# to call it.</p><b class="size">119 KB</b></div>
+  </div>
+</section>
+
+<!-- 12 honest -->
+<section style="--gx:80%;--gy:70%">
+  <div class="kicker r">Where it stands</div>
+  <h2 class="r" style="--i:1">An experiment.<br>In the open.</h2>
+  <div class="facts">
+    <div class="r" style="--i:3"><b>Started December 27, 2026</b><span>Five days after Blood itself came out.</span></div>
+    <div class="r" style="--i:4"><b>Blood is pre-alpha</b><span>It changes almost every day. Sangre follows it.</span></div>
+    <div class="r" style="--i:5"><b>Open source, MIT</b><span>Mac with Apple silicon today. When Sangre cannot do something, it says so: the file, the line and why.</span></div>
+  </div>
+</section>
+
+<!-- 13 end -->
+<section id="end">
+  <h2><span class="w" style="--i:0">You</span> <span class="w" style="--i:1">do</span> <span class="w" style="--i:2">not</span> <span class="w" style="--i:3">learn</span> <span class="w" style="--i:4">Blood.</span><br><span class="w red" style="--i:7">Your</span> <span class="w red" style="--i:8">C#</span> <span class="w red" style="--i:9">does.</span></h2>
+  <a class="cta r" style="--i:12" href="https://github.com/egarim/sangre">github.com/egarim/sangre</a>
+  <div class="fine r" style="--i:13">SANGRE · C# FOR BLOOD · MIT</div>
+</section>
+
+<script>
+const sections = [...document.querySelectorAll('section')];
+const dots = document.getElementById('dots'), bar = document.getElementById('bar'), count = document.getElementById('count');
+let at = 0;
+
+// ---- C# colours for the code panels; each line then slides in by itself
+const KW = /\b(using|static|class|void|var|new|return|public|foreach|in|int|double|string|bool|if|else|struct|enum|ref)\b/g;
+for (const pre of document.querySelectorAll('pre.code')) {
+  pre.innerHTML = pre.innerHTML.split('\n').map((line, n) => {
+    const html = line
+      .replace(/(\$?"(?:[^"\\]|\\.)*")/g, '\u0001$1\u0002')
+      .replace(KW, '<span class="k">$1</span>')
+      .replace(/\b(Console|List|Dictionary|Func|Order|Msg|Kind|Hello)\b/g, '<span class="t">$1</span>')
+      .replace(/\.([A-Z][A-Za-z]+)(?=\()/g, '.<span class="f">$1</span>')
+      .replace(/\b(\d+)\b/g, '<span class="n">$1</span>')
+      .replace(/\u0001(.*?)\u0002/g, (_, s) => '<span class="s">' + s.replace(/<[^>]+>/g, '') + '</span>');
+    return `<span class="l" style="--n:${n}">${html || ' '}</span>`;
+  }).join('');
+}
+
+// ---- terminals type themselves when their slide comes in
+function type(pre) {
+  const lines = JSON.parse(pre.dataset.type), speed = +pre.dataset.speed || 26, run = pre.run = Symbol();
+  pre.innerHTML = '';
+  let li = 0, ci = 0, row = null;
+  return new Promise(done => {
+    (function step() {
+      if (pre.run !== run) return;
+      if (li >= lines.length) { pre.insertAdjacentHTML('beforeend', '<span class="caret"></span>'); return done(); }
+      const [kind, text] = lines[li];
+      if (!row) {
+        row = document.createElement('div'); row.className = kind === 'p' ? 'cmd' : kind; row.style.minHeight = '1.62em';
+        if (kind === 'p') row.innerHTML = '<span class="p">$ </span>';
+        pre.appendChild(row);
+      }
+      if (kind !== 'p') { row.append(text); ci = text.length; } else row.append(text[ci++] || '');
+      if (ci >= text.length) { li++; ci = 0; row = null; setTimeout(step, kind === 'p' ? 420 : speed * 9); }
+      else setTimeout(step, speed + Math.random() * 30);
+    })();
+  });
+}
+
+// ---- numbers count up
+function countUp(el) {
+  const to = +el.dataset.to, dec = +el.dataset.dec || 0, t0 = performance.now();
+  (function tick(t) {
+    const k = Math.min(1, (t - t0) / 1400), e = 1 - Math.pow(1 - k, 4);
+    el.textContent = (to * e).toFixed(dec);
+    if (k < 1) requestAnimationFrame(tick);
+  })(t0);
+}
+
+function enter(s) {
+  s.classList.add('on');
+  s.querySelectorAll('[data-to]').forEach(el => setTimeout(() => countUp(el), 500));
+  const terms = [...s.querySelectorAll('pre.term')];
+  const stamp = s.querySelector('.stamp');
+  if (stamp) stamp.classList.remove('hit');
+  setTimeout(() => Promise.all(terms.map(type)).then(() => stamp && s.classList.contains('on') && stamp.classList.add('hit')), 900);
+}
+function leave(s) {
+  s.classList.remove('on');
+  s.querySelectorAll('pre.term').forEach(p => { p.run = null; });
+}
+
+sections.forEach((s, i) => {
+  const b = document.createElement('button'); b.title = i + 1; b.onclick = () => go(i); dots.appendChild(b);
+});
+const seen = new IntersectionObserver(entries => {
+  for (const e of entries) {
+    if (e.isIntersecting) {
+      at = sections.indexOf(e.target); enter(e.target);
+      [...dots.children].forEach((d, i) => d.classList.toggle('at', i === at));
+      bar.style.width = (at / (sections.length - 1) * 100) + '%';
+      count.textContent = String(at + 1).padStart(2, '0') + ' / ' + String(sections.length).padStart(2, '0');
+    } else leave(e.target);
+  }
+}, { threshold: .55 });
+sections.forEach(s => seen.observe(s));
+
+function go(i) { sections[Math.max(0, Math.min(sections.length - 1, i))].scrollIntoView({ behavior: 'smooth' }); }
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey) return;
+  if (['ArrowDown', 'ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); go(at + 1); }
+  else if (['ArrowUp', 'ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); go(at - 1); }
+  else if (e.key === 'Home') go(0); else if (e.key === 'End') go(sections.length - 1);
+  else if (e.key.toLowerCase() === 'c') document.body.classList.toggle('clean');
+  else if (e.key.toLowerCase() === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+
+// ---- a live cue copies its command when clicked
+for (const cue of document.querySelectorAll('.live')) cue.onclick = () => {
+  navigator.clipboard?.writeText(cue.dataset.copy);
+  const b = cue.querySelector('b'), was = b.textContent; b.textContent = 'COPIED'; setTimeout(() => b.textContent = was, 1100);
+};
+
+// ---- the Studio picture leans toward the pointer; the small pictures swap it
+const studio = document.getElementById('studio'), big = document.getElementById('big');
+studio.addEventListener('pointermove', e => {
+  const r = studio.getBoundingClientRect();
+  big.style.setProperty('--ry', ((e.clientX - r.left) / r.width - .5) * 5 + 'deg');
+  big.style.setProperty('--rx', 3 - ((e.clientY - r.top) / r.height - .5) * 4 + 'deg');
+});
+for (const t of document.querySelectorAll('.thumbs img')) t.onclick = () => {
+  document.querySelector('.thumbs .at').classList.remove('at'); t.classList.add('at');
+  big.style.opacity = 0; setTimeout(() => { big.src = t.src; big.style.opacity = ''; }, 220);
+};
+
+// ---- the background: red cells drifting, slower than anything else on the page
+const cv = document.getElementById('cells'), cx = cv.getContext('2d');
+let cells = [];
+function size() {
+  cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio;
+  cells = Array.from({ length: Math.round(innerWidth / 42) }, () => ({
+    x: Math.random() * cv.width, y: Math.random() * cv.height, r: (6 + Math.random() * 26) * devicePixelRatio,
+    vx: (.08 + Math.random() * .25) * devicePixelRatio, vy: (Math.random() - .5) * .12 * devicePixelRatio, a: .05 + Math.random() * .16, t: Math.random() * 6.28,
+  }));
+}
+size(); addEventListener('resize', size);
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) (function draw() {
+  cx.clearRect(0, 0, cv.width, cv.height);
+  for (const c of cells) {
+    c.x += c.vx; c.y += c.vy + Math.sin(c.t += .008) * .12; if (c.x - c.r > cv.width) { c.x = -c.r; c.y = Math.random() * cv.height; }
+    const squash = .55 + .45 * Math.abs(Math.sin(c.t * .6)); // a disc turning over
+    cx.save(); cx.translate(c.x, c.y); cx.scale(1, squash);
+    const g = cx.createRadialGradient(0, 0, c.r * .15, 0, 0, c.r);
+    g.addColorStop(0, `rgba(193,18,31,${c.a * .35})`); g.addColorStop(.7, `rgba(229,56,59,${c.a})`); g.addColorStop(1, 'rgba(229,56,59,0)');
+    cx.fillStyle = g; cx.beginPath(); cx.arc(0, 0, c.r, 0, 6.3); cx.fill(); cx.restore();
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

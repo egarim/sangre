@@ -35,7 +35,7 @@ dotnet pack sangre -c Release -o pkg && dotnet pack templates -o pkg
 ```
 
 ```bash
-dotnet tool update -g Sangre --add-source pkg || dotnet tool install -g Sangre --add-source pkg
+dotnet tool uninstall -g Sangre; dotnet tool install -g Sangre --add-source pkg --no-cache
 ```
 
 ```bash
