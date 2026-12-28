@@ -28,6 +28,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 9b | Sangre Studio, first version ([Studio.cs](../sample/Studio.cs)): file list, C# beside the generated Blood, Build, output. Read-only. |
 | 9c | Editing in Sangre Studio: an `Editor` control, Save, and Build that saves first. |
 | 9e | A second name for an object (`var doc = s.Docs[i]`), with the unsafe cases refused. Output compared with .NET ([Names.cs](../sample/Names.cs)). |
+| 9o | Shared objects: a class whose objects get a second reference lives in a heap, found by Sangre itself. One object in two lists, linked lists, trees with parents. Output compared with .NET ([Shared.cs](../sample/Shared.cs)). Syntax colour in the Studio editor. |
 | 9n | Generic classes (one Blood struct per use) and more of Dictionary. Output compared with .NET ([Generics.cs](../sample/Generics.cs)). `sangre app`, the Studio as an installed app, startup project. |
 | 9m | Debugger: `sangre debug --break File.cs:line` stops at C# lines through lldb and shows the variables; in the Studio as Debug > Run to the Marked Line. |
 | 9l | xUnit `[Fact]` and `Assert` run under `sangre test`; [sample/checks](../sample/checks) also runs under `dotnet test`. Version 0.2.0. |
@@ -50,7 +51,7 @@ can later replace it with something cheaper where it can prove that this is safe
 | 6 | Folders, arguments, environment, time | Maps onto Blood's services (`std.sys.Fs`, `Clock`); Sangre already tracks which methods need which service | Medium |
 | 7 | Exceptions: `throw`, `try/catch` | Maps onto Blood's `fails` / `catch` | Medium |
 | 8 | Strings and arrays across the library boundary | Lets a .NET app hand real data to a Sangre library | Medium |
-| 10 | Shared objects: two variables for the same object, object graphs, `null` | C# assumes a garbage collector and Blood has none. This is the biggest bridge piece: build C#'s idea of an object in the runtime, first with reference counting (`Shared<T>`), then let the generator drop the counting where one owner is enough | High |
+| 10 | Shared objects, the rest: with base classes and interfaces, in window programs and libraries, and taking objects out of the heap again | Step 9o keeps shared objects in a heap that only grows. C# assumes a garbage collector and Blood has none | High |
 | 11 | Interfaces, generics, lambdas and LINQ | Blood has traits, generics and closures, but the rules differ | High |
 
 ## Not planned

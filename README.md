@@ -183,9 +183,10 @@ sangre app MyApp --name "My App"      # a window program as a macOS .app
 ## What it cannot do yet
 
 - **It is an experiment,** and Blood itself is pre-alpha. Blood changes almost every day, and a new version can break Sangre.
-- **Classes have one owner.** Fields, properties, one constructor, methods, objects inside objects and in lists work.
-  A local second name for an object works (`var doc = docs[i]`). `null` works for anything declared with `?`, and so do base classes, virtual methods and interfaces.
-  One object in two lists or fields does not: Sangre stops with the line.
+- **Classes.** Fields, properties, one constructor, methods, generic classes, objects inside objects and in lists work.
+  `null` works for anything declared with `?`, and so do base classes, virtual methods and interfaces.
+  One object in two lists or fields works too (linked lists, trees, object graphs): Sangre keeps such a class in a heap of its own.
+  That heap only grows, and it is not there yet for classes with a base class, window programs and libraries.
 - Exceptions work (`throw`, `try`, `catch`, `finally`), with the type name and the message. An index out of range or a division by zero still stops the program without one.
 - The debugger is small: `sangre debug Hello.cs --break Hello.cs:24` stops at that C# line every time and prints the
   variables (Debug > Run to the Marked Line in the Studio). No stepping, and a string shows as an address, not its text.

@@ -87,6 +87,7 @@ The things you can put in a window, from [Sangre.UI.cs](../sangre/Sangre.UI.cs):
 | `v.Code(text)` | A line in a fixed-width font |
 | `v.Editor(lines, msg)` | A `List<string>` you can type in, one line each; see below |
 | `v.Property(name, value, typed, entered)` | A property grid row whose value can be typed over; Enter sends `entered` |
+| `v.Editor(lines, msg, mark, tone, top, caret, Pieces)` | The same in colour. Only line `caret` is a field you type in; the others are drawn from `Pieces(line)`, a static method of yours that gives kind, text, kind, text... (`k` keyword, `t` type, `s` string, `c` comment, `n` number, `""` plain). A click on a line or an arrow key sends `msg` with `Change` 3 and the line in `Number`: put it in `caret` |
 | `v.Editor(lines, msg, mark, tone, top)` | The same, with line `mark` tinted (`-1` for none) and drawing started at line `top`, for a jump to an error or a search hit |
 | `v.Scroll(s => { ... })` | Content that scrolls; takes the height that is left |
 | `v.Scroll(height, s => { ... })` | Content that scrolls, in a fixed height |
@@ -214,11 +215,17 @@ Anything else stops the build with the file and the line.
 
 - `.Length` of a string counts UTF-8 bytes. .NET counts UTF-16 units. For plain English text it is the same number.
 - `new string[n]` is filled with `""`, not `null`.
-- An object has one owner: the variable, field or list that holds it. A local second name (`var x = list[0]`) is
-  fine, as described above. Keeping a parameter in a field, or putting one object in two lists, would make a second
-  owner, and Sangre stops there with the line. Passing an object to a method is fine, and so is changing it there
-  or in a `foreach`.
-- After `list.Add(item)` the object lives in the list. Use `list[i]` from then on, not `item`.
+- Shared objects. A Blood value has one owner, a C# object can be reached from many places. When your program
+  does that with a class (one object in two lists, in a list and a field, under two names, a `Node` with a
+  `Next`, a tree whose nodes know their parent, objects as `Dictionary` values that you change in place), Sangre
+  keeps the objects of that class in a heap of its own, one list per class, and the C# reference becomes the
+  place in that list. You write nothing for it: Sangre sees the second reference and builds that class this way.
+  `==` between two such objects asks if they are the same object, as in C#. See [Shared.cs](../sample/Shared.cs).
+  Classes that never get a second reference stay plain values, which is faster.
+- Not there for shared objects: a class with a base class or an interface, window programs, libraries. Nothing is
+  ever taken out of the heap, so a program that makes objects for hours grows. A list or a dictionary itself still
+  has one owner (`box.Items = items;` then `items.Add(1);` is refused with the line): only objects are shared.
+  A field of such a class declared without `?` and never set reads as a blank object, where C# would throw.
 - A field declared without `?` is never null: an object field you did not set holds an empty object, a list field an empty list.
 - No inheritance, no interfaces, no `static` fields, no `ToString()`.
 - A file that cannot be read or written ends the program with the system's message. .NET throws an exception.

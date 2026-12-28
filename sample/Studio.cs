@@ -67,6 +67,7 @@ class State
     public int Mark = -1;                      // the line marked in the file in front: an error, or a search hit
     public bool MarkError;
     public int Top;                            // the first line the editor draws; a jump moves it
+    public int Caret;                          // the line that is typed in; the others are drawn in colour
     public bool FindOpen;
     public string Find = "";
     public string Replace = "";
@@ -118,6 +119,70 @@ static class Studio
         if (ext == ".md") return "M↓";
         if (ext == ".csproj") return "▣";
         return "▫";
+    }
+
+    const string Letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    const string Capitals = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const string Digits = "0123456789";
+    const string Keywords = " abstract as base bool break case catch char class const continue default do double else enum false finally float for foreach if in int interface is long namespace new null object out override private protected public readonly ref return static string struct switch this throw true try using var virtual void when while ";
+
+    static void Plain(List<string> pieces, string line, int from, int to)
+    {
+        if (from >= to) return;
+        pieces.Add("");
+        pieces.Add(line.Substring(from, to - from));
+    }
+
+    // One line of C# as pieces for the editor: kind, text, kind, text... k keyword, t type, s string, c comment, n number.
+    // ponytail: line by line, so a /* */ comment or a string over several lines is not seen as one.
+    static List<string> Pieces(string line)
+    {
+        var pieces = new List<string>();
+        var n = line.Length;
+        var i = 0;
+        var plain = 0;
+        while (i < n)
+        {
+            var c = line.Substring(i, 1);
+            var j = i + 1;
+            var kind = "";
+            if (c == "/" && j < n && line.Substring(j, 1) == "/")
+            {
+                kind = "c";
+                j = n;
+            }
+            else if (c == "\"")
+            {
+                kind = "s";
+                while (j < n && line.Substring(j, 1) != "\"")
+                {
+                    if (line.Substring(j, 1) == "\\") j++;
+                    j++;
+                }
+                j = j < n ? j + 1 : n;
+            }
+            else if (Letters.Contains(c))
+            {
+                while (j < n && (Letters.Contains(line.Substring(j, 1)) || Digits.Contains(line.Substring(j, 1)))) j++;
+                if (Keywords.Contains(" " + line.Substring(i, j - i) + " ")) kind = "k";
+                else if (Capitals.Contains(c)) kind = "t";
+            }
+            else if (Digits.Contains(c))
+            {
+                kind = "n";
+                while (j < n && (Digits.Contains(line.Substring(j, 1)) || line.Substring(j, 1) == ".")) j++;
+            }
+            if (kind != "")
+            {
+                Plain(pieces, line, plain, i);
+                pieces.Add(kind);
+                pieces.Add(line.Substring(i, j - i));
+                plain = j;
+            }
+            i = j;
+        }
+        Plain(pieces, line, plain, n);
+        return pieces;
     }
 
     // The colour of a row's icon: projects blue, folders yellow, C# green.
@@ -247,8 +312,8 @@ static class Studio
             main.Scroll(code =>
             {
                 if (s.Top > 0) code.Item($"⋯   {s.Top} lines above. Click to show them.", false, Msg.Above, 0);
-                if (s.MarkError) code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Danger, s.Top);
-                else code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Accent, s.Top);
+                if (s.MarkError) code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Danger, s.Top, s.Caret, Pieces);
+                else code.Editor(s.Docs[s.Active].Lines, Msg.Edit, s.Mark, Tone.Accent, s.Top, s.Caret, Pieces);
             });
         }
     }
@@ -459,6 +524,7 @@ static class Studio
         Show(s, file);
         s.Mark = int.Parse(line) - 1;
         s.Top = s.Mark > 8 ? s.Mark - 6 : 0;
+        s.Caret = s.Mark;
         s.MarkError = error;
         s.Status = $"{file}  Ln {line}";
     }
@@ -481,6 +547,7 @@ static class Studio
         }
         s.Mark = at;
         s.Top = at > 8 ? at - 6 : 0;
+        s.Caret = at;
         s.MarkError = false;
         s.Status = $"Ln {at + 1}  ({hits} lines with '{s.Find}')";
     }
@@ -524,6 +591,7 @@ static class Studio
         s.ShowBlood = false;
         s.Mark = -1;
         s.Top = 0;
+        s.Caret = 0;
         for (int i = 0; i < s.Docs.Count; i++)
             if (s.Docs[i].Path == path) { s.Active = i; return; }
         var doc = new Doc(path);
@@ -737,7 +805,7 @@ static class Studio
         else if (msg == Msg.Tab)
         {
             s.ShowBlood = value.Number == s.Docs.Count;
-            if (!s.ShowBlood && s.Active != value.Number) { s.Mark = -1; s.Top = 0; }
+            if (!s.ShowBlood && s.Active != value.Number) { s.Mark = -1; s.Top = 0; s.Caret = 0; }
             if (!s.ShowBlood) s.Active = value.Number;
         }
         else if (msg == Msg.Close)
@@ -790,6 +858,8 @@ static class Studio
             else if (value.Change == 1) doc.Lines.Insert(value.Number + 1, "");
             else if (value.Change == 2) doc.Lines.RemoveAt(value.Number);
             if (value.Change < 3) doc.Modified = true;
+            // the caret follows: the new line after Enter, the line above after a join, the line asked for by a click or an arrow
+            s.Caret = value.Change == 1 ? value.Number + 1 : value.Change == 2 ? value.Number - 1 : value.Number;
             if (value.Change == 1 || value.Change == 2) s.Mark = -1;   // the lines moved
         }
         else if (msg == Msg.New)

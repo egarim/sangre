@@ -76,6 +76,12 @@ dotnet run sample/Generics.cs > out/generics/dotnet.txt
 ./out/generics/generics > out/generics/native.txt
 diff out/generics/dotnet.txt out/generics/native.txt && echo "same output ($(wc -l < out/generics/native.txt | tr -d ' ') lines)"
 
+echo "== program: sample/Shared.cs (one object in two lists, linked list, tree), native output vs .NET output"
+./sangre.sh build sample/Shared.cs
+dotnet run sample/Shared.cs > out/shared/dotnet.txt
+./out/shared/shared > out/shared/native.txt
+diff out/shared/dotnet.txt out/shared/native.txt && echo "same output ($(wc -l < out/shared/native.txt | tr -d ' ') lines)"
+
 echo "== program: sample/Nulls.cs (string?, int?, objects that may be null), native output vs .NET output"
 ./sangre.sh build sample/Nulls.cs
 dotnet run sample/Nulls.cs > out/nulls/dotnet.txt
@@ -100,9 +106,9 @@ echo "== window: sample/Browser.cs builds (run out/browser/browser from this fol
 
 echo "== window: sample/Studio.cs builds (run out/studio/studio from this folder to see it)"
 ./sangre.sh build sample/Studio.cs
-echo "== tools: doctor, and check accepts a sample and refuses a second name whose list is restructured"
+echo "== tools: doctor, and check accepts a sample and refuses a list with two owners"
 ./sangre.sh doctor
 ./sangre.sh check sample/Hello.cs
-printf 'using System.Collections.Generic;\nclass Item { public int Qty; }\nstatic class P { static void Main() { var all = new List<Item> { new Item(), new Item() }; var b = all[1]; all.RemoveAt(0); b.Qty = 1; System.Console.WriteLine(all[0].Qty); } }\n' > out/Bad.cs
-if ./sangre.sh check out/Bad.cs; then echo "check let a name through whose list was restructured"; exit 1; fi
+printf 'using System.Collections.Generic;\nclass Box { public List<int> Items = new List<int>(); }\nstatic class P { static void Main() { var items = new List<int>(); var box = new Box(); box.Items = items; items.Add(1); System.Console.WriteLine(box.Items.Count); } }\n' > out/Bad.cs
+if ./sangre.sh check out/Bad.cs; then echo "check let a list through that has two owners"; exit 1; fi
 echo "ALL OK"
