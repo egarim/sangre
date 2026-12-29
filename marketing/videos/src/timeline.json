@@ -1,48 +1,70 @@
 {
- "fps": 30,
- "total": 2113,
- "scenes": [
-  {
-   "name": "n1",
-   "text": "A new language arrives. It is fast. Its programs are small, and they need no runtime. Everybody is talking about it. And to use it, you have to learn it. Or do you?",
-   "from": 0,
-   "frames": 331
+ "takes": {
+  "form": {
+   "film": 10
   },
-  {
-   "name": "n2",
-   "text": "This is Sangre. You write normal C sharp. Sangre translates it to Blood, and Blood makes the native program. C sharp is the language. Blood is the compile target.",
-   "from": 331,
-   "frames": 338
+  "gallery": {
+   "film": 16
   },
-  {
-   "name": "n3",
-   "text": "One command. Two and a half seconds later, there is a real program. It is two hundred thirty six kilobytes, and it does not need dot net to run.",
-   "from": 669,
-   "frames": 287
+  "plaza": {
+   "film": 12
   },
-  {
-   "name": "n4",
-   "text": "Is it really the same program? We run the same file two ways, on dot net and as Blood, and compare the answers. Ten thousand two hundred sixty checks. They agree.",
-   "from": 956,
-   "frames": 332
-  },
-  {
-   "name": "n5",
-   "text": "It can draw a window, too. This counter is one C sharp file. These are real presses, on the real program.",
-   "from": 1288,
-   "frames": 237
-  },
-  {
-   "name": "n6",
-   "text": "It is early. Classes and lists do not work yet, and it is not faster than dot net. Blood itself is a few days old. When Sangre cannot translate something, it tells you the line.",
-   "from": 1525,
-   "frames": 352
-  },
-  {
-   "name": "n7",
-   "text": "You do not learn Blood. Your C sharp does. Sangre. The code is public.",
-   "from": 1877,
-   "frames": 236
+  "studio": {
+   "film": 20
   }
- ]
+ },
+ "narration": {
+  "m1": {
+   "text": "C# is a great language. But every program you ship carries a runtime with it, or asks for one on the machine. What if the same C# became a small native program?",
+   "len": 9.334417
+  },
+  "m2": {
+   "text": "This is Sangre. It turns C# into a native program. You write ordinary C#. One command builds it.",
+   "len": 5.831625
+  },
+  "m3": {
+   "text": "Here is a new project. The build takes a few seconds. The program is 170 kilobytes, it starts in milliseconds, and it prints exactly what .NET prints.",
+   "len": 8.730708
+  },
+  "m4": {
+   "text": "It draws windows too. Buttons, fields, tables, menus and dialogs, all described in C#.",
+   "len": 6.222958
+  },
+  "m5": {
+   "text": "To test it, we built Plaza, a small social network. The server and the window are both C#, built by Sangre. People sign in, post pictures, like and follow.",
+   "len": 8.909542
+  },
+  "m6": {
+   "text": "And this is Sangre Azul, a code editor in the classic style. It is written in C#, and built by Sangre. Open a file, build it, and read the code it generated. Its projects open in Visual Studio too.",
+   "len": 11.184292
+  },
+  "m7": {
+   "text": "How does it work? Sangre reads your C# with Roslyn, the real compiler, and writes the same program in Blood, a young systems language. Blood turns it into machine code. If Sangre does not support something, it stops and names the line. And the same file still runs on .NET, so the two can be compared.",
+   "len": 17.429583
+  },
+  "m8": {
+   "text": "Sangre is a way to make Blood programs in C#, so you do not have to learn a new language. It is an early preview, open source, for Macs with Apple silicon. Clone it, and try it.",
+   "len": 9.596125
+  },
+  "s-build": {
+   "text": "One command. Sangre build turns a C# file into a native program. No runtime to install.",
+   "len": 5.387042
+  },
+  "s-small": {
+   "text": "How small is a C# program? This one is 170 kilobytes. It needs nothing but the system library, and it starts in milliseconds.",
+   "len": 7.894792
+  },
+  "s-plaza": {
+   "text": "This social network is C#, compiled to native. The server and the window, both built by Sangre. Sign in, post a picture, like, follow.",
+   "len": 8.359208
+  },
+  "s-studio": {
+   "text": "Sangre Azul is a code editor written in C#, and built by the compiler it edits for. Open a file, build, and read the generated Blood.",
+   "len": 8.359208
+  },
+  "s-same": {
+   "text": "Same file, two ways. Dot net runs it. Sangre builds it native. The output is the same, line for line. That is how every sample is tested.",
+   "len": 8.359208
+  }
+ }
 }

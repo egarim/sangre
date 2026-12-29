@@ -1,0 +1,80 @@
+{
+ "steps": [
+  {
+   "cmd": "sangre new console Hello",
+   "ms": 1067,
+   "lines": [
+    "sangre: wrote Hello/. Next: cd Hello && dotnet build"
+   ]
+  },
+  {
+   "cmd": "cat Hello/Hello.cs",
+   "ms": 5,
+   "lines": [
+    "static class Hello",
+    "{",
+    "    static int Square(int n) => n * n;",
+    "",
+    "    static void Main()",
+    "    {",
+    "        for (int i = 1; i <= 5; i++) Console.WriteLine($\"{i} squared is {Square(i)}\");",
+    "    }",
+    "}"
+   ]
+  },
+  {
+   "cmd": "sangre check Hello",
+   "ms": 1770,
+   "lines": [
+    "sangre: Hello is ok: a console program"
+   ]
+  },
+  {
+   "cmd": "sangre build Hello",
+   "ms": 2254,
+   "lines": [
+    "ok: built hello.main -> hello",
+    "sangre: Hello -> out/hello/hello"
+   ]
+  },
+  {
+   "cmd": "./out/hello/hello",
+   "ms": 180,
+   "lines": [
+    "1 squared is 1",
+    "2 squared is 4",
+    "3 squared is 9",
+    "4 squared is 16",
+    "5 squared is 25"
+   ]
+  },
+  {
+   "cmd": "dotnet run Hello/Hello.cs",
+   "ms": 616,
+   "lines": [
+    "1 squared is 1",
+    "2 squared is 4",
+    "3 squared is 9",
+    "4 squared is 16",
+    "5 squared is 25"
+   ]
+  },
+  {
+   "cmd": "ls -l out/hello/hello",
+   "ms": 7,
+   "lines": [
+    "-rwxr-xr-x@ 1 joche  staff  169586 Dec 28 07:20 out/hello/hello"
+   ]
+  },
+  {
+   "cmd": "otool -L out/hello/hello",
+   "ms": 18,
+   "lines": [
+    "out/hello/hello:",
+    "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)"
+   ]
+  }
+ ],
+ "bytes": 169586,
+ "startMs": 5
+}

@@ -1,7 +1,13 @@
-n1|A new language arrives. It is fast. Its programs are small, and they need no runtime. Everybody is talking about it. And to use it, you have to learn it. Or do you?
-n2|This is Sangre. You write normal C sharp. Sangre translates it to Blood, and Blood makes the native program. C sharp is the language. Blood is the compile target.
-n3|One command. Two and a half seconds later, there is a real program. It is two hundred thirty six kilobytes, and it does not need dot net to run.
-n4|Is it really the same program? We run the same file two ways, on dot net and as Blood, and compare the answers. Ten thousand two hundred sixty checks. They agree.
-n5|It can draw a window, too. This counter is one C sharp file. These are real presses, on the real program.
-n6|It is early. Classes and lists do not work yet, and it is not faster than dot net. Blood itself is a few days old. When Sangre cannot translate something, it tells you the line.
-n7|You do not learn Blood. Your C sharp does. Sangre. The code is public.
+m1|C sharp is a great language. But every program you ship carries a runtime with it, or asks for one on the machine. What if the same C sharp became a small native program?
+m2|This is Sangre. It turns C sharp into a native program. You write ordinary C sharp. One command builds it.
+m3|Here is a new project. The build takes a few seconds. The program is one hundred and seventy kilobytes, it starts in milliseconds, and it prints exactly what dot net prints.
+m4|It draws windows too. Buttons, fields, tables, menus and dialogs, all described in C sharp.
+m5|To test it, we built Plaza, a small social network. The server and the window are both C sharp, built by Sangre. People sign in, post pictures, like and follow.
+m6|And this is Sangre Azul, a code editor in the classic style. It is written in C sharp, and built by Sangre. Open a file, build it, and read the code it generated. Its projects open in Visual Studio too.
+m7|How does it work? Sangre reads your C sharp with Rozlin, the real compiler, and writes the same program in Blood, a young systems language. Blood turns it into machine code. If Sangre does not support something, it stops and names the line. And the same file still runs on dot net, so the two can be compared.
+m8|Sangre is a way to make Blood programs in C sharp, so you do not have to learn a new language. It is an early preview, open source, for Macs with Apple silicon. Clone it, and try it.
+s-build|One command. Sangre build turns a C sharp file into a native program. No runtime to install.
+s-small|How small is a C sharp program? This one is one hundred and seventy kilobytes. It needs nothing but the system library, and it starts in milliseconds.
+s-plaza|This social network is C sharp, compiled to native. The server and the window, both built by Sangre. Sign in, post a picture, like, follow.
+s-studio|Sangre Azul is a code editor written in C sharp, and built by the compiler it edits for. Open a file, build, and read the generated Blood.
+s-same|Same file, two ways. Dot net runs it. Sangre builds it native. The output is the same, line for line. That is how every sample is tested.
