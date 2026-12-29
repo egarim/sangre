@@ -69,7 +69,7 @@ export const Cutscene = () => { const t = useT(), bar = t / B, r: R = [[30, 0, 1
     if (now) { r.push([X0 - 1, 96, 174, 35, WHITE], [X0 + 1, 98, 170, 31, INK]); sprite(r, DROP, X0 + 7, 105, RED, 1.5); text(r, now[1].slice(0, Math.floor((t - now[0] * B) * 30)), X0 + 24, 100, WHITE); } }
   else { const p = t - TITLE * B; text(r, 'SANGRE', 50, 22, RED, 4); text(r, 'EARLY PREVIEW', 81, 8, GREY); text(r, 'KEEP YOUR LANGUAGE.', 63, 56, WHITE); text(r, 'C# IN. BLOOD OUT.', 69, 67, RED);
     ['BUILD', 'CHECK', 'TEST'].forEach((w, i) => text(r, w, 62 + i * 44, 82, i === Math.floor(p / 0.8) % 3 ? RED : WHITE)); sprite(r, ['X.X', 'XXX', '.X.'], 57 + (Math.floor(p / 0.8) % 3) * 44, 84, RED);
-    r.push([X0 - 1, 96, 174, 35, WHITE], [X0 + 1, 98, 170, 31, INK]); text(r, 'GITHUB.COM/EGARIM/SANGRE\nBUILT ON BLOOD. NOT MADE OR\nENDORSED BY ITS AUTHORS.', X0 + 8, 100, WHITE); }
+    r.push([X0 - 1, 96, 174, 35, WHITE], [X0 + 1, 98, 170, 31, INK]); text(r, 'GITHUB.COM/EGARIM/SANGRE\nBUILT ON BLOOD BY\nANOMALYCO.', X0 + 8, 100, WHITE); }
   const draw = (a: R) => a.map(([x, y, w, h, c], i) => <rect key={i} x={x} y={y} width={w} height={h} fill={c} />);
   return <AbsoluteFill style={{ background: '#000' }}><Audio src={staticFile('music-opening.wav')} startFrom={frames(4 * B)} volume={f => Math.min(1, (frames(cutsceneSeconds) - f) / 20)} />
     <svg viewBox="0 0 240 135" width="100%" height="100%" shapeRendering="crispEdges">{draw(r)}

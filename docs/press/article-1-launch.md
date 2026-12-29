@@ -70,7 +70,7 @@ It is an experiment. Good to know:
 - Classes are the hard part. C# expects a garbage collector, and Blood has none. The plan is to build C#'s idea of an
   object in the runtime, first the simple way and then a cheaper way where that is safe. It is in the roadmap, and it is
   not done.
-- It has run on one Mac. Blood is made by Anomaly; Sangre is not part of Blood and not endorsed by them.
+- It has run on one Mac. Blood is made by Anomaly; Sangre makes Blood programs from C#, so you do not have to learn a new language.
 
 ## Try it
 

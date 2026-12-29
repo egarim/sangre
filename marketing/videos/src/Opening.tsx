@@ -91,7 +91,7 @@ const Name = ({ t }: { t: number }) => { const tall = useTall(), i = idx(SLAM, t
     <div style={{ transform: `scale(${1 + k * 0.1})` }}><Logo size={tall ? 110 : 130} /></div>
     <div style={{ opacity: i >= 1 ? 1 : 0, textAlign: 'center' }}><Big size={tall ? 100 : 104} style={{ lineHeight: 1.05 }}>KEEP YOUR LANGUAGE.<br /><span style={{ color: C.purple }}>C# IN. BLOOD OUT.</span></Big></div>
     <div style={{ opacity: i >= 2 ? 1 : 0, fontFamily: MONO, fontSize: tall ? 33 : 44, color: C.green, background: '#101016', border: `2px solid ${C.line}`, borderRadius: 16, padding: tall ? '20px 22px' : '20px 40px' }}>{INSTALL}</div>
-    <div style={{ opacity: i >= 3 ? 1 : 0, fontFamily: SANS, fontSize: 32, fontWeight: 650, color: C.grey, textAlign: 'center', lineHeight: 1.4, padding: '0 60px' }}>{REPO}{tall ? <br /> : ' · '}early preview · open source{tall ? <br /> : ' · '}macOS on Apple silicon<br />Built on Blood (anomalyco/blood).{tall ? <br /> : ' '}Not made or endorsed by its authors.</div>
+    <div style={{ opacity: i >= 3 ? 1 : 0, fontFamily: SANS, fontSize: 32, fontWeight: 650, color: C.grey, textAlign: 'center', lineHeight: 1.4, padding: '0 60px' }}>{REPO}{tall ? <br /> : ' · '}early preview · open source{tall ? <br /> : ' · '}macOS on Apple silicon<br />Built on Blood (anomalyco/blood).</div>
     <AbsoluteFill style={{ background: '#fff', opacity: k * 0.2 }} /></AbsoluteFill>; };
 
 export const Opening = () => { const t = useT(), bar = t / B, tall = useTall();
