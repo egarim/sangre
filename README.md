@@ -221,7 +221,7 @@ This was run by the author, and by nobody else so far.
 
 ## Credits and licence
 
-Made by Joche Ojeda, with AI tools. Sangre is not part of Blood and is not endorsed by Anomaly, the team that makes
-Blood. "Sangre" is the Spanish word for blood.
+Made by Joche Ojeda. Sangre is built on Blood, made by Anomaly (anomalyco): it makes Blood programs from C#, so you do
+not have to learn a new language. "Sangre" is the Spanish word for blood.
 
 Copyright (c) 2026 Jose Ojeda. [MIT](LICENSE): use it anywhere.

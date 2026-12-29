@@ -15,8 +15,8 @@ Nothing has been posted yet. Every number below comes from `./test.sh` on one Ma
 | 6 | The error | all | It does not guess. It tells you the line. |
 | 7 | The article | LinkedIn, dev.to, blog | You do not learn Blood. Your C# does. |
 
-**When you write your own text:** say "experiment". Say that Blood is made by Anomaly and is pre-alpha, and that Sangre is
-not part of it and not endorsed by them. Never say that Sangre is faster than .NET: in our one test it was not. Never say
+**When you write your own text:** say "experiment". Say that Blood is made by Anomaly and is pre-alpha, and that Sangre makes
+Blood programs from C#, so you do not have to learn a new language. Do not write "not made or endorsed by". Never say that Sangre is faster than .NET: in our one test it was not. Never say
 "any C#": say "a small part of C#, with a list". Do not say that Blood or .NET is bad. Both are good, which is the point.
 
 ## Launch post, X / Bluesky / Mastodon
