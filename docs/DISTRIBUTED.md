@@ -11,7 +11,7 @@ node pushes its deltas and pulls the others'.
 | 2 | **Every save is a delta.** The store keeps a log of changes with who made them. | Save in one program, read the log: one line for each change. | Done: `Deltas.cs` in [sample/sync](../sample/sync) |
 | 3 | **Two programs, one truth.** Two nodes push and pull deltas through a hub and end up equal. | Two terminals side by side; save in one, sync, it appears in the other; a node that was away catches up at its next sync. | Done: `sample/sync/demo.sh` |
 | 4 | **The same server on Linux.** `sangre build --target linux-x64`. | The file built on the Mac running on a Linux box; then a Mac node and a Linux node in step. | Done: `tools/linux-sysroot.sh`, guide "A program for Linux" |
-| 5 | **Many nodes behind one address.** A balancer in front, nodes that sync. | Requests keep being answered while a node is stopped on camera. | |
+| 5 | **Many nodes behind one address.** A balancer in front, nodes that sync. | Requests keep being answered while a node is stopped on camera. | Done: `sample/sync/balance.sh` |
 | 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | To be judged after reading its protocol |
 | 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Fonts are the open question |
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
@@ -57,10 +57,33 @@ Measured on 30 December 2026. Built on the Mac Studio; run on an Ubuntu 24.04 x6
   both hold both. (The Mac reached the hub through an SSH tunnel: the hub listens on its own machine only.)
 - What the Mac needed once: the C library's files copied from a Linux machine (7.7 MB) and `lld`.
 
+## Goal 5 in numbers
+
+Measured on 30 December 2026, Mac Studio, all five programs on the one machine.
+
+- The balancer is 30 lines of C# in [Node.cs](../sample/sync/Node.cs) (`Balance`): each request goes to the next
+  node, and past a node that does not answer. A node that serves is 4 more lines: it takes the others' changes
+  before a read and sends its own after a change. Nothing was added to the translator or the Blood runtime.
+- One file of 2,589,313 bytes is hub, node and balancer; `DO` says which.
+- `sample/sync/balance.sh` starts a hub, three nodes and the balancer, saves three customers through the one
+  address (one lands on each node), reads the list three times (one answer from each node, all equal), stops node
+  2, saves a fourth and reads three times, starts node 2 again and reads three times. Every request is answered,
+  and node 2's first answer after coming back has the customer saved while it was away. Native and .NET print the
+  same 36 lines; `test.sh` compares them. The whole run takes 1.6 seconds.
+- 300 reads one after another through the balancer (each sent by a new `curl`): 15.9 ms each with three nodes
+  up; 17.4 ms each with one stopped, 300 of 300 answered.
+- To film: run the script's steps by hand in one terminal, with the balancer's own output in a second one. It
+  prints a line for each request, for example `GET /data/customer -> node 3` and `node 2 does not answer`.
+
 ## What is honest to say today
 
-- Nodes sync when they are told to (`Deltas.Sync`), through one hub. There is no balancer and no hub that takes
-  over from another yet: goals 4 and 5.
+- The balancer answers one request at a time and is itself one program: if it stops, the address stops. The hub
+  is one program too; while it is away the nodes still answer, each from what it has.
+- A node on a machine that is switched off is waited for on every turn until the connection gives up; the
+  balancer does not remember who is away. Tested with stopped programs on one machine, where that is instant.
+
+- Nodes sync through one hub: when told to (`Deltas.Sync`), or around each request when they serve. No hub takes
+  over from another.
 - Two nodes changing the same document between two syncs is not settled: the nodes can end up different.
 - Tested between a Mac and one Linux x64 machine, with no encryption of its own (an SSH tunnel carried it).
 - A field is text, a number or a bool; an object inside an object is not saved yet.
