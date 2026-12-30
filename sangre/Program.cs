@@ -3376,7 +3376,7 @@ class Translator(Models model, string pkg)
                     throw new Unsupported(b, $"operator '{op}'");
                 var right = Atom(Expr(b.Right));
                 // Blood wants the shift count in the type of the value being shifted.
-                if (op is "<<" or ">>" && !model.GetConstantValue(b.Right).HasValue)
+                if (op is "<<" or ">>" && !model.GetConstantValue(b.Right).HasValue && !Same(model.GetTypeInfo(b.Right).Type, model.GetTypeInfo(b.Left).ConvertedType))
                     right = $"{right}.to_{Ty(model.GetTypeInfo(b.Left).ConvertedType, b)}()";
                 return $"{Atom(Expr(b.Left))} {op} {right}";
             case PrefixUnaryExpressionSyntax u when u.OperatorToken.Text is "-" or "!":

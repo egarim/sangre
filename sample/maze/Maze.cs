@@ -6,25 +6,44 @@ public static class Maze
 {
     const int Size = 12;
 
+    // The map, one number for each row: two bits for a square, 0 for floor and 1 to 3 for walls in three colours.
+    // Row 1 is 1...2......1 read from the left. Numbers, not an array, so that nothing is allocated.
+    static int Row(int y)
+    {
+        switch (y)
+        {
+            case 1: return 0x400201;
+            case 2: return 0x43F231;
+            case 3: return 0x630031;
+            case 4: return 0x632BF1;
+            case 5: return 0x602001;
+            case 6: return 0x42A329;
+            case 7: return 0x700301;
+            case 8: return 0x70A3F1;
+            case 9: return 0x7C2001;
+            case 10: return 0x4000A1;
+            default: return 0x555555;   // a row of walls
+        }
+    }
+
     static int Wall(int x, int y)
     {
-        // 0 is floor; 1 to 3 are walls in three colours.
-        int[] map = {
-            1,1,1,1,1,1,1,1,1,1,1,1,
-            1,0,0,0,2,0,0,0,0,0,0,1,
-            1,0,3,0,2,0,3,3,3,0,0,1,
-            1,0,3,0,0,0,0,0,3,0,2,1,
-            1,0,3,3,3,2,2,0,3,0,2,1,
-            1,0,0,0,0,0,2,0,0,0,2,1,
-            1,2,2,0,3,0,2,2,2,0,0,1,
-            1,0,0,0,3,0,0,0,0,0,3,1,
-            1,0,3,3,3,0,2,2,0,0,3,1,
-            1,0,0,0,0,0,2,0,0,3,3,1,
-            1,0,2,2,0,0,0,0,0,0,0,1,
-            1,1,1,1,1,1,1,1,1,1,1,1 };
         if (x < 0 || y < 0 || x >= Size || y >= Size) return 1;
-        return map[y * Size + x];
+        return (Row(y) >> (x * 2)) & 3;
     }
+
+    // Sine and cosine written here, good to five decimal places. Math.Sin and Math.Cos work too, but in WebAssembly
+    // they bring 3,000 bytes with them, more than everything else in the file together.
+    static double Sin(double a)
+    {
+        a -= 6.283185307179586 * Math.Floor(a / 6.283185307179586 + 0.5);   // now from -pi to pi
+        if (a > 1.5707963267948966) a = 3.141592653589793 - a;
+        if (a < -1.5707963267948966) a = -3.141592653589793 - a;
+        double s = a * a;
+        return a * (1 - s / 6 * (1 - s / 20 * (1 - s / 42 * (1 - s / 72))));
+    }
+
+    static double Cos(double a) => Sin(a + 1.5707963267948966);
 
     // Can you stand at (x, y)? Both in thousandths of a square.
     public static bool Free(int x, int y) => Wall(x / 1000, y / 1000) == 0;
@@ -35,7 +54,7 @@ public static class Maze
     public static int Column(int x, int y, int angle, int column, int width)
     {
         double a = angle / 1000.0 + (column - width / 2.0) / width * 1.0;   // a view one radian wide
-        double dx = Math.Cos(a), dy = Math.Sin(a), px = x / 1000.0, py = y / 1000.0;
+        double dx = Cos(a), dy = Sin(a), px = x / 1000.0, py = y / 1000.0;
         int cx = x / 1000, cy = y / 1000;
         int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
         double ddx = Math.Abs(1 / (dx == 0 ? 0.000001 : dx)), ddy = Math.Abs(1 / (dy == 0 ? 0.000001 : dy));
@@ -47,7 +66,7 @@ public static class Maze
             else { ty += ddy; cy += sy; side = 1; }
             wall = Wall(cx, cy);
         }
-        double far = (side == 0 ? tx - ddx : ty - ddy) * Math.Cos(a - angle / 1000.0);   // no fish-eye
+        double far = (side == 0 ? tx - ddx : ty - ddy) * Cos(a - angle / 1000.0);   // no fish-eye
         int height = (int)(1000 / (far < 0.05 ? 0.05 : far));
         if (height > 4000) height = 4000;
         return height * 16 + wall + side * 4;
