@@ -484,6 +484,48 @@ namespace Sangre
         }
     }
 
+    // Objects that save themselves. A class with `: Persistent` and public fields (text, whole numbers, decimal numbers,
+    // bool) is a collection of the store at the session's address, named as the class in small letters; each object is
+    // a document with the same field names, so a criteria reads `Seats >= 10`. Sangre writes this class out for each of
+    // your classes when it builds; under .NET it looks at the fields as the program runs.
+    public class Persistent { public long Id; }   // 0 until the object is saved
+    public sealed class Session
+    {
+        readonly string at;
+        public Session(string address) { at = address; }   // "app://data" with Http.Local, or a server's address
+        static string Place<T>() => typeof(T).Name.ToLowerInvariant();
+        static System.Reflection.FieldInfo[] Fields<T>() => Array.FindAll(typeof(T).GetFields(), f => !f.IsStatic && f.Name != "Id");
+        static T Read<T>(string doc) where T : Persistent, new()
+        {
+            var o = new T { Id = (long)Json.Number(doc, "id") };
+            foreach (var f in Fields<T>())
+                f.SetValue(o, f.FieldType == typeof(string) ? Json.Text(doc, f.Name) : f.FieldType == typeof(bool) ? Json.Raw(doc, f.Name) == "true"
+                    : Convert.ChangeType(Json.Number(doc, f.Name), f.FieldType));
+            return o;
+        }
+        public void Save<T>(T o) where T : Persistent   // adds it and gives it its Id, or replaces what was saved under that Id
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var f in Fields<T>())
+                parts.Add(Json.Quote(f.Name) + ":" + (f.GetValue(o) is var v && v is string text ? Json.Quote(text) : v is bool yes ? (yes ? "true" : "false")
+                    : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)));
+            var json = "{" + string.Join(",", parts) + "}";
+            if (o.Id == 0) o.Id = (long)Json.Number(Http.Post($"{at}/{Place<T>()}", json), "id");
+            else Http.Send("PUT", $"{at}/{Place<T>()}/{o.Id}", new string[0], json);
+        }
+        public void Delete<T>(T o) where T : Persistent { Http.Send("DELETE", $"{at}/{Place<T>()}/{o.Id}", new string[0], ""); o.Id = 0; }
+#nullable enable
+        public T? Find<T>(long id) where T : Persistent, new() => Http.Get($"{at}/{Place<T>()}/{id}") is var doc && doc == "" ? null : Read<T>(doc);
+#nullable restore
+        public System.Collections.Generic.List<T> Query<T>(string criteria) where T : Persistent, new()   // "" is all of them
+        {
+            var docs = Http.Get($"{at}/{Place<T>()}" + (criteria == "" ? "" : "?where=" + (at.StartsWith("http") ? Http.Escape(criteria) : criteria)));   // a server wants it escaped, a store inside the program does not
+            var found = new System.Collections.Generic.List<T>();
+            for (var i = 0; i < Json.Count(docs, ""); i++) found.Add(Read<T>(Json.Raw(docs, i.ToString())));
+            return found;
+        }
+    }
+
     // Reads JSON by path: "name", "items.0.price"; "" is the whole text. Nothing here throws: what is not there is "", 0 or empty.
     public static class Json
     {
