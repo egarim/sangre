@@ -222,6 +222,12 @@ sample/sync/balance.sh 18800 dotnet sample/sync/bin/Debug/net10.0/sync.dll > out
 sample/sync/balance.sh 18810 ./out/sync/sync > out/sync/balance-native.txt
 diff out/sync/balance-dotnet.txt out/sync/balance-native.txt && grep -q "node 2 does not answer" out/sync/balance-native.txt && [ "$(grep -c Dora out/sync/balance-native.txt)" = 7 ] && echo "same output ($(wc -l < out/sync/balance-native.txt | tr -d ' ') lines): every request answered with a node stopped" || { echo "balance: FAILED"; exit 1; }
 
+echo "== syncframework: a node and a .NET app through one real SyncFramework server (its package comes from NuGet)"
+dotnet build sample/syncframework -v q > /dev/null
+sample/sync/syncframework.sh 18820 dotnet sample/sync/bin/Debug/net10.0/sync.dll > out/sync/sf-dotnet.txt
+sample/sync/syncframework.sh 18821 ./out/sync/sync > out/sync/sf-native.txt
+diff out/sync/sf-dotnet.txt out/sync/sf-native.txt && grep -q "from 1: .*José" out/sync/sf-native.txt && [ "$(grep -c "107 Carla" out/sync/sf-native.txt)" = 2 ] && echo "same output ($(wc -l < out/sync/sf-native.txt | tr -d ' ') lines): the library read the node's deltas, and the nodes its" || { echo "syncframework: FAILED"; exit 1; }
+
 echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"
 if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ]; then
     ./sangre.sh build sample/sync --target linux-x64

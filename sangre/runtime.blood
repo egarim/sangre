@@ -237,6 +237,39 @@ priv fn sangre_json_keys(json: str, path: str) -> Vec<str> {
     return keys
 }
 
+// Json.Bytes: a text as the list of its UTF-8 bytes, "hi" -> [104,105]. Json.FromBytes reads such a list back.
+priv fn sangre_json_bytes(text: str) -> str {
+    let out = "["
+    let i: u64 = 0
+    while i < text.len() {
+        if i > 0 { out.push(",") }
+        out.push("${text.byte(i)}")
+        i += 1
+    }
+    out.push("]")
+    return out
+}
+
+priv fn sangre_json_unbytes(list: str) -> str {
+    let out: Vec<u8> = []
+    let n: u64 = 0
+    let have = false
+    let i: u64 = 0
+    while i < list.len() {
+        let c = list.byte(i)
+        if c >= 48u8 && c <= 57u8 {
+            n = n * 10 + (c - 48u8).to_u64()
+            have = true
+        } else {
+            if have { out.push(n.to_u8()) }
+            n = 0
+            have = false
+        }
+        i += 1
+    }
+    return std.bytes.to_str(out) ?? ""
+}
+
 priv fn sangre_json_count(json: str, path: str) -> i32 {
     let raw = sangre_json_raw(json, path)
     if raw.len() == 0 { return 0 }

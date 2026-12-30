@@ -7,6 +7,7 @@
 //                                               and past any node that does not answer
 //   DO=add   NAME=Ana SEATS=12                  saves a customer here
 //   DO=sync  HUB=http://127.0.0.1:18801/data TOKEN=secret    sends this node's changes, takes the others'
+//   DO=syncframework SERVER=http://127.0.0.1:18820/Sync SERVERNODE=sangre    the same, through a SyncFramework server
 //   DO=list                                     the customers here         DO=log    the changes here
 // SANGRE_NODE is the node's number, 1 to 99, and SANGRE_STORE its folder.
 using System;
@@ -87,6 +88,11 @@ static class Node
         if (what == "sync")
         {
             var (sent, taken) = Deltas.Sync("app://data", Environment.GetEnvironmentVariable("HUB") ?? "", token);
+            Console.WriteLine($"sent {sent}, took {taken}");
+        }
+        if (what == "syncframework")
+        {
+            var (sent, taken) = SyncFramework.Exchange("app://data", Env("SERVER"), Env("SERVERNODE"));
             Console.WriteLine($"sent {sent}, took {taken}");
         }
         if (what == "list")

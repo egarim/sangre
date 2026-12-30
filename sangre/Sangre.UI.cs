@@ -656,6 +656,8 @@ namespace Sangre
             while (at < t.Count && t[at].ToLowerInvariant() == "or") { at++; var right = And(doc, t, ref at); result = result || right; }
             return result;
         }
+        public static string Bytes(string text) => "[" + string.Join(",", System.Text.Encoding.UTF8.GetBytes(text)) + "]";   // "hi" -> [104,105]
+        public static string FromBytes(string list) { try { return System.Text.Encoding.UTF8.GetString(Array.ConvertAll(System.Text.Json.JsonSerializer.Deserialize<int[]>(list)!, n => (byte)n)); } catch (Exception) { return ""; } }
         public static string Quote(string text) => System.Text.Json.JsonSerializer.Serialize(text, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });   // text as a JSON string, quotes included
     }
 
