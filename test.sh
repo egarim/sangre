@@ -217,6 +217,18 @@ sample/sync/demo.sh 18793 dotnet sample/sync/bin/Debug/net10.0/sync.dll > out/sy
 sample/sync/demo.sh 18794 ./out/sync/sync > out/sync/native.txt
 diff out/sync/dotnet.txt out/sync/native.txt && grep -q "102 Carla" out/sync/native.txt && echo "same output ($(wc -l < out/sync/native.txt | tr -d ' ') lines): both nodes hold all three customers"
 
+echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"
+if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ]; then
+    ./sangre.sh build sample/sync --target linux-x64
+    file out/sync/sync.linux-x64 | grep -q "ELF 64-bit" && echo "sync.linux-x64: $(wc -c < out/sync/sync.linux-x64 | tr -d ' ') bytes"
+    if [ -n "$SANGRE_LINUX_HOST" ]; then
+        ssh "$SANGRE_LINUX_HOST" 'rm -rf /tmp/sangre-test && mkdir /tmp/sangre-test'
+        scp -q out/sync/sync.linux-x64 sample/sync/demo.sh "$SANGRE_LINUX_HOST":/tmp/sangre-test/
+        ssh "$SANGRE_LINUX_HOST" 'cd /tmp/sangre-test && chmod +x sync.linux-x64 && bash demo.sh 18795 ./sync.linux-x64' > out/sync/linux.txt
+        diff out/sync/native.txt out/sync/linux.txt && echo "same output on $SANGRE_LINUX_HOST"
+    fi
+else echo "skipped: no Linux system libraries here (tools/linux-sysroot.sh <ssh host>)"; fi
+
 echo "== tests: sample/calc ([Test] methods), run natively"
 ./sangre.sh test sample/calc
 

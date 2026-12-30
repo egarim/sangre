@@ -136,6 +136,14 @@ the same name in the namespace `BloodNative`. See [host/](../host/) for a projec
 
 Only numbers and `bool` can cross between .NET and the library for now.
 
+## A program for Linux
+
+`sangre build sample/server --target linux-x64` builds a console program for Linux on this Mac:
+`out/server/server.linux-x64`, beside the Mac's own. Copy that one file to the Linux machine and run it. Linking
+needs Linux's own system libraries, which `tools/linux-sysroot.sh <ssh host>` copies once (about 8 MB) from a Linux
+x64 machine that has gcc, and `lld` here (`brew install lld`). The program needs the C library of that machine or a
+newer one. Servers, the store, `Session` and sync work there; windows do not, and other targets are not built yet.
+
 ## A library for a web page
 
 `sangre build sample/maze --wasm` builds the same kind of library as WebAssembly: `out/maze/maze.wasm`. It needs
