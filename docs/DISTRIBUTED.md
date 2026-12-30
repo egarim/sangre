@@ -8,8 +8,8 @@ node pushes its deltas and pulls the others'.
 | # | Goal | The moment to show | State |
 |---|---|---|---|
 | 1 | **Objects that save themselves.** `class Customer : Persistent`, a `Session`, criteria as text. | Twenty lines of C# with no SQL and no mapping; the same file under .NET and native, same output. | Done: [sample/objects](../sample/objects) |
-| 2 | **Every save is a delta.** The store keeps a log of changes with who made them. | Save in one program, read the log: one line for each change. | Next |
-| 3 | **Two programs, one truth.** Two nodes push and pull deltas and end up equal. | Two terminals side by side; type in one, it appears in the other; stop one, restart it, it catches up. | |
+| 2 | **Every save is a delta.** The store keeps a log of changes with who made them. | Save in one program, read the log: one line for each change. | Done: `Deltas.cs` in [sample/sync](../sample/sync) |
+| 3 | **Two programs, one truth.** Two nodes push and pull deltas through a hub and end up equal. | Two terminals side by side; save in one, sync, it appears in the other; a node that was away catches up at its next sync. | Done: `sample/sync/demo.sh` |
 | 4 | **The same server on Linux.** `sangre build --target linux-x64`. | The file built on the Mac running on a Linux box, with its size. | |
 | 5 | **Many nodes behind one address.** A balancer in front, nodes that sync. | Requests keep being answered while a node is stopped on camera. | |
 | 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | To be judged after reading its protocol |
@@ -27,7 +27,23 @@ Measured on 30 December 2026, Mac Studio (Apple silicon), Blood 0.0.25.
 - How it works: .NET finds a class's fields while the program runs. Blood has nothing like that, so Sangre writes
   the session out in C# for each class as it builds (`SaveCustomer`, `QueryCustomer`...) and translates that.
 
+## Goals 2 and 3 in numbers
+
+Measured on 30 December 2026, same machine.
+
+- The whole sync layer is [Deltas.cs](../sample/sync/Deltas.cs): 73 lines of C#, translated by Sangre like any
+  other file. Nothing was added to the Blood runtime for it.
+- `sample/sync/demo.sh` starts a hub and two nodes, saves three customers on two nodes, syncs, and prints both
+  nodes' customers and one node's log. The native run and the .NET run print the same 24 lines; `test.sh` compares
+  them.
+- One program is hub and node: 2,556,065 bytes, database and HTTP server included.
+- A change travels as the line it left in the log, for example
+  `node 1 PUT /customer/101 {"Name":"Ana","Seats":12}`.
+
 ## What is honest to say today
 
-- One node. Goals 2 to 5 are plans, not features.
+- Nodes sync when they are told to (`Deltas.Sync`), through one hub. There is no balancer and no hub that takes
+  over from another yet: goals 4 and 5.
+- Two nodes changing the same document between two syncs is not settled: the nodes can end up different.
+- Tested on one Mac, over the loopback address, with no encryption.
 - A field is text, a number or a bool; an object inside an object is not saved yet.

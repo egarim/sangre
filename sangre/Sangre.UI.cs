@@ -212,7 +212,7 @@ namespace Sangre
     //   GET /customers          a list   ?limit=20 ?skip=40 ?after=41 ?order=seats or ?order=seats desc ?field=value ?where=criteria (last)
     //   GET /customers/7        one document
     //   POST /customers         adds the body, numbers it ("id"), returns it
-    //   PUT /customers/7        replaces it            DELETE /customers/7   removes it and returns what it was
+    //   PUT /customers/7        replaces it, or adds it under that number     DELETE /customers/7   removes it and returns what it was
     //   POST /_index            {"collection":"customers","field":"team"}: field=value and order=field then read only what they need
     //   POST /_batch            [{"method":"POST","path":"/customers","body":{...}}, ...]: all of them or none
     //   POST /_backup           {"name":"monday"}: a copy of the whole store in the folder <store>.backup-monday, which must be new
@@ -300,8 +300,7 @@ namespace Sangre
             }
             if (parts.Length < 2 || method != "PUT" && method != "DELETE") return "";
             var id = long.Parse(parts[1]);
-            if (!System.IO.File.Exists(File(id))) return "";
-            if (method == "DELETE") { writes.Add((File(id), null)); return System.IO.File.ReadAllText(File(id)); }
+            if (method == "DELETE") { if (!System.IO.File.Exists(File(id))) return ""; writes.Add((File(id), null)); return System.IO.File.ReadAllText(File(id)); }
             writes.Add((File(id), WithId(id, body)));
             return WithId(id, body);
         }
