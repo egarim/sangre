@@ -338,6 +338,10 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   number ends in the node's own two digits (`SANGRE_NODE`, 1 to 99), so two nodes never give the same one. The
   model is SyncFramework's. Not there: two nodes changing the same document between two syncs (the one the hub
   hears last wins there, and the nodes can end up different), and writes sent through `_batch` are not logged.
+- Through a SyncFramework server: `SyncFramework.cs` in the same sample. `SyncFramework.Exchange(local, server, node)`
+  pushes and fetches like the library's `SyncFrameworkHttpClient`, so a node shares a server made with
+  `BIT.Data.Sync.AspNetCore` with .NET apps. A delta's `Operation` holds the change as Deltas writes it; a node
+  that keeps SQL there cannot apply it. See `sample/sync/syncframework.sh`.
 - One address for several nodes: `Node.cs` in the same sample is hub, node and balancer in one program. A node
   that serves calls `Deltas.Sync` before a read and after a change; the balancer (`Balance`, 30 lines) sends each
   request to the next node with `Http.Ask` and passes over a node whose status is 0. `sample/sync/balance.sh`
@@ -358,6 +362,8 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   `?where=`.
 - JSON by path: `Json.Text(json, "lines.0.item")`, `Json.Number`, `Json.Has`, `Json.Count` (items of a list or fields
   of an object), `Json.Keys`, `Json.Raw` (that part, still JSON) and `Json.Quote(text)` to write a string into JSON.
+  `Json.Bytes(text)` gives a text as the list of its UTF-8 bytes (`"hi"` is `[104,105]`) and `Json.FromBytes(list)`
+  reads one back: some servers carry bytes that way.
   What is not there is `""`, `0` or empty: nothing throws. `System.Text.Json` and its attributes are not supported.
   To run the same file on .NET, add `sangre/Sangre.UI.cs` to the project, as [sample/web](../sample/web) does;
   [Fetch.cs](../sample/Fetch.cs) is a window that loads a list.

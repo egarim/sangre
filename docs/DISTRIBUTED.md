@@ -12,7 +12,7 @@ node pushes its deltas and pulls the others'.
 | 3 | **Two programs, one truth.** Two nodes push and pull deltas through a hub and end up equal. | Two terminals side by side; save in one, sync, it appears in the other; a node that was away catches up at its next sync. | Done: `sample/sync/demo.sh` |
 | 4 | **The same server on Linux.** `sangre build --target linux-x64`. | The file built on the Mac running on a Linux box; then a Mac node and a Linux node in step. | Done: `tools/linux-sysroot.sh`, guide "A program for Linux" |
 | 5 | **Many nodes behind one address.** A balancer in front, nodes that sync. | Requests keep being answered while a node is stopped on camera. | Done: `sample/sync/balance.sh` |
-| 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | To be judged after reading its protocol |
+| 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | Done for the wire: `sample/sync/syncframework.sh`. What is inside a delta is each node's own |
 | 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Fonts are the open question |
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
 
@@ -75,7 +75,27 @@ Measured on 30 December 2026, Mac Studio, all five programs on the one machine.
 - To film: run the script's steps by hand in one terminal, with the balancer's own output in a second one. It
   prints a line for each request, for example `GET /data/customer -> node 3` and `node 2 does not answer`.
 
+## Goal 6 in numbers
+
+Measured on 30 December 2026, Mac Studio. The server is `BIT.Data.Sync.AspNetCore` 3.0.0 from NuGet, unchanged.
+
+- SyncFramework's wire is small: `POST Push` with a list of deltas, `GET Fetch?startIndex=&identity=`, and the
+  server node's name in the header `NodeId`. A delta is `DeltaId`, `Identity`, `Index` (the server gives it),
+  `Date`, `Epoch` and `Operation`, which is bytes.
+- [SyncFramework.cs](../sample/sync/SyncFramework.cs) speaks it in 46 lines of C#, translated by Sangre. The
+  translator got two small helpers for the bytes: `Json.Bytes` and `Json.FromBytes`.
+- `sample/sync/syncframework.sh`: a native node saves Ana and José and syncs with the server; a .NET app fetches
+  them with the library's own `SyncFrameworkHttpClient` and pushes Carla with it; node 1 and a new node 2 sync and
+  both list all three. Native and .NET nodes print the same 24 lines; `test.sh` compares them.
+- The limit: `Operation` is whatever the nodes agree on. Sangre's nodes put the change in it as
+  `{"method":"PUT","path":"/customer/101","body":{...}}`. A node of SyncFramework's EF Core package puts SQL
+  there: the two can share a server and pass each other's deltas on, but not apply them. The .NET app in the
+  demo reads and writes Sangre's form.
+
 ## What is honest to say today
+
+- Through a SyncFramework server a node sends no date of its own (the server stamps the delta), and the
+  server's device tokens, snapshots and conflict judging were not tried.
 
 - The balancer answers one request at a time and is itself one program: if it stops, the address stops. The hub
   is one program too; while it is away the nodes still answer, each from what it has.
