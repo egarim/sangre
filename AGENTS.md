@@ -76,6 +76,7 @@ This puts `Sangre Studio.app` in `~/Applications`. It opens `~/SangreProjects` a
 sangre new console Hello        # or: window, library
 sangre check Hello              # is this C# inside what Sangre supports? builds nothing
 sangre build Hello              # native program in out/hello/hello, under the folder you are in
+sangre build MyLibrary --wasm   # a library as WebAssembly for a web page (needs wasm-ld: brew install lld)
 sangre test Hello               # runs [Test] or xUnit [Fact] methods natively
 sangre debug Hello --break Hello.cs:12    # prints the variables each time that line is reached
 sangre app MyWindow --name "My App"       # a macOS .app from a window program
