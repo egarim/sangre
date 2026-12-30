@@ -153,6 +153,17 @@ the page (no imports). [sample/maze](../sample/maze) is a maze you walk through:
 screen shows and `index.html` paints it. To try it, copy `index.html` next to `maze.wasm` and serve that folder
 (`python3 -m http.server`); a page opened as a file cannot fetch the `.wasm`.
 
+**The page's memory.** A public method may also take a `Span<int>` (or a span of another number type): memory the
+caller owns. From a page that is two arguments, where it starts and how many numbers it holds; under .NET an array
+does. The C# reads and writes it with `screen[i]` and `screen.Length`, and what it writes stays there, so a span is
+also where to keep something from one call to the next. [sample/maze3d](../sample/maze3d) paints all 640 x 480
+pixels of a maze this way and keeps where you stand after the last pixel. A span is a parameter only: not a
+field, not a local, not a return value.
+
+**Small files.** With Binaryen installed (`brew install binaryen`), `--wasm` also removes everything the public
+methods cannot reach (Blood's allocator and error reports, mostly) and squeezes the rest. The maze goes from 2,809
+bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the same, only bigger.
+
 ## The C# that works today
 
 - Static methods, recursion, calls between methods in the same file, `ref` parameters.
