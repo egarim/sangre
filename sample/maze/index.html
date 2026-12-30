@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Maze: C# through Sangre and Blood</title>
+<style>body{background:#0a0a0a;color:#eee;font:14px ui-monospace,Menlo,monospace;text-align:center}canvas{width:min(92vw,960px);image-rendering:pixelated;border:1px solid #333}b{color:#dc1f3a}</style>
+<h3>A maze written in <b>C#</b>, built by Sangre and Blood into <span id="size">?</span> bytes of WebAssembly</h3>
+<canvas id="c" width="320" height="200"></canvas>
+<p>Arrow keys or W A S D to walk and turn. The page only keeps where you stand and paints; every column is asked of the C#.</p>
+<script>
+// Where you stand, in thousandths of a square and of a radian: the C# takes whole numbers.
+let x = 1500, y = 1500, angle = 300, keys = {};
+const c = document.getElementById('c'), g = c.getContext('2d'), W = c.width, H = c.height;
+const colours = ['', '#dc1f3a', '#eeeeee', '#4a7bd0', '', '#8f1426', '#a8a8a8', '#2f5596'];
+onkeydown = e => { keys[e.key] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); };
+onkeyup = e => keys[e.key] = false;
+fetch('maze.wasm').then(r => r.arrayBuffer()).then(async bytes => {
+  document.getElementById('size').textContent = bytes.byteLength.toLocaleString('en');
+  const maze = (await WebAssembly.instantiate(bytes, {})).instance.exports;
+  if (maze.__wasm_call_ctors) maze.__wasm_call_ctors();
+  const walk = by => {
+    const nx = Math.round(x + Math.cos(angle / 1000) * by), ny = Math.round(y + Math.sin(angle / 1000) * by);
+    if (maze.Free(nx, y)) x = nx;      // one direction at a time, so you slide along a wall
+    if (maze.Free(x, ny)) y = ny;
+  };
+  const frame = () => {
+    if (keys.ArrowLeft || keys.a) angle -= 45;
+    if (keys.ArrowRight || keys.d) angle += 45;
+    if (keys.ArrowUp || keys.w) walk(60);
+    if (keys.ArrowDown || keys.s) walk(-60);
+    g.fillStyle = '#1c1c1c'; g.fillRect(0, 0, W, H / 2);
+    g.fillStyle = '#333'; g.fillRect(0, H / 2, W, H / 2);
+    for (let i = 0; i < W; i++) {
+      const hit = maze.Column(x, y, angle, i, W), h = Math.min(H, (hit >> 4) * H / 1000);
+      g.fillStyle = colours[hit & 15]; g.fillRect(i, (H - h) / 2, 1, h);
+    }
+    requestAnimationFrame(frame);
+  };
+  frame();
+});
+</script>

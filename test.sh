@@ -213,6 +213,16 @@ diff out/objects/dotnet.txt out/objects/native.txt && echo "same output ($(wc -l
 echo "== tests: sample/calc ([Test] methods), run natively"
 ./sangre.sh test sample/calc
 
+echo "== WebAssembly: sample/maze, the same answers from the native tests and from maze.wasm"
+./sangre.sh test sample/maze
+if command -v wasm-ld > /dev/null && command -v node > /dev/null; then
+    ./sangre.sh build sample/maze --wasm
+    node -e 'const e = new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync("out/maze/maze.wasm")), {}).exports; if (e.__wasm_call_ctors) e.__wasm_call_ctors();
+        const got = [e.Free(1500, 1500), e.Free(500, 500), e.Column(1500, 1500, 300, 0, 120), e.Column(1500, 1500, 300, 119, 120), e.Column(5500, 5500, -2000, 10, 320)].join(" ");
+        if (got !== "1 0 7237 25507 22359") { console.error("maze.wasm answered " + got); process.exit(1); }'
+    echo "maze.wasm: $(wc -c < out/maze/maze.wasm | tr -d ' ') bytes, same answers as .NET"
+else echo "skipped the WebAssembly build: it needs wasm-ld (brew install lld) and node"; fi
+
 echo "== window: sample/Counter.cs builds (run out/counter/counter to see it)"
 ./sangre.sh build sample/Counter.cs
 

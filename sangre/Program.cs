@@ -2,6 +2,7 @@
 // Usage: sangre build <file.cs | folder> [outdir]      (outdir defaults to out/<name>)
 //   file has a static Main  -> native executable  <outdir>/<name>   (a window, if Main calls Sangre.App.Run)
 //   otherwise               -> native library     <outdir>/lib<name>.dylib + Native.g.cs (C# bindings)
+//   otherwise, with --wasm  -> WebAssembly        <outdir>/<name>.wasm
 // ponytail: static methods over numbers, bool, string, one-dimensional arrays, enums and plain structs.
 // No classes, no .NET library beyond Console.Write/WriteLine and the Sangre.UI facade. Anything outside the subset is a hard error
 // with file and line, never a silent guess.
@@ -28,9 +29,12 @@ for (var i = args.Length - 2; i >= 1; i--)
         if (args[i] == "--name") appName = args[i + 1]; else appFolder = args[i + 1];
         args = [.. args[..i], .. args[(i + 2)..]];
     }
+// `sangre build <library> --wasm`: WebAssembly for a browser instead of a native library.
+var wasm = args.Contains("--wasm");
+if (wasm) args = args.Where(a => a != "--wasm").ToArray();
 if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug" or "app"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre build <file.cs | folder> --wasm     a library as WebAssembly: <outdir>/<name>.wasm\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 // One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
@@ -42,6 +46,8 @@ if (sources.Count == 0) { Console.Error.WriteLine($"sangre: no .cs files in {arg
 var pkg = new string(Path.GetFileNameWithoutExtension(Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 var testing = args[0] == "test";
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", testing ? pkg + "-tests" : pkg);
+// ponytail: a file with tests in it is left out of a library's build as a whole file; keep tests in files of their own.
+if (wasm && sources.Count > 1) sources = sources.Where(f => File.ReadAllText(f) is var text && !text.Contains("[Test]") && !text.Contains("[Fact]")).ToList();
 var trees = LocalHttp.Apply(Persist.Apply(sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList()));
 if (testing)
 {
@@ -167,7 +173,10 @@ if (args[0] == "debug")
     session.WaitForExit();
     return 0;
 }
-var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
+if (wasm && (args[0] != "build" || t.IsExe)) { Console.Error.WriteLine("sangre: --wasm builds a library (no Main, public static methods that take and give numbers), with `sangre build`"); return 1; }
+if (wasm) lib = pkg + ".wasm";
+// Built for size: a page downloads it.
+var code = t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : wasm ? Blood("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "-o", lib) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
 if (testing && code == 0)
 {
     using var run = Process.Start(new ProcessStartInfo(Path.GetFullPath(Path.Combine(outDir, pkg))))!;
@@ -223,7 +232,7 @@ int Doctor()
     Row("Blood compiler", Ask(blood, "-V"), "install it from https://github.com/anomalyco/blood");
     Row("C compiler (Blood links with it)", Ask("cc", "--version"), OperatingSystem.IsMacOS() ? "run: xcode-select --install" : "install Clang 16 or newer");
     if (OperatingSystem.IsMacOS()) Row("Xcode Command Line Tools (windows need 16.3 or newer)", Ask("pkgutil", "--pkg-info=com.apple.pkg.CLTools_Executables") is { } p ? Ask("sh", "-c", "pkgutil --pkg-info=com.apple.pkg.CLTools_Executables | grep version") ?? p : null, "run: xcode-select --install");
-    Row("wasm-ld (only for WebAssembly, which Sangre does not build yet)", Ask("wasm-ld", "--version"), "not needed today", needed: false);
+    Row("wasm-ld (only for `sangre build --wasm`)", Ask("wasm-ld", "--version"), "run: brew install lld", needed: false);
     Console.WriteLine(missing == 0 ? "Everything Sangre needs is here." : $"{missing} missing.");
     return missing == 0 ? 0 : 1;
 }
@@ -3279,7 +3288,8 @@ class Translator(Models model, string pkg)
             IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
             _ => throw new Unsupported(at, $"constant '{value}'"),
         };
-        // ponytail: NaN, infinity and exponent notation are not handled.
+        // ponytail: NaN and infinity are not handled; a number .NET writes as 1E-06 goes through decimal, so one beyond decimal's range stops here.
+        if (s.Contains('E')) s = Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
         if (type.SpecialType is SpecialType.System_Single or SpecialType.System_Double && !s.Contains('.')) s += ".0";
         return s;
     }
@@ -3448,7 +3458,7 @@ class Translator(Models model, string pkg)
                     throw new Unsupported(b, $"operator '{op}'");
                 var right = Atom(Expr(b.Right));
                 // Blood wants the shift count in the type of the value being shifted.
-                if (op is "<<" or ">>" && !model.GetConstantValue(b.Right).HasValue)
+                if (op is "<<" or ">>" && !model.GetConstantValue(b.Right).HasValue && !Same(model.GetTypeInfo(b.Right).Type, model.GetTypeInfo(b.Left).ConvertedType))
                     right = $"{right}.to_{Ty(model.GetTypeInfo(b.Left).ConvertedType, b)}()";
                 return $"{Atom(Expr(b.Left))} {op} {right}";
             case PrefixUnaryExpressionSyntax u when u.OperatorToken.Text is "-" or "!":
