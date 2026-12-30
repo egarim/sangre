@@ -53,7 +53,7 @@ Sangre is not on NuGet yet, so it is packed from the repo as above.
 sangre doctor
 ```
 
-Every row must say `ok` (`wasm-ld` is optional). Then, inside the repo:
+Every row must say `ok` (`wasm-ld` and Binaryen are optional). Then, inside the repo:
 
 ```bash
 ./test.sh

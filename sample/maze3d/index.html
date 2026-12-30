@@ -1,0 +1,26 @@
+<!doctype html><meta charset=utf-8><title>Sangre maze</title>
+<style>body{background:#0a0a0a;color:#f4f4f4;font:14px monospace;text-align:center}canvas{width:min(96vw,960px);image-rendering:pixelated}</style>
+<p>C# &rarr; Sangre &rarr; Blood &rarr; <b id=n></b> bytes of WebAssembly. Arrow keys; find the red square.</p>
+<canvas width=640 height=480></canvas>
+<script type=module>
+const bytes = await (await fetch("maze3d.wasm")).arrayBuffer(), W = 640, H = 480, N = W * H + 4;
+const { memory, Render } = (await WebAssembly.instantiate(bytes)).instance.exports;
+const at = memory.grow(Math.ceil(N * 4 / 65536)) * 65536;   // the screen, and four numbers the maze keeps
+const image = new ImageData(new Uint8ClampedArray(memory.buffer, at, W * H * 4), W, H);
+const ctx = document.querySelector("canvas").getContext("2d"), arrows = ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"];
+let keys = 0, last = 0;
+onkeydown = onkeyup = e => {
+  const i = arrows.indexOf(e.key);
+  if (i < 0) return;
+  e.preventDefault();
+  keys = e.type == "keydown" ? keys | 1 << i : keys & ~(1 << i);
+};
+onblur = () => keys = 0;
+n.textContent = bytes.byteLength;
+requestAnimationFrame(function frame(now) {
+  if (Render(at, N, Math.min(now - last, 50), keys)) n.textContent = "You made it, in " + bytes.byteLength;
+  last = now;
+  ctx.putImageData(image, 0, 0);
+  requestAnimationFrame(frame);
+});
+</script>

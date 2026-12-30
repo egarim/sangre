@@ -201,6 +201,22 @@ if (code == 0 && args[0] == "app")
     Console.WriteLine($"sangre: {args[1]} -> {bundle}");
     return 0;
 }
+// Blood puts its memory allocator and error reports in every library and offers them to the page. Binaryen, when
+// it is installed, removes what the public methods never reach, then makes the rest as small as it can.
+if (code == 0 && wasm && Ask("wasm-opt", "--version") != null)
+{
+    var full = Path.Combine(outDir, lib);
+    var before = new FileInfo(full).Length;
+    File.WriteAllText(Path.Combine(outDir, "keep.json"), "[{\"name\":\"page\",\"root\":true,\"reaches\":[" + string.Join(",", t.Exports.Append("memory").Select(e => $"\"{e}\"")) + "]},"
+        + string.Join(",", t.Exports.Append("memory").Select(e => $"{{\"name\":\"{e}\",\"export\":\"{e}\"}}")) + "]");
+    Ask("wasm-metadce", "--all-features", full, "-f", Path.Combine(outDir, "keep.json"), "-o", full + ".kept");
+    if (File.Exists(full + ".kept"))
+    {
+        Ask("wasm-opt", "--all-features", "-Oz", "--converge", "--strip-debug", "--strip-producers", "--strip-target-features", full + ".kept", "-o", full);
+        File.Delete(full + ".kept");
+        Console.WriteLine($"sangre: {lib} is {new FileInfo(full).Length} bytes ({before} before Binaryen took out what the page cannot reach)");
+    }
+}
 if (code == 0) Console.WriteLine($"sangre: {args[1]} -> {Path.Combine(outDir, t.IsExe ? pkg : lib)}");
 return code;
 
@@ -232,6 +248,7 @@ int Doctor()
     Row("Blood compiler", Ask(blood, "-V"), "install it from https://github.com/anomalyco/blood");
     Row("C compiler (Blood links with it)", Ask("cc", "--version"), OperatingSystem.IsMacOS() ? "run: xcode-select --install" : "install Clang 16 or newer");
     if (OperatingSystem.IsMacOS()) Row("Xcode Command Line Tools (windows need 16.3 or newer)", Ask("pkgutil", "--pkg-info=com.apple.pkg.CLTools_Executables") is { } p ? Ask("sh", "-c", "pkgutil --pkg-info=com.apple.pkg.CLTools_Executables | grep version") ?? p : null, "run: xcode-select --install");
+    Row("Binaryen (makes `sangre build --wasm` much smaller)", Ask("wasm-opt", "--version"), "run: brew install binaryen", needed: false);
     Row("wasm-ld (only for `sangre build --wasm`)", Ask("wasm-ld", "--version"), "run: brew install lld", needed: false);
     Console.WriteLine(missing == 0 ? "Everything Sangre needs is here." : $"{missing} missing.");
     return missing == 0 ? 0 : 1;
@@ -572,7 +589,7 @@ class Translator(Models model, string pkg)
         if (collects) foreach (var shared in SharedNames.Order()) Line($"sangre_heap.sangre_born_{shared}.push(0u64)");
         if (collects) Line("let sangre_mark: u64 = 0u64");
     }
-    bool Mut(IParameterSymbol p) => mutParams.Contains(p) && !IsShared(p.Type);
+    bool Mut(IParameterSymbol p) => IsSpan(p.Type) || mutParams.Contains(p) && !IsShared(p.Type);
 
     // ---- Generics in your own classes. Blood gets one struct per use: Box<int> is Box_i32, Box<string> is Box_str,
     // each with its own copy of the methods. While a copy is written, typeArgs says what T is.
@@ -809,7 +826,9 @@ class Translator(Models model, string pkg)
     static ExpressionSyntax Unparen(ExpressionSyntax e) => e is ParenthesizedExpressionSyntax p ? Unparen(p.Expression) : e;
 
     static bool IsList(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "List", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
-    static bool IsSeq(ITypeSymbol? t) => t is IArrayTypeSymbol || IsList(t); // both are a Blood Vec
+    // Span<int>: memory the caller owns, such as a web page's pixels. In Blood a slice, written in place.
+    static bool IsSpan(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "Span", TypeArguments: [{ SpecialType: >= SpecialType.System_SByte and <= SpecialType.System_Double }] };
+    static bool IsSeq(ITypeSymbol? t) => t is IArrayTypeSymbol || IsList(t) || IsSpan(t); // both are a Blood Vec
     // Dictionary<K, V> is Blood's OrderedMap: it keeps the order in which keys were added, as .NET does in practice.
     // HashSet<T> is the same map with nothing behind each key, so it too keeps the order things were added in.
     static bool IsSet(ITypeSymbol? t) => t is INamedTypeSymbol { Name: "HashSet", TypeArguments.Length: 1, ContainingNamespace.Name: "Generic" };
@@ -1118,6 +1137,7 @@ class Translator(Models model, string pkg)
         ITypeParameterSymbol => throw new Unsupported(at, "a generic type here (generic methods and generic classes that are never used are not translated)"),
         INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } maybe => $"Option<{Ty(maybe.TypeArguments[0], at)}>",
         IArrayTypeSymbol { Rank: 1 } a => $"Vec<{Ty(a.ElementType, at)}>",
+        INamedTypeSymbol sp when IsSpan(sp) => $"[{Ty(sp.TypeArguments[0], at)}]",
         INamedTypeSymbol l when IsList(l) => $"Vec<{Ty(l.TypeArguments[0], at)}>",
         INamedTypeSymbol d when IsDict(d) => $"std.OrderedMap{DictArgs(d, at)}",
         _ when IsView(t) && appRun != null => "ui.View<SangreMsg>",
@@ -1841,7 +1861,7 @@ class Translator(Models model, string pkg)
         if (exported && io.Contains(sym)) throw new Unsupported(m, "console output from a library function");
         if (exported && throws.Contains(sym)) throw new Unsupported(m, "an exception that can leave a public library function (catch it inside)");
         if (drawing && throws.Contains(sym)) throw new Unsupported(m, "a drawing method that can throw (do the work in the update method)");
-        if (exported && (sym.Parameters.Any(p => p.RefKind != RefKind.None) || sym.Parameters.Select(p => p.Type).Append(sym.ReturnType).Any(x => x.SpecialType is SpecialType.None or SpecialType.System_String)))
+        if (exported && (sym.Parameters.Any(p => p.RefKind != RefKind.None) || sym.Parameters.Select(p => p.Type).Where(x => !IsSpan(x)).Append(sym.ReturnType).Any(x => x.SpecialType is SpecialType.None or SpecialType.System_String)))
             throw new Unsupported(m, "anything but numbers and bool in the signature of a public library function");
         if (isMain && IsUi) { UiMain((MethodDeclarationSyntax)m); return; }
 
@@ -3494,7 +3514,7 @@ class Translator(Models model, string pkg)
                     ? (Id(Field(model.GetSymbolInfo(f).Symbol!)), Stored(set.Right, IsOptSym(model.GetSymbolInfo(f).Symbol))) : throw new Unsupported(x, "this initializer"));
                 return Made(made, Literal((INamedTypeSymbol)made, sets.ToDictionary(x => x.Item1, x => x.Item2)));
             case MemberAccessExpressionSyntax { Name.Identifier.Text: "Length" } len
-                when model.GetTypeInfo(len.Expression).Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_String }:
+                when model.GetTypeInfo(len.Expression).Type is var lt && (lt is IArrayTypeSymbol or { SpecialType: SpecialType.System_String } || IsSpan(lt)):
                 // ponytail: for strings this counts UTF-8 bytes, C# counts UTF-16 units; same for ASCII.
                 return $"{Atom(Expr(len.Expression))}.len().to_i32()";
             case TupleExpressionSyntax tuple:
