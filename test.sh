@@ -203,6 +203,13 @@ dotnet run sample/Exceptions.cs > out/exceptions/dotnet.txt 2> out/exceptions/do
 diff out/exceptions/dotnet.txt out/exceptions/native.txt && diff out/exceptions/dotnet.code out/exceptions/native.code && echo "same output ($(wc -l < out/exceptions/native.txt | tr -d ' ') lines), same exit code"
 head -1 out/exceptions/dotnet.err > out/exceptions/dotnet.first; diff out/exceptions/dotnet.first out/exceptions/native.err && echo "same message for the uncaught exception"
 
+echo "== objects: sample/objects (Persistent classes and a Session over the store), native output vs .NET output"
+./sangre.sh build sample/objects
+rm -rf out/objects/store-*
+SANGRE_STORE=out/objects/store-net dotnet run --project sample/objects > out/objects/dotnet.txt
+SANGRE_STORE=out/objects/store-native ./out/objects/objects > out/objects/native.txt
+diff out/objects/dotnet.txt out/objects/native.txt && echo "same output ($(wc -l < out/objects/native.txt | tr -d ' ') lines)"
+
 echo "== tests: sample/calc ([Test] methods), run natively"
 ./sangre.sh test sample/calc
 

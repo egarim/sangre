@@ -42,7 +42,7 @@ if (sources.Count == 0) { Console.Error.WriteLine($"sangre: no .cs files in {arg
 var pkg = new string(Path.GetFileNameWithoutExtension(Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 var testing = args[0] == "test";
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", testing ? pkg + "-tests" : pkg);
-var trees = LocalHttp.Apply(sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList());
+var trees = LocalHttp.Apply(Persist.Apply(sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList()));
 if (testing)
 {
     // `sangre test`: a Main that calls every [Test] method takes the place of the program's own Main.
@@ -246,6 +246,88 @@ int New(string kind, string name)
 // Http call goes through a method written into the class that called Http.Local, which asks the handler when the
 // address starts with the prefix and the network otherwise. So a handler is translated like any other method.
 // Nothing here adds a line break, so the line numbers in messages stay those of the file.
+// Objects that save themselves: `class Customer : Persistent` and a `Session`. .NET finds a class's fields while the
+// program runs; Blood cannot, so here the Session is written out in C# for the classes of this program, before the
+// translation: `session.Save(customer)` becomes a call to `SaveCustomer`, a method that names every field.
+static class Persist
+{
+    public static List<SyntaxTree> Apply(List<SyntaxTree> trees)
+    {
+        if (!trees.Any(t => t.GetRoot().DescendantNodes().OfType<SimpleBaseTypeSyntax>().Any(b => b.Type.ToString() is "Persistent" or "Sangre.Persistent"))) return trees;
+        var comp = CSharpCompilation.Create("persist", [.. trees, CSharpSyntaxTree.ParseText("global using System;"),
+            CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sangre.UI.cs")), path: "Sangre.UI.cs")],
+            ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p)));
+        var classes = new List<INamedTypeSymbol>();
+        var changes = new Dictionary<SyntaxNode, SyntaxNode>();
+        foreach (var tree in trees)
+        {
+            var model = comp.GetSemanticModel(tree);
+            foreach (var c in tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
+                if (model.GetDeclaredSymbol(c) is { BaseType: { Name: "Persistent", ContainingNamespace.Name: "Sangre" } } symbol)
+                {
+                    classes.Add(symbol);
+                    // The class keeps its Id as a field of its own and no longer has a base class.
+                    var bases = c.BaseList!.Types.Where(b => b.Type.ToString() is not ("Persistent" or "Sangre.Persistent")).ToList();
+                    changes[c] = c.WithBaseList(bases.Count == 0 ? null : c.BaseList.WithTypes(SyntaxFactory.SeparatedList(bases)))
+                        .WithIdentifier(c.Identifier.WithTrailingTrivia(SyntaxFactory.Space))
+                        .WithMembers(c.Members.Insert(0, SyntaxFactory.ParseMemberDeclaration("public long Id;\n")!));
+                }
+            // Calls first, so a call inside a persistent class is not lost when the class itself is replaced.
+            foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+                if (model.GetSymbolInfo(call).Symbol is IMethodSymbol { ContainingType: { Name: "Session", ContainingNamespace.Name: "Sangre" }, TypeArguments: [var type] } method
+                    && call.Expression is MemberAccessExpressionSyntax { Name: var name })
+                {
+                    if (name.Ancestors().OfType<ClassDeclarationSyntax>().Any(changes.ContainsKey)) throw new Unsupported(call, "a Session used inside a Persistent class");
+                    changes[name] = SyntaxFactory.IdentifierName(method.Name + type.Name);
+                }
+        }
+        var body = new StringBuilder("using System;\nusing System.Collections.Generic;\nusing Sangre;\n\nsealed class Session\n{\n    string at;\n    public Session(string address) { at = address; }\n    string Where(string criteria) => criteria == \"\" ? \"\" : \"?where=\" + (at.StartsWith(\"http\") ? Http.Escape(criteria) : criteria);\n");
+        foreach (var c in classes)
+        {
+            var (n, place) = (c.Name, c.Name.ToLowerInvariant());
+            var fields = c.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsImplicitlyDeclared).ToList();
+            string Fail(IFieldSymbol f) => throw new Unsupported(f.DeclaringSyntaxReferences[0].GetSyntax(), $"a field of type {f.Type} in a Persistent class (text, int, long, double and bool are saved)");
+            var write = string.Join(",", fields.Select(f => $"\\\"{f.Name}\\\":" + (f.Type.SpecialType switch
+            {
+                SpecialType.System_String => $"{{Json.Quote(o.{f.Name})}}",
+                SpecialType.System_Boolean => $"{{(o.{f.Name} ? \"true\" : \"false\")}}",
+                SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Double => $"{{o.{f.Name}}}",
+                _ => Fail(f),
+            })));
+            var read = string.Concat(fields.Select(f => $" o.{f.Name} = " + (f.Type.SpecialType switch
+            {
+                SpecialType.System_String => $"Json.Text(doc, \"{f.Name}\")",
+                SpecialType.System_Boolean => $"Json.Raw(doc, \"{f.Name}\") == \"true\"",
+                SpecialType.System_Double => $"Json.Number(doc, \"{f.Name}\")",
+                _ => $"({f.Type})Json.Number(doc, \"{f.Name}\")",
+            }) + ";"));
+            body.Append($$"""
+                    public void Save{{n}}({{n}} o)
+                    {
+                        var json = $"{{"{{"}}{{write}}{{"}}"}}";
+                        if (o.Id == 0) o.Id = (long)Json.Number(Http.Post(at + "/{{place}}", json), "id");
+                        else Http.Send("PUT", $"{at}/{{place}}/{o.Id}", new string[0], json);
+                    }
+                    public void Delete{{n}}({{n}} o) { Http.Send("DELETE", $"{at}/{{place}}/{o.Id}", new string[0], ""); o.Id = 0; }
+                    static {{n}} Read{{n}}(string doc) { var o = new {{n}}(); o.Id = (long)Json.Number(doc, "id");{{read}} return o; }
+                    public {{n}}? Find{{n}}(long id) { var doc = Http.Get($"{at}/{{place}}/{id}"); if (doc == "") return null; return Read{{n}}(doc); }
+                    public List<{{n}}> Query{{n}}(string criteria)
+                    {
+                        var docs = Http.Get(at + "/{{place}}" + Where(criteria));
+                        var found = new List<{{n}}>();
+                        for (var i = 0; i < Json.Count(docs, ""); i++) found.Add(Read{{n}}(Json.Raw(docs, i.ToString())));
+                        return found;
+                    }
+
+                """);
+        }
+        body.Append("}\n");
+        var result = trees.Select(t => CSharpSyntaxTree.ParseText(t.GetRoot().ReplaceNodes(changes.Keys.Where(k => k.SyntaxTree == t), (old, _) => changes[old]).ToFullString(), path: t.FilePath)).ToList();
+        result.Add(CSharpSyntaxTree.ParseText("#nullable enable\n" + body, path: "Session.g.cs"));
+        return result;
+    }
+}
+
 sealed class LocalHttp(string owner, bool local, bool checks) : CSharpSyntaxRewriter
 {
     static bool IsHttp(InvocationExpressionSyntax inv, out string name)

@@ -291,6 +291,17 @@ Only numbers and `bool` can cross between .NET and the library for now.
   `Files.FromBase64(file, text)` writes it back (false when it cannot). That is how a picture travels.
 - All of it together: `sample/plaza-server` and `sample/plaza` are a small social network, with accounts, posts,
   pictures, likes and follows. See [PLAZA.md](PLAZA.md).
+- Objects that save themselves: `class Customer : Persistent { public string Name = ""; public int Seats; }` and
+  `var session = new Session("app://data");` (the store above, or a server's address). `session.Save(customer)` adds
+  it and sets `customer.Id`, or replaces what was saved under that Id; `session.Find<Customer>(7)` gives it back, or
+  null; `session.Query<Customer>("Seats >= 10 and Active = true")` gives a list, `""` for all of them;
+  `session.Delete(customer)`. The collection is the class's name in small letters and the fields keep their names,
+  so a criteria is written with them. Fields can be text, `int`, `long`, `double` and `bool`; another object is
+  kept by its Id (`public long Customer;`). .NET finds the fields while the program runs; Blood cannot, so Sangre
+  writes the session out for your classes as it builds. Not there yet: a field that is an object or a list, an
+  order for `Query`, several saves as one. A `Find` result goes into a name before it is saved or deleted
+  (`var c = session.Find<Customer>(1)!; session.Delete(c);`), and a `Session` is not used inside a `Persistent`
+  class. See [sample/objects](../sample/objects).
 - PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
   gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
   texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats
