@@ -20,6 +20,7 @@ You need a Mac with Apple silicon, the .NET 10 SDK, the Xcode Command Line Tools
 | a `static void Main()` | a native program, `out/<name>/<name>` | [Hello.cs](../sample/Hello.cs) |
 | a `Main` that calls `App.Run` | a native window app | [Counter.cs](../sample/Counter.cs) |
 | no `Main` | a native library and `Native.g.cs`, the C# code to call it from .NET | [Logic.cs](../sample/Logic.cs) |
+| no `Main`, built with `--wasm` | WebAssembly for a web page | [maze](../sample/maze) |
 
 Give `sangre build` a folder instead of a file and it builds every `.cs` file in it as one program, as in
 [sample/shop](../sample/shop). The templates build their folder, so a new file in the project is picked up by itself.
@@ -134,6 +135,15 @@ Public static methods of a file without `Main` become native functions. Sangre a
 the same name in the namespace `BloodNative`. See [host/](../host/) for a project that uses it.
 
 Only numbers and `bool` can cross between .NET and the library for now.
+
+## A library for a web page
+
+`sangre build sample/maze --wasm` builds the same kind of library as WebAssembly: `out/maze/maze.wasm`. It needs
+`wasm-ld` (`brew install lld`). A page loads the file and calls the public static methods by name; as above, only
+numbers and `bool` cross, and nothing is kept between two calls, so the page holds the state. The file asks nothing of
+the page (no imports). [sample/maze](../sample/maze) is a maze you walk through: the C# says what each column of the
+screen shows and `index.html` paints it. To try it, copy `index.html` next to `maze.wasm` and serve that folder
+(`python3 -m http.server`); a page opened as a file cannot fetch the `.wasm`.
 
 ## The C# that works today
 
