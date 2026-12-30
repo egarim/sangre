@@ -210,6 +210,13 @@ SANGRE_STORE=out/objects/store-net dotnet run --project sample/objects > out/obj
 SANGRE_STORE=out/objects/store-native ./out/objects/objects > out/objects/native.txt
 diff out/objects/dotnet.txt out/objects/native.txt && echo "same output ($(wc -l < out/objects/native.txt | tr -d ' ') lines)"
 
+echo "== sync: sample/sync (a hub and two nodes, every change a delta), native output vs .NET output"
+./sangre.sh build sample/sync
+dotnet build sample/sync -v q > /dev/null
+sample/sync/demo.sh 18793 dotnet sample/sync/bin/Debug/net10.0/sync.dll > out/sync/dotnet.txt
+sample/sync/demo.sh 18794 ./out/sync/sync > out/sync/native.txt
+diff out/sync/dotnet.txt out/sync/native.txt && grep -q "102 Carla" out/sync/native.txt && echo "same output ($(wc -l < out/sync/native.txt | tr -d ' ') lines): both nodes hold all three customers"
+
 echo "== tests: sample/calc ([Test] methods), run natively"
 ./sangre.sh test sample/calc
 

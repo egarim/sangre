@@ -781,6 +781,7 @@ class Translator(Models model, string pkg)
         ["Path.Combine"] = "std.path.join({0}, {1})",
         ["String.Substring/1"] = "sangre_substring({0}, {1}, {0}.len().to_i32() - ({1}))",
         ["String.IndexOf"] = "sangre_find({0}, {1})",
+        ["String.IndexOf/2"] = "sangre_find_from({0}, {1}, {2})",
         ["String.LastIndexOf"] = "sangre_rfind({0}, {1})",
         ["String.ToUpper"] = "std.text.upper({0})",
         ["String.ToLower"] = "std.text.lower({0})",

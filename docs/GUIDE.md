@@ -162,7 +162,7 @@ screen shows and `index.html` paints it. To try it, copy `index.html` next to `m
 - Paths: `Path.GetFileName`, `GetExtension`, `GetFileNameWithoutExtension`, `Combine`.
 - The environment: `Environment.GetEnvironmentVariable(name) ?? fallback`.
 - More text: `Split`, `Substring(start)` and `Substring(start, length)`, `IndexOf`, `LastIndexOf`, `ToUpper`, `ToLower`,
-  `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
+  `IndexOf(text, from)`, `TrimStart`, `TrimEnd`, `PadLeft`, `PadRight`, `string.Join`, `string.IsNullOrEmpty`, `int.Parse`, `ToString()` on numbers.
 - Classes: fields, auto-properties (`{ get; set; }`), properties with `=>`, one constructor, instance methods,
   `new Order(1)`, `new Customer { Points = 3 }`, objects in fields and in lists. See [Classes.cs](../sample/Classes.cs).
 - Inheritance and interfaces: a base class, `abstract`, `virtual` and `override` methods, `base.Method()`,
@@ -270,7 +270,7 @@ screen shows and `index.html` paints it. To try it, copy `index.html` next to `m
   | Request | What it does |
   |---|---|
   | `POST /customers` | Adds the document in the body, numbers it (`"id"`) and returns it. |
-  | `GET /customers/7`, `PUT /customers/7`, `DELETE /customers/7` | Reads, replaces, removes one. |
+  | `GET /customers/7`, `PUT /customers/7`, `DELETE /customers/7` | Reads, replaces, removes one. A `PUT` of a number nobody has adds the document under that number. |
   | `GET /customers` | A list. `?limit=20`, `?skip=40`, `?after=41` (documents numbered above 41), `?order=seats` or `?order=seats desc`, `?team=red`, and `?where=` a criteria text, which goes last. |
   | `POST /_index` with `{"collection":"customers","field":"team"}` | From then on `?team=red` and `?order=team` read the index and not the whole collection. |
   | `POST /_batch` with `[{"method":"POST","path":"/customers","body":{...}}, ...]` | Several writes: all of them happen, or none. |
@@ -312,6 +312,13 @@ screen shows and `index.html` paints it. To try it, copy `index.html` next to `m
   order for `Query`, several saves as one. A `Find` result goes into a name before it is saved or deleted
   (`var c = session.Find<Customer>(1)!; session.Delete(c);`), and a `Session` is not used inside a `Persistent`
   class. See [sample/objects](../sample/objects).
+- Several nodes: [sample/sync](../sample/sync) has `Deltas.cs`, a file to copy into a project. `Deltas.Answer` is
+  used where `Store.Answer` would be, and beside every change it writes one line (a delta: which node, what
+  change) into the collection `deltas`, in the same batch. `Deltas.Sync(local, hub, token)` sends this node's lines
+  to a hub and takes the others' from it; the hub is the same program serving `Deltas.Answer`. A new document's
+  number ends in the node's own two digits (`SANGRE_NODE`, 1 to 99), so two nodes never give the same one. The
+  model is SyncFramework's. Not there: two nodes changing the same document between two syncs (the one the hub
+  hears last wins there, and the nodes can end up different), and writes sent through `_batch` are not logged.
 - PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
   gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
   texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats

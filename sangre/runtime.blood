@@ -505,6 +505,15 @@ priv fn sangre_find(s: str, needle: str) -> i32 {
     return (std.text.find(s, needle) ?? 4294967295u64).to_i32()
 }
 
+// text.IndexOf(needle, from): the search starts at `from`, and the place it gives counts from the start of the text.
+priv fn sangre_find_from(s: str, needle: str, from: i32) -> i32 {
+    let at = sangre_find(sangre_substring(s, from, s.len().to_i32() - from), needle)
+    if at < 0 {
+        return -1
+    }
+    return at + from
+}
+
 priv fn sangre_rfind(s: str, needle: str) -> i32 {
     return (std.text.rfind(s, needle) ?? 4294967295u64).to_i32()
 }
@@ -901,8 +910,8 @@ priv fn sangre_store_plan(mut db: kv.KvDb, mut batch: kv.WriteBatch, mut counter
     let id = std.num.parse_u64(parts[1])?
     let key = std.bytes.of_str(sangre_store_key(name, id))
     let was: str = match db.get(key)? { .Some(v) => std.bytes.to_str(v)?, .None => "" }
-    if was.len() == 0 { return "" }
-    for field in fields { batch.delete(std.bytes.of_str("~/${name}/${field}/${sangre_store_sortkey(was, field)}\u{1}${sangre_store_pad(id, 12)}")) }
+    if was.len() == 0 && method == "DELETE" { return "" }   // a PUT of a number nobody has adds it
+    if was.len() > 0 { for field in fields { batch.delete(std.bytes.of_str("~/${name}/${field}/${sangre_store_sortkey(was, field)}\u{1}${sangre_store_pad(id, 12)}")) } }
     if method == "DELETE" { batch.delete(key); return was }
     let doc = sangre_store_with_id(id, body)
     batch.put(key, std.bytes.of_str(doc))
