@@ -338,6 +338,10 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   number ends in the node's own two digits (`SANGRE_NODE`, 1 to 99), so two nodes never give the same one. The
   model is SyncFramework's. Not there: two nodes changing the same document between two syncs (the one the hub
   hears last wins there, and the nodes can end up different), and writes sent through `_batch` are not logged.
+- One address for several nodes: `Node.cs` in the same sample is hub, node and balancer in one program. A node
+  that serves calls `Deltas.Sync` before a read and after a change; the balancer (`Balance`, 30 lines) sends each
+  request to the next node with `Http.Ask` and passes over a node whose status is 0. `sample/sync/balance.sh`
+  runs three nodes and stops one. The balancer answers one request at a time.
 - PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
   gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
   texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats

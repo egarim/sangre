@@ -217,6 +217,11 @@ sample/sync/demo.sh 18793 dotnet sample/sync/bin/Debug/net10.0/sync.dll > out/sy
 sample/sync/demo.sh 18794 ./out/sync/sync > out/sync/native.txt
 diff out/sync/dotnet.txt out/sync/native.txt && grep -q "102 Carla" out/sync/native.txt && echo "same output ($(wc -l < out/sync/native.txt | tr -d ' ') lines): both nodes hold all three customers"
 
+echo "== balance: sample/sync again, three nodes behind one address, one of them stopped on the way"
+sample/sync/balance.sh 18800 dotnet sample/sync/bin/Debug/net10.0/sync.dll > out/sync/balance-dotnet.txt
+sample/sync/balance.sh 18810 ./out/sync/sync > out/sync/balance-native.txt
+diff out/sync/balance-dotnet.txt out/sync/balance-native.txt && grep -q "node 2 does not answer" out/sync/balance-native.txt && [ "$(grep -c Dora out/sync/balance-native.txt)" = 7 ] && echo "same output ($(wc -l < out/sync/balance-native.txt | tr -d ' ') lines): every request answered with a node stopped" || { echo "balance: FAILED"; exit 1; }
+
 echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"
 if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ]; then
     ./sangre.sh build sample/sync --target linux-x64
