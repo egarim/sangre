@@ -16,6 +16,8 @@ node pushes its deltas and pulls the others'.
 | 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Measured on Mac, Windows and Linux: 10% to 21% differ, and why. Not the same pixels yet |
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
 | 9 | **Singular Framework's data API from one program.** The contract of [Singular Framework](https://github.com/egarim/singular-framework)'s app API, served by a Sangre program with its documents inside it: no .NET, no PostgreSQL. | One file started with nothing installed; `curl` saves a job, a late write gets 409 with `currentRevision`, a filtered list comes back. | Core done: [sample/singular](../sample/singular) (health, whoami, list, get, put, delete, service key, revisions), and Singular's own TypeScript client reads and writes through it. Not yet: JSON Schema and `x-rules`, people who sign in, metadata, files, the live feed |
+| 10 | **Sign-in without Keycloak.** People, passwords, sessions and tokens kept in the program's own store. Keycloak is the contract: same routes, same answers, same texts. | One terminal with Keycloak and one with the Sangre program; the same 46 requests to both, and `diff` prints nothing. | Done for passwords: [sample/singular/SignIn.cs](../sample/singular/SignIn.cs) (token, refresh, logout, userinfo, keys, discovery). Not yet: the browser sign-in pages, the admin API, argon2id |
+| 11 | **Places in the store.** A point in a document, and "near here" and "inside this box" as filters. PostGIS is the contract, as Singular's `near` and `bbox` use it. | A map of jobs; the same query to PostgreSQL and to the Sangre program, the same documents back in the same order. | Not started |
 
 The rule behind every goal: from a C# project we take the contract, the way its code is written, and implement it
 on the Blood side. `Session` is XPO's contract, `Deltas` is SyncFramework's model. The same source then compiles
@@ -57,6 +59,33 @@ Measured on 30 December 2026. Built on the Mac Studio; run on an Ubuntu 24.04 x6
 - Mixed: a hub and node 2 on Linux, node 1 on the Mac. Ana was saved on the Mac, Carla on Linux; after syncing,
   both hold both. (The Mac reached the hub through an SSH tunnel: the hub listens on its own machine only.)
 - What the Mac needed once: the C library's files copied from a Linux machine (7.7 MB) and `lld`.
+
+## Goal 10 in numbers
+
+Measured on 31 December 2026. The reference is Keycloak 26.0 in Docker on an Ubuntu machine
+(`tools/keycloak-ref.sh <ssh host>`), with the realm of `sample/singular/realm.json`: two clients and three users.
+The Sangre program reads the same file. `sample/singular/signin.mjs` sends 46 requests to either one and hides
+what changes from run to run (tokens, ids, times). Keycloak's output is kept in `sample/singular/signin.keycloak.txt`,
+168 lines; the native program and the same C# under .NET give the same 168 lines. Every access and id token is
+checked in that script, by Node, with the key the server publishes at `/certs`.
+
+- `SignIn.cs` is 168 lines of code; with it the program is 2,110,117 bytes (it was 1,911,749).
+- One sign-in took 0.09 s from the native program and 0.52 s from Keycloak, on different machines, so not a race.
+- Writing against the real thing found what reading would not: a disabled account is refused before the password
+  is looked at, a user with no roles has no `realm_access` at all, and a signed-out session has its own sentence.
+- Singular's own client then works as a person: sign in at the program's realm, carry the token, `whoami` says who.
+
+What is not Keycloak's, said plainly:
+- **The password hash.** Keycloak's default is argon2id. Blood has no argon2, so this is PBKDF2 with SHA-256 at
+  600,000 rounds, the figure Keycloak itself uses for that method (`Secret.Hash` was 100,000 before this goal).
+- **The signature.** ES256, which a Keycloak realm can be set to, and the reference realm is. Keycloak's default
+  is RS256; Blood cannot sign that way yet. Blood's own notes call its P-256 code early and not audited.
+- **Left out of the comparison**: `aud`, `resource_access` and `allowed-origins` in the access token, which
+  describe Keycloak's account console, and the refresh token's inside, which only the server reads.
+- **Not built**: the browser pages (authorization code with PKCE, which phone apps use), the admin API, password
+  rules, brute-force detection (off by default in Keycloak), key rotation. Two texts were not compared because
+  they need a wait or a change in between: an expired refresh token and a user disabled after signing in.
+- The signing key is in the store's folder as it is, as Keycloak keeps its own in its database.
 
 ## Goal 9 in numbers
 

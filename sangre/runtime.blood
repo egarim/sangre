@@ -462,10 +462,10 @@ priv fn sangre_unhex(text: str) -> Vec<u8> {
 
 priv fn sangre_secret_hash(password: str) -> str needs { std.sys.Random, std.sys.Stdio, std.sys.Process } {
     let salt = sangre_random_hex(16)
-    let out = "pbkdf2$100000$"
+    let out = "pbkdf2$600000$"
     out.push(salt)
     out.push("$")
-    out.push(std.enc.hex_str(sangre_pbkdf2(password, sangre_unhex(salt), 100000)))
+    out.push(std.enc.hex_str(sangre_pbkdf2(password, sangre_unhex(salt), 600000)))
     return out
 }
 
@@ -491,6 +491,13 @@ priv fn sangre_file_base64(path: str) -> str needs { std.sys.Fs } {
 priv fn sangre_base64_file(path: str, text: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.write(path, std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?)? } catch { _ => { return false } }
     return true
+}
+
+// One value of a form or a query read back: + is a space and %XX is that byte.
+priv fn sangre_unescape(text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, text.replace("+", " "))
+    return out
 }
 
 // Text made safe to put in an address: every byte but letters, digits and - _ . ~ becomes %XX.
@@ -1169,6 +1176,94 @@ priv fn sangre_avatar<Msg>(mut v: ui.View<Msg>, key: str, path: str, initials: s
     let id = SangreImages.id(path)
     if id.is_none() { ui.kit.avatar_initials(mut v, key, initials, size, ui.Color.from_rgb(0x3a3a40u32, 1.0), ui.Color.from_rgb(0xffffffu32, 1.0), .Circle) }
     else { ui.kit.avatar_image(mut v, key, id, size, .Circle) }
+}
+
+// ---- signing
+// A signature the way a JWT carries it (ES256): ECDSA on P-256 over the SHA-256 of the text, r and s side by side,
+// as base64url without padding. The key is 64 hex letters; the public key is "x.y", the two halves a JWK holds.
+priv fn sangre_b64url(bytes: [u8]) -> str {
+    return std.enc.base64_str(bytes, .Standard).replace("+", "-").replace("/", "_").replace("=", "")
+}
+
+priv fn sangre_unb64url(text: str) -> Vec<u8> {
+    let padded = text.replace("-", "+").replace("_", "/")
+    while padded.len() % 4 != 0 { padded.push("=") }
+    return try { std.enc.base64_decode_vec(std.bytes.of_str(padded), .Standard)? } catch { _ => [] }
+}
+
+priv fn sangre_text_encode(text: str) -> str { return sangre_b64url(std.bytes.of_str(text)) }
+priv fn sangre_text_decode(text: str) -> str { return std.bytes.to_str(sangre_unb64url(text)) ?? "" }
+
+priv fn sangre_sign_scalar(key: str) -> [u8; 32] {
+    let d: [u8; 32] = [0; 32]
+    let raw = sangre_unhex(key)
+    if key.len() == 64 && raw.len() == 32 { for i: u64 in 0..32 { d[i] = raw[i] } }
+    return d
+}
+
+priv fn sangre_sign_key() -> str needs { std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    loop {
+        let key = sangre_random_hex(32)
+        if tls.p256_scalar_valid(sangre_sign_scalar(key)) { return key }
+    }
+}
+
+priv fn sangre_sign_public(key: str) -> str {
+    let d = sangre_sign_scalar(key)
+    if !tls.p256_scalar_valid(d) { return "" }
+    let point: [u8; 65] = [0; 65]
+    tls.p256_public_into(d, mut point)
+    let out = sangre_b64url(point[1..33])
+    out.push(".")
+    out.push(sangre_b64url(point[33..65]))
+    return out
+}
+
+priv fn sangre_sign(key: str, text: str) -> str {
+    let d = sangre_sign_scalar(key)
+    if !tls.p256_scalar_valid(d) { return "" }
+    // Blood signs as DER (30 len 02 len r 02 len s); a JWT wants r and s as 32 bytes each.
+    let der = tls.ecdsa_p256_sign(d, std.crypto.sha256(std.bytes.of_str(text)))
+    let raw: [u8; 64] = [0; 64]
+    let at: u64 = 2
+    for half: u64 in 0..2 {
+        let size: u64 = der[at + 1].to_u64()
+        let from: u64 = at + 2
+        for i: u64 in 0..size {
+            if size - i <= 32 { raw[half * 32 + 32 - (size - i)] = der[from + i] }
+        }
+        at = from + size
+    }
+    return sangre_b64url(raw)
+}
+
+priv fn sangre_der_integer(mut out: Vec<u8>, number: [u8]) {
+    let at: u64 = 0
+    while at + 1 < number.len && number[at] == 0 { at += 1 }
+    let sign: bool = (number[at] & 0x80) != 0
+    out.push(0x02u8)
+    out.push((number.len - at + if sign { 1 } else { 0 }).to_u8())
+    if sign { out.push(0u8) }
+    for i: u64 in at..number.len { out.push(number[i]) }
+}
+
+priv fn sangre_sign_check(public: str, text: str, signature: str) -> bool {
+    let halves: Vec<str> = []
+    for part in std.text.split(public, ".") { halves.push(part.clone()) }
+    if halves.len() != 2 { return false }
+    let x = sangre_unb64url(halves[0])
+    let y = sangre_unb64url(halves[1])
+    let raw = sangre_unb64url(signature)
+    if x.len() != 32 || y.len() != 32 || raw.len() != 64 { return false }
+    let point: Vec<u8> = [0x04u8]
+    for b in x { point.push(b) }
+    for b in y { point.push(b) }
+    let both: Vec<u8> = []
+    sangre_der_integer(mut both, raw[0..32])
+    sangre_der_integer(mut both, raw[32..64])
+    let der: Vec<u8> = [0x30u8, both.len().to_u8()]
+    for b in both { der.push(b) }
+    return try { tls.ecdsa_verify(tls.Curve.P256, point, std.crypto.sha256(std.bytes.of_str(text)), der)?; true } catch { _ => false }
 }
 
 // ---- serve

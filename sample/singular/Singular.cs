@@ -5,7 +5,7 @@
 //   curl -X PUT -H "Authorization: Service <key>" -H "X-App-Id: repairs" -d '{"title":"Brakes"}' \
 //        http://127.0.0.1:8790/api/app/data/jobs/job-1
 // The contract is docs/guide/reference/http-api.md in egarim/singular-framework. Not here yet: JSON Schema and
-// x-rules, people who sign in (Keycloak), owners, metadata, files, the live feed.
+// x-rules, owners, metadata, files, the live feed. People sign in at the program's own realm: SignIn.cs.
 // ponytail: one app, one tenant and one key, from the environment; they move into the store with provisioning.
 // ponytail: Http.Serve answers one request at a time, which is what makes read-check-write safe here.
 using System;
@@ -16,8 +16,8 @@ static class Singular
     const string Version = "0.1.0";
     const string Letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
-    static string Db(string method, string path, string body) => Store.Answer(method, "app://db" + path, body);
-    static string Setting(string name, string fallback) => Environment.GetEnvironmentVariable(name) ?? fallback;
+    public static string Db(string method, string path, string body) => Store.Answer(method, "app://db" + path, body);
+    public static string Setting(string name, string fallback) => Environment.GetEnvironmentVariable(name) ?? fallback;
     static string Send(int status, string body) => Http.ReplyWith(status, body, new[] { "X-Xafbase-Version", Version });
     static string Refuse(int status, string error, string detail) => Send(status, $"{{\"error\":{Json.Quote(error)},\"detail\":{Json.Quote(detail)}}}");
     static string Conflict(string detail, string current) => Send(409, $"{{\"error\":\"Conflict\",\"detail\":{Json.Quote(detail)},\"currentRevision\":{current}}}");
@@ -193,18 +193,25 @@ static class Singular
         var cut = url.IndexOf("?");
         var (path, query) = (cut < 0 ? url : url.Substring(0, cut), cut < 0 ? "" : url.Substring(cut + 1));
         if (path == "/health") return method == "GET" ? Send(200, $"{{\"status\":\"ok\",\"version\":\"{Version}\",\"apiVersion\":\"1\"}}") : Send(405, "");
+        if (path.StartsWith("/realms/")) return SignIn.Route(method, path, headers, body);
         if (!path.StartsWith("/api/app/")) return Refuse(404, "Not found", "No such route.");
 
         var carried = Json.Text(headers, "Authorization");
         var digest = Setting("KEY_DIGEST", "");
-        if (digest == "" || !carried.StartsWith("Service ") || Secret.Digest(carried.Substring(8)) != digest) return Refuse(401, "Not authenticated", "No verified token.");
+        // A person carries the token they got by signing in (SignIn.cs); a program carries the service key.
+        var person = carried.StartsWith("Bearer ") ? SignIn.Who(carried.Substring(7), headers) : "";
+        var service = digest != "" && carried.StartsWith("Service ") && Secret.Digest(carried.Substring(8)) == digest;
+        if (person == "" && !service) return Refuse(401, "Not authenticated", "No verified token.");
         var app = Json.Text(headers, "X-App-Id");
         if (app == "") return Refuse(400, "No application specified", "X-App-Id is required.");
         if (app != Setting("APP", "app")) return Refuse(404, "Unknown application", $"There is no application '{app}' here.");
 
         var tenant = Setting("TENANT", "main");
         if (path == "/api/app/whoami")
-            return Send(200, $"{{\"tenant\":{Json.Quote(tenant)},\"app\":{Json.Quote(app)},\"subject\":\"service\",\"email\":null,\"displayName\":\"Service account\",\"isTenantAdministrator\":false,\"roles\":[],\"database\":{{\"name\":\"store\",\"scope\":\"tenant\"}},\"tenantKind\":\"standard\",\"isClone\":false,\"cloneExpiresAtUtc\":null,\"trialEndsAt\":null}}");
+        {
+            var who = person == "" ? "\"subject\":\"service\",\"email\":null,\"displayName\":\"Service account\"" : $"\"subject\":{Json.Quote(Json.Text(person, "sub"))},\"email\":{Json.Quote(Json.Text(person, "email"))},\"displayName\":{Json.Quote(Json.Text(person, "name"))}";
+            return Send(200, $"{{\"tenant\":{Json.Quote(tenant)},\"app\":{Json.Quote(app)},{who},\"isTenantAdministrator\":false,\"roles\":[],\"database\":{{\"name\":\"store\",\"scope\":\"tenant\"}},\"tenantKind\":\"standard\",\"isClone\":false,\"cloneExpiresAtUtc\":null,\"trialEndsAt\":null}}");
+        }
 
         var parts = path.Substring(9).Split("/");
         if (parts[0] != "data" || parts.Length < 2 || parts.Length > 3) return Refuse(404, "Not found", "No such route.");
@@ -219,6 +226,7 @@ static class Singular
     {
         var port = int.Parse(Setting("PORT", "8790"));
         Console.WriteLine($"Singular core {Version}: app '{Setting("APP", "app")}', collections '{Setting("COLLECTIONS", "")}', on port {port}");
-        Http.Serve(port, Answer, new[] { "Authorization", "X-App-Id", "If-Match", "If-None-Match" });
+        if (Setting("REALM_FILE", "") != "") SignIn.Import(Setting("REALM_FILE", ""));
+        Http.Serve(port, Answer, new[] { "Authorization", "X-App-Id", "If-Match", "If-None-Match", "Host" });
     }
 }

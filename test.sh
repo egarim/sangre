@@ -2,7 +2,7 @@
 # Builds every sample with sangre and checks the native result against .NET running the same C#.
 set -eu
 # The optional machines and the optional client: empty means that step is skipped.
-: "${SANGRE_LINUX_HOST:=}" "${SANGRE_WINDOWS_HOST:=}" "${SINGULAR_SDK:=}"
+: "${SANGRE_LINUX_HOST:=}" "${SANGRE_WINDOWS_HOST:=}" "${SINGULAR_SDK:=}" "${SANGRE_KEYCLOAK:=}"
 cd "$(dirname "$0")"
 
 echo "== library: sample/Logic.cs called from C# through P/Invoke"
@@ -61,6 +61,12 @@ for bad in 'limit=abc' 'order=' 'where=((((((((' 'where=not%20not%20not' 'skip=-
 kill $native_server $net_server
 wait $native_server $net_server 2> /dev/null || true
 trap - EXIT
+
+echo "== signed: ES256 signatures, the kind a JSON Web Token carries, the same natively and on .NET, and the RFC's own signature checks"
+./sangre.sh build sample/signed
+./out/signed/signed > out/signed/native.txt
+dotnet run --project sample/signed > out/signed/net.txt
+diff out/signed/net.txt out/signed/native.txt && grep -q "the RFC's own signature: True" out/signed/native.txt && echo "same output ($(wc -l < out/signed/native.txt | tr -d ' ') lines)" || { echo "signed: FAILED"; exit 1; }
 
 echo "== secrets: passwords, tokens and files as text, the same natively and on .NET"
 ./sangre.sh build sample/secrets
@@ -250,11 +256,20 @@ dotnet build sample/singular -v q > /dev/null
 sample/singular/check.sh 18850 dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/dotnet.txt
 sample/singular/check.sh 18851 ./out/singular/singular > out/singular/native.txt
 diff out/singular/dotnet.txt out/singular/native.txt && grep -q "based on revision 7.\",\"currentRevision\":1" out/singular/native.txt && [ "$(grep -c '"TIME"' out/singular/native.txt)" -ge 10 ] && echo "same output ($(wc -l < out/singular/native.txt | tr -d ' ') lines): keys, revisions, filters and Singular's refusals" || { echo "singular: FAILED"; exit 1; }
+# Sign-in: Keycloak is the contract. signin.keycloak.txt is what a real Keycloak 26 answered to these requests; both
+# programs must answer the same. With SANGRE_KEYCLOAK set (tools/keycloak-ref.sh), Keycloak is asked again first.
+if [ -n "$SANGRE_KEYCLOAK" ]; then
+    node sample/singular/signin.mjs "$SANGRE_KEYCLOAK" > out/singular/signin-keycloak.txt
+    diff sample/singular/signin.keycloak.txt out/singular/signin-keycloak.txt && echo "Keycloak at $SANGRE_KEYCLOAK still answers as recorded" || { echo "sign-in: Keycloak no longer answers as recorded"; exit 1; }
+fi
+sample/singular/signin.sh 18854 dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/signin-dotnet.txt
+sample/singular/signin.sh 18855 ./out/singular/singular > out/singular/signin-native.txt
+diff sample/singular/signin.keycloak.txt out/singular/signin-dotnet.txt && diff sample/singular/signin.keycloak.txt out/singular/signin-native.txt && grep -q "signed=true" out/singular/signin-native.txt && echo "sign-in: $(grep -c '^-- ' out/singular/signin-native.txt | tr -d ' ') requests answered as Keycloak answers them ($(wc -l < out/singular/signin-native.txt | tr -d ' ') lines), tokens checked with the published key" || { echo "sign-in: FAILED"; exit 1; }
 # With SINGULAR_SDK set to a checkout of singular-js, Singular's own TypeScript client is run against both.
 if [ -n "$SINGULAR_SDK" ] && command -v bun > /dev/null; then
     sample/singular/sdk.sh 18852 "$SINGULAR_SDK" dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/sdk-dotnet.txt
     sample/singular/sdk.sh 18853 "$SINGULAR_SDK" ./out/singular/singular > out/singular/sdk-native.txt
-    diff out/singular/sdk-dotnet.txt out/singular/sdk-native.txt && [ "$(wc -l < out/singular/sdk-native.txt | tr -d ' ')" = 24 ] && grep -q "all at the end .*\[job-3 job-1\]" out/singular/sdk-native.txt && echo "Singular's own client: 24 calls, same answers from both" || { echo "singular sdk: FAILED"; exit 1; }
+    diff out/singular/sdk-dotnet.txt out/singular/sdk-native.txt && [ "$(wc -l < out/singular/sdk-native.txt | tr -d ' ')" = 30 ] && grep -q "marta, after signing out *401" out/singular/sdk-native.txt && grep -q "all at the end .*\[job-3 job-1\]" out/singular/sdk-native.txt && echo "Singular's own client: 30 calls, with a service key and as a signed-in person, same answers from both" || { echo "singular sdk: FAILED"; exit 1; }
 else echo "skipped: Singular's own client (set SINGULAR_SDK to a checkout of singular-js; needs bun)"; fi
 
 echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"

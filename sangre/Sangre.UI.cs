@@ -207,6 +207,7 @@ namespace Sangre
         }
         // Text made safe to put in an address: "people?where=" + Http.Escape("team = 'red'")
         public static string Escape(string text) => Uri.EscapeDataString(text);
+        public static string Unescape(string text) => Uri.UnescapeDataString(text.Replace('+', ' '));   // one value of a form or a query: %XX and + read back
         public static string Get(string url) => Send("GET", url, new string[0], "");
         public static string Post(string url, string json) => Send("POST", url, new string[0], json);
         // headers: name, value, name, value. A body is sent as JSON.
@@ -416,11 +417,11 @@ namespace Sangre
     // Passwords and tokens.
     public static class Secret
     {
-        // What to keep in place of a password: "pbkdf2$100000$<salt>$<hash>". Different every time, also for the same password.
+        // What to keep in place of a password: "pbkdf2$600000$<salt>$<hash>". Different every time, also for the same password.
         public static string Hash(string password)
         {
             var salt = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
-            return $"pbkdf2$100000${Convert.ToHexString(salt).ToLowerInvariant()}${Convert.ToHexString(Derive(password, salt, 100000)).ToLowerInvariant()}";
+            return $"pbkdf2$600000${Convert.ToHexString(salt).ToLowerInvariant()}${Convert.ToHexString(Derive(password, salt, 600000)).ToLowerInvariant()}";
         }
         // Is this the password that was kept? False for anything that Hash did not make.
         public static bool Check(string password, string kept)
@@ -438,6 +439,54 @@ namespace Sangre
             System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(System.Text.Encoding.UTF8.GetBytes(password), salt, rounds, System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
         // 64 letters nobody can guess: what a person carries after signing in.
         public static string Token() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        // A signature the way a JWT carries it (ES256: ECDSA on P-256 over SHA-256), so anyone holding the public key can check it.
+        // A new private key, 64 hex letters. Keep it where only the program reads it.
+        public static string SigningKey()
+        {
+            using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+            return Convert.ToHexString(key.ExportParameters(true).D!).ToLowerInvariant();
+        }
+        // Its public half as "x.y": the two values a JWK holds. "" when the key is not one.
+        public static string PublicKey(string key)
+        {
+            try { using var ec = Private(key); var q = ec.ExportParameters(false).Q; return Base64Url(q.X!) + "." + Base64Url(q.Y!); }
+            catch (Exception) { return ""; }
+        }
+        // The signature of a text: 64 bytes as base64url. "" when the key is not one.
+        public static string Sign(string key, string text)
+        {
+            try { using var ec = Private(key); return Base64Url(ec.SignData(System.Text.Encoding.UTF8.GetBytes(text), System.Security.Cryptography.HashAlgorithmName.SHA256)); }
+            catch (Exception) { return ""; }
+        }
+        // Did the holder of this public key sign this text? False for anything malformed.
+        public static bool Signed(string publicKey, string text, string signature)
+        {
+            try
+            {
+                var halves = publicKey.Split('.');
+                if (halves.Length != 2) return false;
+                using var ec = System.Security.Cryptography.ECDsa.Create(new System.Security.Cryptography.ECParameters
+                {
+                    Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP256,
+                    Q = new System.Security.Cryptography.ECPoint { X = FromBase64Url(halves[0]), Y = FromBase64Url(halves[1]) },
+                });
+                var raw = FromBase64Url(signature);
+                return raw.Length == 64 && ec.VerifyData(System.Text.Encoding.UTF8.GetBytes(text), raw, System.Security.Cryptography.HashAlgorithmName.SHA256);
+            }
+            catch (Exception) { return false; }
+        }
+        // A text as base64url without padding, the form of each part of a JWT. And back; "" when it is not one.
+        public static string Encode(string text) => Base64Url(System.Text.Encoding.UTF8.GetBytes(text));
+        public static string Decode(string text) { try { return new System.Text.UTF8Encoding(false, true).GetString(FromBase64Url(text)); } catch (Exception) { return ""; } }
+        static System.Security.Cryptography.ECDsa Private(string key)
+        {
+            if (key.Length != 64) throw new FormatException();
+            // The public point is worked out from the private number, so a key is one value to keep.
+            using var whole = System.Security.Cryptography.ECDiffieHellman.Create(new System.Security.Cryptography.ECParameters { Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP256, D = Convert.FromHexString(key) });
+            return System.Security.Cryptography.ECDsa.Create(whole.ExportParameters(true));
+        }
+        static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        static byte[] FromBase64Url(string text) => Convert.FromBase64String(text.Replace('-', '+').Replace('_', '/') + new string('=', (4 - text.Length % 4) % 4));
         // SHA-256 of a text, as 64 letters: keep this of a token, and a stolen database signs nobody in.
         public static string Digest(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     }
