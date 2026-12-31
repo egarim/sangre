@@ -252,6 +252,13 @@ sample/many/check.sh 18830 dotnet sample/many/bin/Debug/net10.0/many.dll > out/m
 sample/many/check.sh 18831 ./out/many/many > out/many/native.txt
 diff out/many/dotnet.txt out/many/native.txt && grep -q "outer, with inner" out/many/native.txt && echo "same output: the server answered itself" || { echo "many: FAILED"; exit 1; }
 
+echo "== together: sample/together, reads answered together and changes alone (Http.ServeTogether), native vs .NET"
+./sangre.sh build sample/together
+dotnet build sample/together -v q > /dev/null
+sample/together/check.sh 18832 dotnet sample/together/bin/Debug/net10.0/together.dll > out/together/dotnet.txt
+sample/together/check.sh 18833 ./out/together/together > out/together/native.txt
+diff out/together/dotnet.txt out/together/native.txt && grep -q "at once: together" out/together/native.txt && grep -q '"n":20' out/together/native.txt && grep -q 'at once: made 1$' out/together/native.txt && echo "same output: eight reads together, twenty changes and none lost" || { echo "together: FAILED"; exit 1; }
+
 echo "== reply: sample/reply, a server that reads headers and answers with a status and headers (Http.Reply), native vs .NET"
 ./sangre.sh build sample/reply
 dotnet build sample/reply -v q > /dev/null

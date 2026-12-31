@@ -322,6 +322,11 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   safe. The traffic is not encrypted: over the internet put it behind a private network or a proxy with HTTPS.
   One token is the whole sign-in: there are no users or rights yet. A client escapes what it puts in an address:
   `$"{server}/data/customers?where={Http.Escape("team = 'red'")}"`. See `sample/server` and `sample/web`.
+- Several requests at once, safely: `Http.ServeTogether(port, Answer, headers)` (and `ServeTogetherAll`), for a
+  method of five parameters. GET requests are answered together, on up to eight threads; any other request is
+  answered alone, so a method may read a document and write it back. A GET must not make a change that a second
+  GET at the same moment could make differently: a GET that finds it has to write returns `Http.Alone()` before
+  writing anything, is run again alone, and then finds `"Sangre-Alone":"true"` among its headers. See `sample/together`.
 - Several requests at once: `Http.ServeMany` and `Http.ServeManyAll` take the same arguments and answer on up to
   eight threads. The method then runs more than once at the same moment: the store itself stays whole, but two
   requests that read a document and write it back can undo each other. Use it for a method that mostly asks

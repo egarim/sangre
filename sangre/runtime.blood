@@ -1434,7 +1434,12 @@ priv fn sangre_sign_check(public: str, text: str, signature: str) -> bool {
 // host with %XX read back, and the body, and returns the answer; "" is 404. With a token, a request must carry
 // "Authorization: Bearer <token>" or it gets 401. Http.Serve answers one request at a time, on one worker.
 // Http.ServeMany has up to eight workers: the method then runs several times at once, so two requests that read
-// a document and write it back can undo each other. The traffic is not encrypted.
+// a document and write it back can undo each other. Http.ServeTogether is the safe one of the two: GET requests
+// run together and any other request runs alone (a GET takes one of the eight places, another request all eight).
+// A GET that finds it must write returns Http.Alone() before writing anything: it is then run again alone, with
+// "Sangre-Alone":"true" among its headers.
+// ponytail: a steady stream of GETs can keep a change waiting; give changes the first turn if that shows.
+// The traffic is not encrypted.
 shareable service SangreEnv {
     fn var(name: str) -> std.Option<str>
 }
@@ -1463,7 +1468,7 @@ layer SangreFront: http.Exchange {
     }
 }
 
-layer SangreWork(token: str, wanted: Vec<str>): http.WorkerHandler needs { SANGRE_NEEDS } {
+layer SangreWork(token: str, wanted: Vec<str>, gate: std.sync.Semaphore, together: bool): http.WorkerHandler needs { SANGRE_NEEDS } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if token.len() > 0 && !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(token)) { return http.Outcome.Reply(http.Response.text(401, "")) }
         let method = match req.method() { .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE", .Patch => "PATCH", _ => "" }
@@ -1490,7 +1495,17 @@ layer SangreWork(token: str, wanted: Vec<str>): http.WorkerHandler needs { SANGR
             }
         }
         headers.push("}")
+        let places: u64 = if !together { 0u64 } else if method == "GET" { 1u64 } else { 8u64 }
+        if places > 0 { std.sync.Semaphore.acquire(gate, places) }
         let out: str = SANGRE_SERVED
+        if places > 0 { std.sync.Semaphore.release(gate, places) }
+        // Http.Alone from a GET: the method found it has to write, so it runs again by itself, and is told so.
+        if places == 1 && out == "\u{2}" {
+            headers = if headers.len() > 2 { "{\"Sangre-Alone\":\"true\",${headers[1..]}" } else { "{\"Sangre-Alone\":\"true\"}" }
+            std.sync.Semaphore.acquire(gate, 8u64)
+            out = SANGRE_SERVED
+            std.sync.Semaphore.release(gate, 8u64)
+        }
         return http.Outcome.Reply(sangre_reply(out))
     }
 }
@@ -1533,12 +1548,12 @@ priv fn sangre_reply(out: str) -> http.Response {
 }
 
 // `checks`: the method takes the caller's token and decides itself, so no shared token is asked for.
-priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, many: bool, headers: [str]) needs { SANGRE_NEEDS } {
+priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, mode: i32, headers: [str]) needs { SANGRE_NEEDS } {
     if network && token.len() == 0 && !checks {
         std.sys.Stdio.eprintln("sangre: Http.ServeAll needs a token; nothing is served")
         return
     }
-    let pool = match try http.WorkerPool.new(http.WorkerConfig { workers: if many { std.num.min(8u64, http.WorkerPool.max_workers()) } else { 1u64 } }) {
+    let pool = match try http.WorkerPool.new(http.WorkerConfig { workers: if mode > 0 { std.num.min(8u64, http.WorkerPool.max_workers()) } else { 1u64 } }) {
         .Ok(made) => made,
         .Err(_) => { std.sys.Stdio.eprintln("sangre: no workers to serve with"); return }
     }
@@ -1548,7 +1563,7 @@ priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, many: b
             http.ServerHandle.release(move handle)
             let wanted: Vec<str> = []
             for name in headers { wanted.push(name.clone()) }
-            provide { http.SseHub.None, SangreWork(token, wanted) } {
+            provide { http.SseHub.None, SangreWork(token, wanted, std.sync.Semaphore.new(8u64), mode == 2) } {
                 scope {
                     let workers = fork { pool.run() }
                     provide { http.WorkerLane.FromPool(pool) } {
