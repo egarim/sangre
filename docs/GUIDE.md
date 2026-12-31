@@ -292,6 +292,7 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   on a server are read and written the same way, and moving from one to the other is a change of address. The
   prefix is a constant and the handler a method's name. [sample/web](../sample/web) has a store of JSON documents
   behind it: list, read, add, delete, one file for each collection.
+- `Geo.Metres(lng1, lat1, lng2, lat2)` from `Sangre`: metres between two points on the Earth, as PostGIS measures them.
 - A ready store: `Http.Local("app://data", Store.Answer);` keeps collections of JSON documents on this machine, in
   Blood's `kv` store. With the address after `app://data`:
 
@@ -300,6 +301,8 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   | `POST /customers` | Adds the document in the body, numbers it (`"id"`) and returns it. |
   | `GET /customers/7`, `PUT /customers/7`, `DELETE /customers/7` | Reads, replaces, removes one. A `PUT` of a number nobody has adds the document under that number. |
   | `GET /customers` | A list. `?limit=20`, `?skip=40`, `?after=41` (documents numbered above 41), `?order=seats` or `?order=seats desc`, `?team=red`, and `?where=` a criteria text, which goes last. |
+  | `GET /shops?near=lng,lat,-89.2182,13.6929,10000` | The documents within 10,000 metres of that point, nearest first, each with `"distanceMetres"` (to the millimetre). The first two names are the fields that hold longitude and latitude; longitude comes first, as in GeoJSON. Distances are on the WGS84 ellipsoid, within a millimetre of PostGIS's `ST_Distance`. A document without two numbers there has no place. |
+  | `GET /shops?box=lng,lat,-90.2,13.1,-87.6,14.5` | The documents inside the box west, south, east, north, edges included. West above east crosses the date line. Works with `near`, `limit`, `skip`, `?field=value` and `where`. Both read the whole collection for now. |
   | `POST /_index` with `{"collection":"customers","field":"team"}` | From then on `?team=red` and `?order=team` read the index and not the whole collection. |
   | `POST /_batch` with `[{"method":"POST","path":"/customers","body":{...}}, ...]` | Several writes: all of them happen, or none. |
   | `POST /_backup` with `{"name":"monday"}` | A copy of the whole store in the folder `<store>.backup-monday`, which must be new. To go back to it, stop the program and use that folder as the store. |

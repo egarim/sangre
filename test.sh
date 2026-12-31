@@ -68,6 +68,15 @@ echo "== signed: ES256 signatures, the kind a JSON Web Token carries, the same n
 dotnet run --project sample/signed > out/signed/net.txt
 diff out/signed/net.txt out/signed/native.txt && grep -q "the RFC's own signature: True" out/signed/native.txt && echo "same output ($(wc -l < out/signed/native.txt | tr -d ' ') lines)" || { echo "signed: FAILED"; exit 1; }
 
+echo "== places: distances and the store's near and box, the same natively and on .NET, and PostGIS's answers to the millimetre"
+./sangre.sh build sample/places
+rm -rf out/places/store-native out/places/store-net
+(cd sample/places && SANGRE_STORE=../../out/places/store-native ../../out/places/places > ../../out/places/native.txt)
+(cd sample/places && SANGRE_STORE=../../out/places/store-net dotnet run --project . > ../../out/places/net.txt)
+diff out/places/net.txt out/places/native.txt && grep -q "a box across the date line: Suva, Apia" out/places/native.txt \
+    && head -n "$(wc -l < sample/places/pairs.postgis.txt | tr -d ' ')" out/places/native.txt | paste - sample/places/pairs.postgis.txt \
+    | awk '{ d = $1 - $2 * 1000; if (d < 0) d = -d; if (d > 1) bad++ } END { if (bad + 0 > 0 || NR < 2500) exit 1; print "same output, and " NR " distances within a millimetre of PostGIS" }' || { echo "places: FAILED"; exit 1; }
+
 echo "== secrets: passwords, tokens and files as text, the same natively and on .NET"
 ./sangre.sh build sample/secrets
 ./out/secrets/secrets > out/secrets/native.txt
@@ -255,7 +264,7 @@ echo "== singular: sample/singular, Singular Framework's data API from one progr
 dotnet build sample/singular -v q > /dev/null
 sample/singular/check.sh 18850 dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/dotnet.txt
 sample/singular/check.sh 18851 ./out/singular/singular > out/singular/native.txt
-diff out/singular/dotnet.txt out/singular/native.txt && grep -q "based on revision 7.\",\"currentRevision\":1" out/singular/native.txt && [ "$(grep -c '"TIME"' out/singular/native.txt)" -ge 10 ] && echo "same output ($(wc -l < out/singular/native.txt | tr -d ' ') lines): keys, revisions, filters and Singular's refusals" || { echo "singular: FAILED"; exit 1; }
+diff out/singular/dotnet.txt out/singular/native.txt && grep -q "based on revision 7.\",\"currentRevision\":1" out/singular/native.txt && [ "$(grep -c '"TIME"' out/singular/native.txt)" -ge 10 ] && echo "same output ($(wc -l < out/singular/native.txt | tr -d ' ') lines): keys, revisions, filters, places and Singular's refusals" || { echo "singular: FAILED"; exit 1; }
 # Sign-in: Keycloak is the contract. signin.keycloak.txt is what a real Keycloak 26 answered to these requests; both
 # programs must answer the same. With SANGRE_KEYCLOAK set (tools/keycloak-ref.sh), Keycloak is asked again first.
 if [ -n "$SANGRE_KEYCLOAK" ]; then

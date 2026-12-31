@@ -654,6 +654,96 @@ priv fn sangre_sort_str(mut v: Vec<str>) {
     v.sort_by(|a, b| if sangre_cmp_str(a, b) < 0 { std.Ordering.Less } else if sangre_cmp_str(a, b) > 0 { std.Ordering.Greater } else { std.Ordering.Equal })
 }
 
+// ---- places: metres between two points on the WGS84 ellipsoid, the figure PostGIS uses for geography.
+// Vincenty's formula; where it does not settle (points almost opposite each other) the same equation is
+// solved by halving. Within 0.2 mm of PostGIS's ST_Distance on the pairs in sample/places.
+// What the longitude `lam` on the helper sphere stands for on the ellipsoid, then sin s, cos s, s, cos2 a, cos 2sm.
+priv fn sangre_geo_back(lam: f64, su1: f64, cu1: f64, su2: f64, cu2: f64) -> Vec<f64> {
+    let f: f64 = 1.0 / 298.257223563
+    let sl = std.f64.sin(lam)
+    let cl = std.f64.cos(lam)
+    let x = cu2 * sl
+    let y = cu1 * su2 - su1 * cu2 * cl
+    let ss = std.f64.sqrt(x * x + y * y)
+    let cs = su1 * su2 + cu1 * cu2 * cl
+    let out: Vec<f64> = []
+    if ss == 0.0 { out.push(lam); out.push(0.0); out.push(cs); out.push(0.0); out.push(0.0); out.push(0.0); return out }
+    let sig = std.f64.atan2(ss, cs)
+    let sa = cu1 * cu2 * sl / ss
+    let c2a = 1.0 - sa * sa
+    let c2m: f64 = if c2a == 0.0 { 0.0 } else { cs - 2.0 * su1 * su2 / c2a }
+    let c = f / 16.0 * c2a * (4.0 + f * (4.0 - 3.0 * c2a))
+    out.push(lam - (1.0 - c) * f * sa * (sig + c * ss * (c2m + c * cs * (-1.0 + 2.0 * c2m * c2m))))
+    out.push(ss); out.push(cs); out.push(sig); out.push(c2a); out.push(c2m)
+    return out
+}
+
+priv fn sangre_geo_metres(lng1: f64, lat1: f64, lng2: f64, lat2: f64) -> f64 {
+    let pi: f64 = 3.141592653589793
+    let a: f64 = 6378137.0
+    let f: f64 = 1.0 / 298.257223563
+    let b = a * (1.0 - f)
+    let u1 = std.f64.atan2((1.0 - f) * std.f64.tan(lat1 * pi / 180.0), 1.0)
+    let u2 = std.f64.atan2((1.0 - f) * std.f64.tan(lat2 * pi / 180.0), 1.0)
+    let l = sangre_abs_f64(lng2 - lng1) * pi / 180.0
+    if l > pi { l = 2.0 * pi - l }
+    let su1 = std.f64.sin(u1)
+    let cu1 = std.f64.cos(u1)
+    let su2 = std.f64.sin(u2)
+    let cu2 = std.f64.cos(u2)
+    let lam = l
+    let step: f64 = 1.0
+    let n: u64 = 0
+    let r = sangre_geo_back(lam, su1, cu1, su2, cu2)
+    while n < 40 && step > 0.0000000000001 {
+        r = sangre_geo_back(lam, su1, cu1, su2, cu2)
+        let next = lam + l - r[0]
+        step = sangre_abs_f64(next - lam)
+        lam = next
+        n += 1
+        if lam > pi { break }
+    }
+    if step > 0.0000000000001 {
+        let lo = l
+        let hi = pi
+        let i: u64 = 0
+        while i < 60 {
+            lam = (lo + hi) / 2.0
+            r = sangre_geo_back(lam, su1, cu1, su2, cu2)
+            if r[0] < l { lo = lam } else { hi = lam }
+            i += 1
+        }
+        r = sangre_geo_back(lam, su1, cu1, su2, cu2)
+    }
+    let ss = r[1]
+    let cs = r[2]
+    let sig = r[3]
+    let c2a = r[4]
+    let c2m = r[5]
+    if ss == 0.0 && lam < 1.0 { return 0.0 }
+    if ss < 0.000000001 && lam > 3.0 {
+        // Opposite points: every direction leads there, and the longitude picks one.
+        let sa: f64 = 0.0
+        let i: u64 = 0
+        while i < 20 {
+            c2a = 1.0 - sa * sa
+            sa = (pi - l) / ((1.0 - f / 16.0 * c2a * (4.0 + f * (4.0 - 3.0 * c2a))) * f * pi)
+            if sa > 1.0 { sa = 1.0 }
+            i += 1
+        }
+        c2a = 1.0 - sa * sa
+        ss = 0.0
+        cs = -1.0
+        sig = pi
+        c2m = if c2a == 0.0 { 0.0 } else { -1.0 + 2.0 * su1 * su1 / c2a }
+    }
+    let uu = c2a * (a * a - b * b) / (b * b)
+    let big = 1.0 + uu / 16384.0 * (4096.0 + uu * (-768.0 + uu * (320.0 - 175.0 * uu)))
+    let small = uu / 1024.0 * (256.0 + uu * (-128.0 + uu * (74.0 - 47.0 * uu)))
+    let ds = small * ss * (c2m + small / 4.0 * (cs * (-1.0 + 2.0 * c2m * c2m) - small / 6.0 * c2m * (-3.0 + 4.0 * ss * ss) * (-3.0 + 4.0 * c2m * c2m)))
+    return b * big * (sig - ds)
+}
+
 // ---- http
 // One request: the status and the whole answer as text. Status 0 when the server could not be reached.
 // Headers come as name, value, name, value.
@@ -812,6 +902,74 @@ priv fn sangre_store_ids(db: kv.KvDb, prefix: str) -> Vec<u64> needs { std.sys.F
     return ids
 }
 
+// A field of a document as a coordinate, or 1000 when it is not a number: such a document has no place.
+priv fn sangre_store_coord(doc: str, field: str) -> f64 {
+    return try { std.num.parse_f64(sangre_json_raw(doc, field))? } catch { _ => { 1000.0 } }
+}
+
+// "millimetres<1>id" for a document that passes, "" for one that does not. `g` is lng, lat, metres, then west, south, east, north.
+priv fn sangre_store_place(doc: str, key: str, filters: [str], criteria: Vec<str>, fields: [str], g: [f64], by_near: bool, by_box: bool) -> str {
+    if doc.len() == 0 || key.len() < 12 || !sangre_store_matches(doc, filters, criteria) { return "" }
+    let mm: u64 = 0
+    if by_near {
+        let x = sangre_store_coord(doc, fields[0])
+        let y = sangre_store_coord(doc, fields[1])
+        if sangre_abs_f64(x) > 180.0 || sangre_abs_f64(y) > 90.0 { return "" }
+        let d = sangre_geo_metres(g[0], g[1], x, y)
+        if d > g[2] { return "" }
+        mm = std.f64.floor(d * 1000.0 + 0.5).to_i64().to_u64()
+    }
+    if by_box {
+        let x = sangre_store_coord(doc, fields[2])
+        let y = sangre_store_coord(doc, fields[3])
+        if sangre_abs_f64(x) > 180.0 || y < g[4] || y > g[6] { return "" }
+        if g[3] <= g[5] { if x < g[3] || x > g[5] { return "" } } else if x < g[3] && x > g[5] { return "" }
+    }
+    return "${sangre_store_pad(mm, 14)}\u{1}${key[(key.len() - 12)..]}"
+}
+
+// ?near=lngField,latField,lng,lat,metres: documents within that distance, nearest first, each with "distanceMetres".
+// ?box=lngField,latField,west,south,east,north: documents inside the box, edges included; west > east crosses the date line.
+// ponytail: reads every document of the collection; a grid index when a collection of places grows.
+priv fn sangre_store_places(mut db: kv.KvDb, name: str, filters: Vec<str>, criteria: Vec<str>, near: str, within: str, limit: u64, skip: u64) -> str needs { std.sys.Fs } fails { kv.Error, std.Malformed, std.Overflow } {
+    let n: Vec<str> = []
+    for part in std.text.split(near, ",") { n.push(part.clone()) }
+    let w: Vec<str> = []
+    for part in std.text.split(within, ",") { w.push(part.clone()) }
+    let by_near = near.len() > 0
+    let by_box = within.len() > 0
+    if (by_near && n.len() != 5) || (by_box && w.len() != 6) { return "[]" }
+    let fields: Vec<str> = ["", "", "", ""]
+    let g: Vec<f64> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if by_near { fields[0] = n[0].clone(); fields[1] = n[1].clone(); g[0] = std.num.parse_f64(n[2])?; g[1] = std.num.parse_f64(n[3])?; g[2] = std.num.parse_f64(n[4])? }
+    if by_box { fields[2] = w[0].clone(); fields[3] = w[1].clone(); g[3] = std.num.parse_f64(w[2])?; g[4] = std.num.parse_f64(w[3])?; g[5] = std.num.parse_f64(w[4])?; g[6] = std.num.parse_f64(w[5])? }
+    let rows: Vec<str> = []
+    let _ = db.scan_each(.Some(std.bytes.of_str(sangre_store_key(name, 0))), .Some(std.bytes.of_str("${name}0"))) { k, v =>
+        let row = sangre_store_place(std.bytes.to_str(v) ?? "", std.bytes.to_str(k) ?? "", filters, criteria, fields, g, by_near, by_box)
+        if row.len() > 0 { rows.push(row) }
+    }?
+    rows.sort()
+    let out = "["
+    let taken: u64 = 0
+    let passed: u64 = 0
+    for row in rows {
+        passed += 1
+        if passed <= skip { continue }
+        if limit > 0 && taken >= limit { break }
+        let doc: str = match db.get(std.bytes.of_str("${name}/${row[(row.len() - 12)..]}"))? { .Some(v) => std.bytes.to_str(v)?, .None => "" }
+        if doc.len() < 2 { continue }
+        if taken > 0 { out.push(",") }
+        if by_near {
+            let mm = std.num.parse_u64(row[..14])?
+            out.push(doc[..(doc.len() - 1)])
+            out.push(",\"distanceMetres\":${mm / 1000}.${sangre_store_pad(mm % 1000, 3)}}")
+        } else { out.push(doc) }
+        taken += 1
+    }
+    out.push("]")
+    return out
+}
+
 priv fn sangre_store_list(mut db: kv.KvDb, name: str, query: str) -> str needs { std.sys.Fs } fails { kv.Error, std.Malformed, std.Overflow } {
     let rest: str = query.clone()
     let criteria: Vec<str> = []       // ?where=... is a criteria text; it goes last, and runs to the end of the address
@@ -822,6 +980,8 @@ priv fn sangre_store_list(mut db: kv.KvDb, name: str, query: str) -> str needs {
     let after: u64 = 0
     let order: str = ""
     let down = false
+    let near: str = ""
+    let within: str = ""
     let filters: Vec<str> = []
     for pair in std.text.split(rest, "&") {
         match (try pair.find("=")).ok() {
@@ -835,11 +995,14 @@ priv fn sangre_store_list(mut db: kv.KvDb, name: str, query: str) -> str needs {
                     down = std.text.ends_with(value, " desc")
                     order = if down { value[..(value.len() - 5)].clone() } else if std.text.ends_with(value, " asc") { value[..(value.len() - 4)].clone() } else { value }
                 }
+                else if field == "near" { near = value }
+                else if field == "box" { within = value }
                 else { filters.push(field); filters.push(value) }
             },
             .None => {}
         }
     }
+    if near.len() > 0 || within.len() > 0 { return sangre_store_places(mut db, name, filters, criteria, near, within, limit, skip)? }
     let indexed = sangre_store_fields(mut db, name)?
     // Which documents to look at, and in which order. `ids` is used when an index gave them.
     let ids: Vec<u64> = []
