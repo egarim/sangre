@@ -1,6 +1,8 @@
 #!/bin/sh
 # Builds every sample with sangre and checks the native result against .NET running the same C#.
 set -eu
+# The optional machines and the optional client: empty means that step is skipped.
+: "${SANGRE_LINUX_HOST:=}" "${SANGRE_WINDOWS_HOST:=}" "${SINGULAR_SDK:=}"
 cd "$(dirname "$0")"
 
 echo "== library: sample/Logic.cs called from C# through P/Invoke"
@@ -248,6 +250,12 @@ dotnet build sample/singular -v q > /dev/null
 sample/singular/check.sh 18850 dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/dotnet.txt
 sample/singular/check.sh 18851 ./out/singular/singular > out/singular/native.txt
 diff out/singular/dotnet.txt out/singular/native.txt && grep -q "based on revision 7.\",\"currentRevision\":1" out/singular/native.txt && [ "$(grep -c '"TIME"' out/singular/native.txt)" -ge 10 ] && echo "same output ($(wc -l < out/singular/native.txt | tr -d ' ') lines): keys, revisions, filters and Singular's refusals" || { echo "singular: FAILED"; exit 1; }
+# With SINGULAR_SDK set to a checkout of singular-js, Singular's own TypeScript client is run against both.
+if [ -n "$SINGULAR_SDK" ] && command -v bun > /dev/null; then
+    sample/singular/sdk.sh 18852 "$SINGULAR_SDK" dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/sdk-dotnet.txt
+    sample/singular/sdk.sh 18853 "$SINGULAR_SDK" ./out/singular/singular > out/singular/sdk-native.txt
+    diff out/singular/sdk-dotnet.txt out/singular/sdk-native.txt && [ "$(wc -l < out/singular/sdk-native.txt | tr -d ' ')" = 24 ] && grep -q "all at the end .*\[job-3 job-1\]" out/singular/sdk-native.txt && echo "Singular's own client: 24 calls, same answers from both" || { echo "singular sdk: FAILED"; exit 1; }
+else echo "skipped: Singular's own client (set SINGULAR_SDK to a checkout of singular-js; needs bun)"; fi
 
 echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"
 if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ]; then

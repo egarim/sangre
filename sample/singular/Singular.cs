@@ -73,7 +73,8 @@ static class Singular
     // 'text' for a criteria, or the value as it is when it is a number, true, false or null.
     static string Value(string text)
     {
-        if (text.Length >= 2 && text.StartsWith("\"") && text.EndsWith("\"")) return "'" + text.Substring(1, text.Length - 2).Replace("'", "''") + "'";
+        // "text" is a JSON string, escapes and all: that is how Singular's own client writes every value.
+        if (text.Length >= 2 && text.StartsWith("\"") && text.EndsWith("\"")) return "'" + Json.Text($"[{text}]", "0").Replace("'", "''") + "'";
         if (text == "true" || text == "false" || text == "null") return text;
         if (Number(text)) return text;
         return "'" + text.Replace("'", "''") + "'";
@@ -91,6 +92,12 @@ static class Singular
         if (op == "gte") return $"{at} >= {Value(value)}";
         if (op == "lt") return $"{at} < {Value(value)}";
         if (op == "lte") return $"{at} <= {Value(value)}";
+        if (op == "in" && value.StartsWith("[") && Json.Count(value, "") > 0)
+        {
+            var any = "";
+            for (var i = 0; i < Json.Count(value, ""); i++) any += (any == "" ? "" : " or ") + $"{at} = {Value(Json.Raw(value, $"{i}"))}";
+            return $"({any})";
+        }
         if (op == "in" && value.StartsWith("(") && value.EndsWith(")"))
         {
             var any = "";
@@ -101,6 +108,7 @@ static class Singular
         // ponytail: like with % at the ends only; ilike and a % in the middle are not understood yet.
         if (op == "like")
         {
+            if (value.Length >= 2 && value.StartsWith("\"") && value.EndsWith("\"")) value = Json.Text($"[{value}]", "0");
             var (starts, ends) = (value.EndsWith("%"), value.StartsWith("%"));
             if (value.Length - value.Replace("%", "").Length != (starts ? 1 : 0) + (ends ? 1 : 0)) return "";
             var text = Value("\"" + value.Replace("%", "") + "\"");

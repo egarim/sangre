@@ -15,7 +15,7 @@ node pushes its deltas and pulls the others'.
 | 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | Done for the wire: `sample/sync/syncframework.sh`. What is inside a delta is each node's own |
 | 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Measured on Mac, Windows and Linux: 10% to 21% differ, and why. Not the same pixels yet |
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
-| 9 | **Singular Framework's data API from one program.** The contract of [Singular Framework](https://github.com/egarim/singular-framework)'s app API, served by a Sangre program with its documents inside it: no .NET, no PostgreSQL. | One file started with nothing installed; `curl` saves a job, a late write gets 409 with `currentRevision`, a filtered list comes back. | Core done: [sample/singular](../sample/singular) (health, whoami, list, get, put, delete, service key, revisions). Not yet: JSON Schema and `x-rules`, people who sign in, metadata, files, the live feed |
+| 9 | **Singular Framework's data API from one program.** The contract of [Singular Framework](https://github.com/egarim/singular-framework)'s app API, served by a Sangre program with its documents inside it: no .NET, no PostgreSQL. | One file started with nothing installed; `curl` saves a job, a late write gets 409 with `currentRevision`, a filtered list comes back. | Core done: [sample/singular](../sample/singular) (health, whoami, list, get, put, delete, service key, revisions), and Singular's own TypeScript client reads and writes through it. Not yet: JSON Schema and `x-rules`, people who sign in, metadata, files, the live feed |
 
 The rule behind every goal: from a C# project we take the contract, the way its code is written, and implement it
 on the Blood side. `Session` is XPO's contract, `Deltas` is SyncFramework's model. The same source then compiles
@@ -60,11 +60,20 @@ Measured on 30 December 2026. Built on the Mac Studio; run on an Ubuntu 24.04 x6
 
 ## Goal 9 in numbers
 
-Measured on 31 December 2026 on the Mac Studio. `sample/singular/Singular.cs` is 180 lines of code; the program is
-1,895,237 bytes and holds the server and the document store. `sample/singular/check.sh` sends 32 requests with
-`curl`; the native program and the same file under .NET give the same 91 lines. The answers were written from
+Measured on 31 December 2026 on the Mac Studio. `sample/singular/Singular.cs` is 187 lines of code; the program is
+1,911,749 bytes and holds the server and the document store. `sample/singular/check.sh` sends 35 requests with
+`curl`; the native program and the same file under .NET give the same 100 lines. The answers were written from
 Singular's `docs/guide/reference/http-api.md` and its source at version 0.110.0; they were not compared with a
-running Singular server, and Singular's TypeScript SDK has not been pointed at it.
+running Singular server.
+
+**Singular's own client works against it.** `sample/singular/sdk.sh` runs the TypeScript SDK (`singular-js`
+0.110.0, its source unchanged, run by bun) with a service key: 24 calls through `whoami`, `upsert`, `create`,
+`get`, `delete`, `expectedRevision` and the query builder (`eq`, `neq`, `gt`, `lte`, `in`, `like`, `order`,
+`limit`, `offset`, `withoutCount`), and every one answers as the SDK expects, the same from the native program and
+from .NET. The first run stopped at call 16: the SDK writes every filter value as JSON (`in.["omar","ana"]`,
+`like."Bicycle%"`), and the program only knew the forms `curl` users write. That was the one thing to fix. The SDK
+is not in this repository, so `test.sh` runs this step only when `SINGULAR_SDK` points to a checkout of it. Not
+tried: the SDK's other clients (files, members, realtime, metadata), which ask for routes this program does not have.
 
 What differs from Singular, on purpose or for now: one app, one tenant and one service key, given in the
 environment; times have whole seconds; `ilike` and a `%` in the middle of a `like` are refused with 400; `neq`
