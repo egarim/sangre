@@ -13,7 +13,7 @@ node pushes its deltas and pulls the others'.
 | 4 | **The same server on Linux.** `sangre build --target linux-x64`. | The file built on the Mac running on a Linux box; then a Mac node and a Linux node in step. | Done: `tools/linux-sysroot.sh`, guide "A program for Linux" |
 | 5 | **Many nodes behind one address.** A balancer in front, nodes that sync. | Requests keep being answered while a node is stopped on camera. | Done: `sample/sync/balance.sh` |
 | 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | Done for the wire: `sample/sync/syncframework.sh`. What is inside a delta is each node's own |
-| 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Measured: 19% differ, and why. Not the same pixels yet |
+| 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Measured on Mac, Windows and Linux: 10% to 21% differ, and why. Not the same pixels yet |
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
 
 The rule behind every goal: from a C# project we take the contract, the way its code is written, and implement it
@@ -65,8 +65,16 @@ size, with `--headless-render`.
 
 | Window | Size in pixels | Pixels that differ | |
 |---|---|---|---|
-| Counter (`sample/Counter.cs`) | 880 x 720 | 119,019 of 633,600 | 18.78% |
-| Gallery (`sample/Gallery.cs`) | 1960 x 1520 | 478,487 of 2,979,200 | 16.06% |
+| Counter, Mac and Windows | 880 x 720 | 119,019 of 633,600 | 18.78% |
+| Counter, Mac and Linux | 880 x 720 | 130,766 of 633,600 | 20.64% |
+| Counter, Windows and Linux | 880 x 720 | 62,397 of 633,600 | 9.85% |
+| Gallery (`sample/Gallery.cs`), Mac and Windows | 1960 x 1520 | 478,487 of 2,979,200 | 16.06% |
+
+Linux was added on 31 December 2026: Ubuntu 24.04 on x64, drawn with Vulkan through wgpu-native v29 and written
+with FreeType and HarfBuzz in Noto Sans, the font that system gives. The program is built on the Linux machine
+itself by `tools/linux-window.sh <ssh host> counter <png>` (1,269,408 bytes; it needs Blood, clang 19 and
+wgpu-native there). Two builds there differ in 0 pixels. Three systems, three fonts, three pictures: the layout
+agrees, the letters do not.
 
 - **The same machine draws the same picture every time**: two runs on the Mac differ in 0 pixels, and two runs on
   Windows differ in 0 pixels. So a picture can be a test.
@@ -82,8 +90,9 @@ size, with `--headless-render`.
   `counter.exe` is 1,500,672 bytes and `gallery.exe` 1,698,304, with nothing to install.
 - Blood 0.0.25's Windows host presses Tab and Space by itself when it draws without a screen, so the first try
   showed a counter at -1. Sangre's build turns those presses off.
-- Not measured: Linux (Blood draws there with Vulkan through wgpu-native, which is not on the Linux machine), a
-  browser, a phone, and a window shown on a real screen.
+- Blood's Linux host presses the same keys; `tools/linux-window.sh` turns them off the same way.
+- Not measured: a browser, a phone, a window shown on a real screen, and `sangre build --target linux-x64` for a
+  window program (the Linux picture is built on the Linux machine, not from the Mac).
 
 ## Windows, in numbers
 
