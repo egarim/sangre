@@ -36,3 +36,17 @@ await say('delete job-2', jobs.delete('job-2').then(String));
 await say('delete job-2 again', jobs.delete('job-2').then(String));
 await say('delete the made one', jobs.delete(made.key, { expectedRevision: 1 }).then(String));
 await say('all at the end', jobs.select().order('title').then(page));
+
+// A person: signs in at the program's own realm, as an app does at Keycloak, and the SDK carries that token (Bearer).
+const realm = `${url}/realms/repairs/protocol/openid-connect`;
+const signIn = async (password) => (await fetch(`${realm}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'password', client_id: 'repairs-app', username: 'marta', password }) })).json();
+const tokens = await signIn('test-marta-1');
+const marta = createSingularClient({ url, appId: 'repairs', auth: { getToken: async () => tokens.access_token } });
+const me = await marta.whoami();
+await say('marta, whoami', `${me.app} ${me.email} "${me.displayName}" subject is ${me.subject.length} characters`);
+await say('marta reads', marta.from('jobs').select().order('title').then(page));
+await say('marta writes', marta.from('jobs').upsert('job-5', { title: 'By Marta', status: 'received', total: 1 }).then(doc));
+await say('a wrong password', signIn('nope').then((t) => `${t.error}: ${t.error_description}`));
+await say('a made-up token', refused(() => createSingularClient({ url, appId: 'repairs', auth: { getToken: async () => tokens.access_token.slice(0, -3) + 'AAA' } }).whoami()));
+await fetch(`${realm}/logout`, { method: 'POST', body: new URLSearchParams({ client_id: 'repairs-app', refresh_token: tokens.refresh_token }) });
+await say('marta, after signing out', refused(() => marta.whoami()));

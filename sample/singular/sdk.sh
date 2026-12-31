@@ -4,7 +4,7 @@
 port=$1; sdk=$2; shift 2; key=xsk_000000000000000000000000000000000000000000000001
 rm -rf out/singular/store-$port
 SANGRE_STORE=out/singular/store-$port PORT=$port APP=repairs COLLECTIONS=jobs,clients \
-    KEY_DIGEST=$(printf %s "$key" | shasum -a 256 | cut -d' ' -f1) "$@" > /dev/null & server=$!
+    REALM_FILE=$(dirname "$0")/realm.json KEY_DIGEST=$(printf %s "$key" | shasum -a 256 | cut -d' ' -f1) "$@" > /dev/null & server=$!
 trap 'kill $server 2>/dev/null' EXIT
 until curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/health"; do kill -0 $server 2>/dev/null || { echo "the server did not start"; exit 1; }; sleep 0.2; done
 # The key the SDK makes up for a new document changes from run to run.

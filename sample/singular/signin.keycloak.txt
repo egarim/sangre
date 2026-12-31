@@ -1,0 +1,168 @@
+-- discovery
+   {"issuer":"BASE/realms/repairs","token_endpoint":"BASE/realms/repairs/protocol/openid-connect/token","userinfo_endpoint":"BASE/realms/repairs/protocol/openid-connect/userinfo","end_session_endpoint":"BASE/realms/repairs/protocol/openid-connect/logout","jwks_uri":"BASE/realms/repairs/protocol/openid-connect/certs"}
+   offers password=true refresh_token=true ES256=true
+-- certs
+   ES256 keys: 1; ["alg","crv","kid","kty","use","x","y"] crv=P-256 use=sig x=32 y=32
+-- marta signs in
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","realm_access":{"roles":["foreman"]},"scope":"profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+-- with openid
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"openid profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","realm_access":{"roles":["foreman"]},"scope":"openid profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+   id_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   id_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","typ":"ID"}
+-- userinfo
+   200
+   {"email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","name":"Marta Diaz","preferred_username":"marta","sub":"UUID"}
+-- userinfo by POST
+   200
+   {"email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","name":"Marta Diaz","preferred_username":"marta","sub":"UUID"}
+-- userinfo, token without openid
+   403 challenge: Bearer realm="repairs", error="insufficient_scope", error_description="Missing openid scope" cache: null
+   ""
+-- userinfo, no token
+   401 challenge: Bearer realm="repairs" cache: null
+   ""
+-- userinfo, a token cut short
+   401 challenge: Bearer realm="repairs", error="invalid_token", error_description="Token verification failed" cache: null
+   ""
+-- userinfo, not a token
+   401 challenge: Bearer realm="repairs", error="invalid_token", error_description="Token verification failed" cache: null
+   ""
+-- userinfo, the refresh token
+   401 challenge: Bearer realm="repairs", error="invalid_token", error_description="Token verification failed" cache: null
+   ""
+-- by email
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","realm_access":{"roles":["foreman"]},"scope":"profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+-- name in capitals
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","realm_access":{"roles":["foreman"]},"scope":"profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+-- a name kept with a capital, a password with signs
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"ana.ruiz@example.test","email_verified":false,"family_name":"Ruiz","given_name":"Ana","iss":"BASE/realms/repairs","name":"Ana Ruiz","preferred_username":"ana","scope":"profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+-- wrong password
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- password of another case
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- unknown user
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- a name written to break a query
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- a name with a quote and the right password
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- no password
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- no username
+   401 cache: no-store
+   {"error":"invalid_request","error_description":"Missing parameter: username"}
+-- empty password
+   401 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid user credentials"}
+-- disabled user, right password
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Account disabled"}
+-- disabled user, wrong password
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Account disabled"}
+-- no client
+   401 cache: no-store
+   {"error":"invalid_client","error_description":"Invalid client or Invalid client credentials"}
+-- unknown client
+   401 cache: no-store
+   {"error":"invalid_client","error_description":"Invalid client or Invalid client credentials"}
+-- a client that may not take passwords
+   400 cache: no-store
+   {"error":"unauthorized_client","error_description":"Client not allowed for direct access grants"}
+-- unknown grant
+   400 cache: no-store
+   {"error":"unsupported_grant_type","error_description":"Unsupported grant_type"}
+-- unknown grant, no client
+   400 cache: no-store
+   {"error":"unsupported_grant_type","error_description":"Unsupported grant_type"}
+-- no grant
+   400 cache: no-store
+   {"error":"invalid_request","error_description":"Missing form parameter: grant_type"}
+-- nothing at all
+   400 cache: no-store
+   {"error":"invalid_request","error_description":"Missing form parameter: grant_type"}
+-- token by GET
+   405 cache: null
+   {"error":"HTTP 405 Method Not Allowed"}
+-- refresh
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","realm_access":{"roles":["foreman"]},"scope":"profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+-- refresh, not a token
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid refresh token"}
+-- refresh, missing
+   400 cache: no-store
+   {"error":"invalid_request","error_description":"No refresh token"}
+-- refresh with the access token
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid refresh token"}
+-- refresh, cut short
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid refresh token"}
+-- refresh by another client
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Invalid refresh token. Token client and authorized client don't match"}
+-- logout
+   204 cache: no-cache
+   ""
+-- refresh after logout
+   400 cache: no-store
+   {"error":"invalid_grant","error_description":"Session not active"}
+-- logout again
+   204 cache: no-cache
+   ""
+-- logout, not a token
+   400 cache: null
+   {"error":"invalid_grant","error_description":"Invalid refresh token"}
+-- a second session, with openid
+   200 cache: no-store
+   {"expires_in":300,"not-before-policy":0,"refresh_expires_in":1800,"scope":"openid profile email","token_type":"Bearer"} session_state=true
+   access_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   access_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","realm_access":{"roles":["foreman"]},"scope":"openid profile email","typ":"Bearer"}
+   refresh_token: signed for the server alone life=1800s jti=true sub=true sid=true
+   refresh_token claims: typ=Refresh azp=repairs-app
+   id_token: alg=ES256 typ=JWT kid=string signed=true life=300s jti=true sub=true sid=true
+   id_token claims: {"acr":"1","azp":"repairs-app","email":"marta@example.test","email_verified":true,"family_name":"Diaz","given_name":"Marta","iss":"BASE/realms/repairs","name":"Marta Diaz","preferred_username":"marta","typ":"ID"}
+-- its logout
+   204 cache: no-cache
+   ""
+-- userinfo after logout
+   401 challenge: Bearer realm="repairs", error="invalid_token", error_description="User session not found or doesn't have client attached on it" cache: null
+   ""
+-- unknown realm
+   404 {"error":"Realm does not exist"}

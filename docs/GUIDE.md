@@ -327,9 +327,14 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
 - People who sign in: give `Http.Serve(port, Answer)` a method of four parameters,
   `(method, url, token, body) => answer`, and it gets the token each request carried ("" for none) and decides
   itself who may do what; no shared token is asked for. `Secret.Hash(password)` is what to keep in place of a
-  password (PBKDF2, 100,000 rounds, a new salt each time), `Secret.Check(password, kept)` tests one,
+  password (PBKDF2 with SHA-256, 600,000 rounds, a new salt each time), `Secret.Check(password, kept)` tests one,
   `Secret.Token()` is 64 letters nobody can guess, and `Secret.Digest(text)` is its SHA-256: keep the digest of a
   token, hand the token to the person. `Clock.Seconds()` is the time, in seconds since 1970.
+- A signature anyone can check (ES256, the kind a JSON Web Token carries): `Secret.SigningKey()` makes a private key
+  (64 hex letters), `Secret.PublicKey(key)` is its public half as `x.y` (the two values of a JWK),
+  `Secret.Sign(key, text)` signs and `Secret.Signed(publicKey, text, signature)` checks. `Secret.Encode(text)` and
+  `Secret.Decode(text)` are base64url, the form of each part of a token. `Http.Unescape(text)` reads one value of a
+  form body back (`+` and `%XX`). See `sample/signed`, and `sample/singular/SignIn.cs` for sign-in built on them.
 - A file inside JSON: `Files.ToBase64(file)` is the file as text ("" when it cannot be read) and
   `Files.FromBase64(file, text)` writes it back (false when it cannot). That is how a picture travels.
 - All of it together: `sample/plaza-server` and `sample/plaza` are a small social network, with accounts, posts,

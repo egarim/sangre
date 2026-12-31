@@ -1,0 +1,23 @@
+{
+  "realm": "repairs",
+  "enabled": true,
+  "defaultSignatureAlgorithm": "ES256",
+  "components": {
+    "org.keycloak.keys.KeyProvider": [
+      { "name": "es256", "providerId": "ecdsa-generated", "config": { "priority": ["200"], "ecdsaEllipticCurveKey": ["P-256"] } }
+    ]
+  },
+  "roles": { "realm": [ { "name": "foreman" } ] },
+  "clients": [
+    { "clientId": "repairs-app", "publicClient": true, "directAccessGrantsEnabled": true, "redirectUris": ["http://localhost/*"] },
+    { "clientId": "no-passwords", "publicClient": true, "directAccessGrantsEnabled": false, "redirectUris": ["http://localhost/*"] }
+  ],
+  "users": [
+    { "username": "marta", "enabled": true, "email": "marta@example.test", "emailVerified": true, "firstName": "Marta", "lastName": "Diaz",
+      "credentials": [ { "type": "password", "value": "test-marta-1" } ], "realmRoles": ["foreman"] },
+    { "username": "omar", "enabled": false, "email": "omar@example.test", "emailVerified": false, "firstName": "Omar", "lastName": "Said",
+      "credentials": [ { "type": "password", "value": "test-omar-1" } ] },
+    { "username": "Ana", "enabled": true, "email": "Ana.Ruiz@example.test", "emailVerified": false, "firstName": "Ana", "lastName": "Ruiz",
+      "credentials": [ { "type": "password", "value": "contraseña ñ+&=% 1" } ] }
+  ]
+}
