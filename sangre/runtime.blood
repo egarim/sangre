@@ -1205,7 +1205,7 @@ layer SangreFront: http.Exchange {
     }
 }
 
-layer SangreWork(token: str): http.WorkerHandler needs { SANGRE_NEEDS } {
+layer SangreWork(token: str, wanted: Vec<str>): http.WorkerHandler needs { SANGRE_NEEDS } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if token.len() > 0 && !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(token)) { return http.Outcome.Reply(http.Response.text(401, "")) }
         let method = match req.method() { .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE", .Patch => "PATCH", _ => "" }
@@ -1219,15 +1219,63 @@ layer SangreWork(token: str): http.WorkerHandler needs { SANGRE_NEEDS } {
         }
         let body = std.bytes.to_str(req.body_bytes()) ?? ""
         let bearer = req.bearer() ?? ""
+        let headers = "{"
+        for name in wanted {
+            match req.header(name) {
+                .Some(value) => {
+                    if headers.len() > 1 { headers.push(",") }
+                    headers.push(std.json.encode(name))
+                    headers.push(":")
+                    headers.push(std.json.encode(value))
+                },
+                .None => {},
+            }
+        }
+        headers.push("}")
         let out: str = SANGRE_SERVED
-        if out.len() == 0 { return http.Outcome.Reply(http.Response.text(404, "")) }
-        if out.byte(0) == 123u8 || out.byte(0) == 91u8 { return http.Outcome.Reply(http.Response.text(200, out).with_content_type("application/json")) }
-        return http.Outcome.Reply(http.Response.text(200, out))
+        return http.Outcome.Reply(sangre_reply(out))
     }
 }
 
+priv fn sangre_reply_text(status: i32, body: str, headers: [str]) -> str {
+    let out = "\u{1}${status}\n"
+    for line in headers { out.push(line); out.push("\n") }
+    out.push("\n")
+    out.push(body)
+    return out
+}
+
+// What the method returned, as a response: "" is 404, text is 200, and Http.Reply's text (it starts with the
+// byte 1) carries the status, then name and value lines, an empty line, and the body.
+priv fn sangre_reply(out: str) -> http.Response {
+    if out.len() == 0 { return http.Response.text(404, "") }
+    let status: i64 = 200
+    let body: str = out.clone()
+    let lines: Vec<str> = []
+    if out.byte(0) == 1u8 {
+        body = out[1..].clone()
+        let first = true
+        while body.len() > 0 {
+            let at: u64 = std.text.find(body, "\n") ?? body.len()
+            let line: str = body[..at].clone()
+            body = if at < body.len() { body[(at + 1)..].clone() } else { "" }
+            if first { status = std.num.parse_i64(line) ?? 500; first = false }
+            else if line.len() == 0 { break }
+            else { lines.push(line) }
+        }
+    }
+    let answer = http.Response.text(status.to_u16(), body.clone())
+    if body.len() > 0 && (body.byte(0) == 123u8 || body.byte(0) == 91u8) { answer = answer.with_content_type("application/json") }
+    let i: u64 = 0
+    while i + 1 < lines.len() {
+        answer = answer.with_header(lines[i], lines[i + 1])
+        i += 2
+    }
+    return answer
+}
+
 // `checks`: the method takes the caller's token and decides itself, so no shared token is asked for.
-priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, many: bool) needs { SANGRE_NEEDS } {
+priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, many: bool, headers: [str]) needs { SANGRE_NEEDS } {
     if network && token.len() == 0 && !checks {
         std.sys.Stdio.eprintln("sangre: Http.ServeAll needs a token; nothing is served")
         return
@@ -1240,7 +1288,9 @@ priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, many: b
         .Err(_) => { std.sys.Stdio.eprintln("sangre: cannot serve on port ${port}") },
         .Ok((srv, handle)) => {
             http.ServerHandle.release(move handle)
-            provide { http.SseHub.None, SangreWork(token) } {
+            let wanted: Vec<str> = []
+            for name in headers { wanted.push(name.clone()) }
+            provide { http.SseHub.None, SangreWork(token, wanted) } {
                 scope {
                     let workers = fork { pool.run() }
                     provide { http.WorkerLane.FromPool(pool) } {

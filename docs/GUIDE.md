@@ -360,6 +360,13 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   that serves calls `Deltas.Sync` before a read and after a change; the balancer (`Balance`, 30 lines) sends each
   request to the next node with `Http.Ask` and passes over a node whose status is 0. `sample/sync/balance.sh`
   runs three nodes and stops one. The balancer uses `Http.ServeMany`; hub and nodes answer one request at a time.
+- Headers and a status of your own: a method of five parameters, `(method, url, token, headers, body) => answer`,
+  also gets the headers the program asked for, as JSON: `Http.Serve(8080, Answer, new[] { "If-Match", "X-App-Id" })`
+  gives `{"If-Match":"3","X-App-Id":"shop"}`, read with `Json.Text(headers, "If-Match")`; a header the request did
+  not carry is left out (`Json.Has`). The list is written in place, as the third argument. To answer with another
+  status, `return Http.Reply(409, "{\"error\":\"Conflict\"}");` (204 with `""` for nothing to say), and with
+  headers, written like those of `Http.Ask`, `Http.ReplyWith(200, body, new[] { "ETag", "4" })`. A header's value
+  cannot be empty. See [sample/reply](../sample/reply), one document replaced only by who read its last revision.
 - PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
   gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
   texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats
