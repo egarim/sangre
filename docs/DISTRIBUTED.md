@@ -17,7 +17,7 @@ node pushes its deltas and pulls the others'.
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
 | 9 | **Singular Framework's data API from one program.** The contract of [Singular Framework](https://github.com/egarim/singular-framework)'s app API, served by a Sangre program with its documents inside it: no .NET, no PostgreSQL. | One file started with nothing installed; `curl` saves a job, a late write gets 409 with `currentRevision`, a filtered list comes back. | Core done: [sample/singular](../sample/singular) (health, whoami, list, get, put, delete, service key, revisions), and Singular's own TypeScript client reads and writes through it. Not yet: JSON Schema and `x-rules`, people who sign in, metadata, files, the live feed |
 | 10 | **Sign-in without Keycloak.** People, passwords, sessions and tokens kept in the program's own store. Keycloak is the contract: same routes, same answers, same texts. | One terminal with Keycloak and one with the Sangre program; the same 46 requests to both, and `diff` prints nothing. | Done for passwords: [sample/singular/SignIn.cs](../sample/singular/SignIn.cs) (token, refresh, logout, userinfo, keys, discovery). Not yet: the browser sign-in pages, the admin API, argon2id |
-| 11 | **Places in the store.** A point in a document, and "near here" and "inside this box" as filters. PostGIS is the contract, as Singular's `near` and `bbox` use it. | A map of jobs; the same query to PostgreSQL and to the Sangre program, the same documents back in the same order. | Not started |
+| 11 | **Places in the store.** A point in a document, and "near here" and "inside this box" as filters. PostGIS is the contract, as Singular's `near` and `bbox` use it. | A map of jobs; the same query to PostgreSQL and to the Sangre program, the same documents back in the same order. | Done for points: `near` and `box` in the store, `near=` and `bbox=` in the Singular program. Not yet: an index, lines and areas. |
 
 The rule behind every goal: from a C# project we take the contract, the way its code is written, and implement it
 on the Blood side. `Session` is XPO's contract, `Deltas` is SyncFramework's model. The same source then compiles
@@ -215,3 +215,18 @@ Measured on 30 December 2026, Mac Studio. The server is `BIT.Data.Sync.AspNetCor
 - Two nodes changing the same document between two syncs is not settled: the nodes can end up different.
 - Tested between a Mac and one Linux x64 machine, with no encryption of its own (an SSH tunnel carried it).
 - A field is text, a number or a bool; an object inside an object is not saved yet.
+
+## Goal 11 in numbers
+
+- 2,522 pairs of points (random, close together, almost opposite, poles, the date line): every distance is within
+  a millimetre of what PostGIS 3.7 answers with `ST_Distance` on geography. Unrounded, the largest difference is
+  0.16 mm. The native program and .NET print the same 2,530 lines.
+- The formula is Vincenty's on the WGS84 ellipsoid. Where it does not settle (points almost opposite each other)
+  the same equation is solved by halving; exactly opposite points have their own case.
+- `distanceMetres` is given to the millimetre (`6884.514`); PostGIS gives `6884.51406873`.
+- Singular's refusal texts for `near` and `bbox` are word for word. Its `near` reads `1e3` and `+5`; here only plain decimals.
+- Found on the way: Singular's own SQL for `bbox` tests `geography && envelope` first, and a geography envelope has
+  great-circle edges. Asked on PostGIS with that operator, `bbox=-45,45,45,60` misses longitude 0, latitude 46 (Singular itself was not run). The Sangre
+  program does, as the documented contract says.
+- Not yet: an index (both searches read the whole collection), lines and areas, two documents at the same
+  distance come in the order they were added and not by key.

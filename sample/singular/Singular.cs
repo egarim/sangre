@@ -5,7 +5,7 @@
 //   curl -X PUT -H "Authorization: Service <key>" -H "X-App-Id: repairs" -d '{"title":"Brakes"}' \
 //        http://127.0.0.1:8790/api/app/data/jobs/job-1
 // The contract is docs/guide/reference/http-api.md in egarim/singular-framework. Not here yet: JSON Schema and
-// x-rules, owners, metadata, files, the live feed. People sign in at the program's own realm: SignIn.cs.
+// x-rules, owners, metadata, files, the live feed. Places: PLACES=shops:lng:lat, then near= and bbox= on the list. People sign in at the program's own realm: SignIn.cs.
 // ponytail: one app, one tenant and one key, from the environment; they move into the store with provisioning.
 // ponytail: Http.Serve answers one request at a time, which is what makes read-check-write safe here.
 using System;
@@ -53,7 +53,49 @@ static class Singular
 
     // A kept document as the API shows it.
     static string Wire(string collection, string kept) =>
-        $"{{\"key\":{Json.Quote(Json.Text(kept, "key"))},\"collection\":{Json.Quote(collection)},\"payload\":{Json.Raw(kept, "p")},\"revision\":{Json.Raw(kept, "revision")},\"owner\":null,\"createdAtUtc\":{Json.Quote(Json.Text(kept, "createdAtUtc"))},\"updatedAtUtc\":{Json.Quote(Json.Text(kept, "updatedAtUtc"))},\"distanceMetres\":null}}";
+        $"{{\"key\":{Json.Quote(Json.Text(kept, "key"))},\"collection\":{Json.Quote(collection)},\"payload\":{Json.Raw(kept, "p")},\"revision\":{Json.Raw(kept, "revision")},\"owner\":null,\"createdAtUtc\":{Json.Quote(Json.Text(kept, "createdAtUtc"))},\"updatedAtUtc\":{Json.Quote(Json.Text(kept, "updatedAtUtc"))},\"distanceMetres\":{(Json.Raw(kept, "distanceMetres") == "" ? "null" : Json.Raw(kept, "distanceMetres"))}}}";
+
+    // "lng:lat", the payload fields that hold a collection's place, from PLACES=shops:lng:lat,stops:x:y; or "".
+    static string Placed(string collection)
+    {
+        foreach (var one in Setting("PLACES", "").Split(","))
+            if (one.StartsWith(collection + ":") && one.Split(":").Length == 3) return one.Substring(collection.Length + 1);
+        return "";
+    }
+    static string Kind(string raw) => raw.StartsWith("\"") ? "a string" : raw.StartsWith("{") ? "an object" : raw.StartsWith("[") ? "an array" : raw == "true" || raw == "false" ? "a boolean" : raw == "null" ? "null" : "number";
+    // ponytail: plain decimals only; 1e3 and +5, which Singular also reads, are refused here.
+    static double Degrees(string text) => Json.Number($"[{text}]", "0");
+
+    // near=lng,lat,metres and bbox=west,south,east,north as the store's near= and box=; a refusal starts with "!".
+    static string Where(string collection, string near, string bbox)
+    {
+        var (fields, asked) = (Placed(collection), "");
+        if (near != "")
+        {
+            var n = near.Split(",");
+            if (n.Length != 3 || !Number(n[0].Trim()) || !Number(n[1].Trim()) || !Number(n[2].Trim()))
+                return $"!'near={near}' is not a radius search. Use near=longitude,latitude,metres — for example near=-0.1278,51.5074,2000. Longitude comes first, as it does in GeoJSON.";
+            var (x, y, m) = (Degrees(n[0].Trim()), Degrees(n[1].Trim()), Degrees(n[2].Trim()));
+            if (fields == "") return $"!'{collection}' declares no geographic index, so it cannot be searched by distance. Set the collection's longitude and latitude fields in the admin console, then re-provision the tenant so the index is built.";
+            if (x < -180 || x > 180) return $"!A longitude of {x} is not on Earth: it must be between -180 and 180.";
+            if (y < -90 || y > 90) return $"!A latitude of {y} is not on Earth: it must be between -90 and 90. Longitude comes first in this API, as it does in GeoJSON.";
+            if (m <= 0 || m > 40075000) return $"!A radius of {m} metres is not usable: it must be above zero and no more than 40075000, which is already the whole planet.";
+            asked += $"&near=p.{fields.Replace(":", ",p.")},{x},{y},{m}";
+        }
+        if (bbox != "")
+        {
+            var b = bbox.Split(",");
+            if (b.Length != 4 || !Number(b[0].Trim()) || !Number(b[1].Trim()) || !Number(b[2].Trim()) || !Number(b[3].Trim()))
+                return $"!'bbox={bbox}' is not a bounding box. Use bbox=west,south,east,north — for example bbox=-89.3,13.6,-89.1,13.8. Longitude comes first, as it does in GeoJSON.";
+            var (west, south, east, north) = (Degrees(b[0].Trim()), Degrees(b[1].Trim()), Degrees(b[2].Trim()), Degrees(b[3].Trim()));
+            if (fields == "") return $"!'{collection}' declares no geographic index, so it cannot be searched by bounding box. Set the collection's longitude and latitude fields in the admin console, then re-provision the tenant so the index is built.";
+            if (west < -180 || west > 180 || east < -180 || east > 180) return $"!A bounding box from longitude {west} to {east} is not on Earth: longitudes must be between -180 and 180. West greater than east crosses the antimeridian.";
+            if (south < -90 || south > 90 || north < -90 || north > 90 || south > north) return $"!A bounding box from latitude {south} to {north} is not usable: latitudes must be between -90 and 90 and south must not be above north. The order is west,south,east,north.";
+            // Singular keeps a box off the poles, so a document at a pole itself is in no box.
+            asked += $"&box=p.{fields.Replace(":", ",p.")},{west},{Math.Max(south, -89.999)},{east},{Math.Min(north, 89.999)}";
+        }
+        return asked;
+    }
 
     // 12, -3 and 4.5 are numbers; 1.2.3, "-" and "" are not.
     static bool Number(string text)
@@ -121,6 +163,7 @@ static class Singular
     static string List(string collection, string query)
     {
         var (where, order, limit, offset, count) = ("", "updatedAtUtc", 50, 0, true);
+        var (near, bbox) = ("", "");
         foreach (var pair in query.Split("&"))
         {
             var cut = pair.IndexOf("=");
@@ -129,6 +172,8 @@ static class Singular
             if (name == "limit") { limit = Whole(value); if (limit < 1) return Refuse(400, "Invalid request", "limit must be a positive whole number."); }
             else if (name == "offset") { offset = Whole(value); if (offset < 0) return Refuse(400, "Invalid request", "offset must be zero or more."); }
             else if (name == "count") count = value != "false";
+            else if (name == "near") near = Http.Unescape(value);
+            else if (name == "bbox") bbox = Http.Unescape(value);
             else if (name == "order")
             {
                 var down = value.EndsWith(".desc");
@@ -144,8 +189,12 @@ static class Singular
             }
         }
         if (limit > 500) limit = 500;
-        var tail = where == "" ? "" : $"&where={where}";
-        var found = Db("GET", $"/{collection}?limit={limit}&skip={offset}&order={order}{tail}", "");
+        var places = Where(collection, near, bbox);
+        if (places.StartsWith("!")) return Refuse(400, "Invalid request", places.Substring(1));
+        var tail = places + (where == "" ? "" : $"&where={where}");
+        // Nearest first replaces any order that was asked for.
+        // ponytail: two documents at the same distance come in the order they were added; Singular puts them by key.
+        var found = Db("GET", $"/{collection}?limit={limit}&skip={offset}{(near == "" ? $"&order={order}" : "")}{tail}", "");
         var items = "";
         for (var i = 0; i < Json.Count(found, ""); i++) items += (i == 0 ? "" : ",") + Wire(collection, Json.Raw(found, $"{i}"));
         // ponytail: the total reads every match; a counter in the store when collections grow.
@@ -181,6 +230,9 @@ static class Singular
         }
         var payload = body.Trim();
         if (!payload.StartsWith("{") || !payload.EndsWith("}")) return Refuse(400, "Invalid request", "The body must be a JSON object.");
+        foreach (var field in Placed(collection).Split(":"))
+            if (field != "" && Json.Raw(payload, field) != "" && Kind(Json.Raw(payload, field)) != "number" && Kind(Json.Raw(payload, field)) != "null")
+                return Refuse(400, "Invalid request", $"/{field}: this collection has a geographic index on it, so it must be a number, not {Kind(Json.Raw(payload, field))}. A document with a non-numeric coordinate would be stored and then findable by no search.");
         var now = Stamp(Clock.Seconds());
         var created = kept == "" ? now : Json.Text(kept, "createdAtUtc");
         var next = $"{{\"key\":{Json.Quote(key)},\"p\":{payload},\"revision\":{current + 1},\"createdAtUtc\":{Json.Quote(created)},\"updatedAtUtc\":{Json.Quote(now)}}}";

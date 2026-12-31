@@ -853,6 +853,7 @@ class Translator(Models model, string pkg)
         ["String.PadRight"] = "sangre_pad({0}, {1}, false)",
         ["String.Join"] = "std.text.join({1}, {0})",
         ["String.IsNullOrEmpty"] = "({0}.len() == 0)",
+        ["Geo.Metres"] = "sangre_geo_metres({0}, {1}, {2}, {3})",
         ["Math.Max"] = "std.num.max({0}, {1})",
         ["Math.Min"] = "std.num.min({0}, {1})",
         ["Math.Abs"] = "sangre_abs_{T}({0})",
