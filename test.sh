@@ -267,6 +267,11 @@ if command -v x86_64-w64-mingw32-gcc > /dev/null; then
         scp -q "$SANGRE_WINDOWS_HOST":sangre-test/counter.png out/counter/windows.png
         tools/pixels.sh out/counter/mac.png out/counter/windows.png out/counter/difference.png || { echo "pixels: FAILED"; exit 1; }
     fi
+    if [ -n "$SANGRE_WINDOWS_HOST" ] && [ -n "$SANGRE_LINUX_HOST" ]; then
+        tools/linux-window.sh "$SANGRE_LINUX_HOST" counter out/counter/linux.png || { echo "linux window: FAILED"; exit 1; }
+        tools/pixels.sh out/counter/mac.png out/counter/linux.png || { echo "pixels: FAILED"; exit 1; }
+        tools/pixels.sh out/counter/windows.png out/counter/linux.png || { echo "pixels: FAILED"; exit 1; }
+    fi
 else echo "skipped: no MinGW-w64 here (brew install mingw-w64 llvm)"; fi
 
 echo "== tests: sample/calc ([Test] methods), run natively"
