@@ -75,7 +75,10 @@ static class Node
         {
             var port = int.Parse(Environment.GetEnvironmentVariable("PORT") ?? "18801");
             Console.WriteLine($"{what} on port {port}");
-            Http.Serve(port, Reply, token);
+            // The balancer only passes requests on, so it takes several at a time. A hub or a node reads and then
+            // writes its store for one request, so it takes them one by one.
+            if (what == "balancer") Http.ServeMany(port, Reply, token);
+            else Http.Serve(port, Reply, token);
         }
         Http.Local("app://data", Deltas.Answer);
         var session = new Session("app://data");

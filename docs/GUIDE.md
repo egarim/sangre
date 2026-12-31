@@ -310,6 +310,11 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   safe. The traffic is not encrypted: over the internet put it behind a private network or a proxy with HTTPS.
   One token is the whole sign-in: there are no users or rights yet. A client escapes what it puts in an address:
   `$"{server}/data/customers?where={Http.Escape("team = 'red'")}"`. See `sample/server` and `sample/web`.
+- Several requests at once: `Http.ServeMany` and `Http.ServeManyAll` take the same arguments and answer on up to
+  eight threads. The method then runs more than once at the same moment: the store itself stays whole, but two
+  requests that read a document and write it back can undo each other. Use it for a method that mostly asks
+  other servers, like the balancer in `sample/sync`, or that only reads. A program may have several `Http.Serve`
+  lines when they all name the same method. See [sample/many](../sample/many), a server that asks itself.
 - People who sign in: give `Http.Serve(port, Answer)` a method of four parameters,
   `(method, url, token, body) => answer`, and it gets the token each request carried ("" for none) and decides
   itself who may do what; no shared token is asked for. `Secret.Hash(password)` is what to keep in place of a
@@ -345,7 +350,7 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
 - One address for several nodes: `Node.cs` in the same sample is hub, node and balancer in one program. A node
   that serves calls `Deltas.Sync` before a read and after a change; the balancer (`Balance`, 30 lines) sends each
   request to the next node with `Http.Ask` and passes over a node whose status is 0. `sample/sync/balance.sh`
-  runs three nodes and stops one. The balancer answers one request at a time.
+  runs three nodes and stops one. The balancer uses `Http.ServeMany`; hub and nodes answer one request at a time.
 - PostgreSQL: `Sql.Query("postgres://user:password@host:5432/database", "select id, name from people where team = $1", new[] { "red" })`
   gives the rows as JSON, `[{"id":7,"name":"Ana"}]`, read with `Json`. `$1`, `$2`... take the values, which are
   texts: write `$1::int` where a number is meant. A value is never part of the statement. Whole numbers, floats

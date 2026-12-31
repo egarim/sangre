@@ -228,6 +228,13 @@ sample/sync/syncframework.sh 18820 dotnet sample/sync/bin/Debug/net10.0/sync.dll
 sample/sync/syncframework.sh 18821 ./out/sync/sync > out/sync/sf-native.txt
 diff out/sync/sf-dotnet.txt out/sync/sf-native.txt && grep -q "from 1: .*José" out/sync/sf-native.txt && [ "$(grep -c "107 Carla" out/sync/sf-native.txt)" = 2 ] && echo "same output ($(wc -l < out/sync/sf-native.txt | tr -d ' ') lines): the library read the node's deltas, and the nodes its" || { echo "syncframework: FAILED"; exit 1; }
 
+echo "== many: sample/many, a server that asks itself (Http.ServeMany: several requests at once), native vs .NET"
+./sangre.sh build sample/many
+dotnet build sample/many -v q > /dev/null
+sample/many/check.sh 18830 dotnet sample/many/bin/Debug/net10.0/many.dll > out/many/dotnet.txt
+sample/many/check.sh 18831 ./out/many/many > out/many/native.txt
+diff out/many/dotnet.txt out/many/native.txt && grep -q "outer, with inner" out/many/native.txt && echo "same output: the server answered itself" || { echo "many: FAILED"; exit 1; }
+
 echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"
 if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ]; then
     ./sangre.sh build sample/sync --target linux-x64

@@ -131,15 +131,21 @@ namespace Sangre
         // gets the address after the host, with %XX read back, and returns the answer; "" is status 404. With a token,
         // a request must carry the header "Authorization", "Bearer <token>" or it gets 401. It does not return.
         // Requests are answered one at a time, and the traffic is not encrypted.
-        public static void Serve(int port, Func<string, string, string, string> handler, string token = "") => Listen(port, handler, token, false, null);
+        public static void Serve(int port, Func<string, string, string, string> handler, string token = "") => Listen(port, handler, token, false, null, false);
         // The same for other machines too. It needs a token.
-        public static void ServeAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true, null);
+        public static void ServeAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true, null, false);
         // With a method of four parameters, (method, url, token, body), the method gets the token the request carried
         // ("" when none) and decides itself who may do what: that is how each person signs in as themselves.
-        public static void Serve(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", false, handler);
-        public static void ServeAll(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", true, handler);
-        public static void SangreServe(int port, string token, bool network, bool checks) { }   // what Sangre turns the four above into
-        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking)
+        public static void Serve(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", false, handler, false);
+        public static void ServeAll(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", true, handler, false);
+        // Several requests at a time (up to eight natively). The method then runs more than once at the same moment:
+        // two requests that read a document and write it back can undo each other. Good for a method that mostly asks others.
+        public static void ServeMany(int port, Func<string, string, string, string> handler, string token = "") => Listen(port, handler, token, false, null, true);
+        public static void ServeManyAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true, null, true);
+        public static void ServeMany(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", false, handler, true);
+        public static void ServeManyAll(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", true, handler, true);
+        public static void SangreServe(int port, string token, bool network, bool checks, bool many) { }   // what Sangre turns the four above into
+        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many)
         {
             if (network && token == "" && checking == null) { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
             var listener = new System.Net.HttpListener();
@@ -147,7 +153,12 @@ namespace Sangre
             try { listener.Start(); } catch (Exception) { Console.Error.WriteLine($"sangre: cannot serve on port {port}"); return; }
             while (true)
             {
-                try { Answer(listener.GetContext(), handler, token, checking); }
+                try
+                {
+                    var context = listener.GetContext();
+                    if (many) System.Threading.Tasks.Task.Run(() => { try { Answer(context, handler, token, checking); } catch (Exception) { } });
+                    else Answer(context, handler, token, checking);
+                }
                 catch (Exception) { }   // a client that went away mid-answer must not stop the server
             }
         }

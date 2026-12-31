@@ -105,10 +105,12 @@ for (var i = 0; i < bloodLines.Length; i++)
     lineMap.Add((i + 1, mark[0], int.Parse(mark[1])));
     bloodLines[i] = bloodLines[i][..cut];
 }
-File.WriteAllText(Path.Combine(outDir, "lib.blood"), string.Join('\n', bloodLines));
+// A program that serves answers on several threads, and Blood's Env cannot go to them: it reads a copy taken at the start.
+string Env(string blood) => t.Served == null ? blood : blood.Replace("std.sys.Env", "SangreEnv").Replace("SANGRE_ENV_AT_START", "std.sys." + "Env.vars()");
+File.WriteAllText(Path.Combine(outDir, "lib.blood"), Env(string.Join('\n', bloodLines)));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
 var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- serve\n"], StringSplitOptions.None);
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.Served is { } served ? runtime[5].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : ""));
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.Served is { } served ? runtime[5].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "")));
 var UiDeps = "    deps: [\n"
     + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
@@ -370,16 +372,17 @@ sealed class LocalHttp(string owner, bool local, bool checks) : CSharpSyntaxRewr
     static bool IsHttp(InvocationExpressionSyntax inv, out string name)
     {
         name = inv.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Http" } } m ? m.Name.Identifier.Text : "";
-        return name is "Get" or "Post" or "Send" or "Ask" or "Local" or "Serve" or "ServeAll";
+        return name is "Get" or "Post" or "Send" or "Ask" or "Local" or "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll";
     }
 
     public static List<SyntaxTree> Apply(List<SyntaxTree> trees)
     {
         var locals = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n == "Local" && i.ArgumentList.Arguments.Count == 2).ToList();
         // Http.Serve(port, Handler, token): the handler becomes a method with a fixed name, which the server calls.
-        var serves = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n is "Serve" or "ServeAll" && i.ArgumentList.Arguments.Count >= 2).ToList();
+        var serves = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n is "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll" && i.ArgumentList.Arguments.Count >= 2).ToList();
         if (locals.Count == 0 && serves.Count == 0) return trees;
-        if (serves.Count > 1) throw new Unsupported(serves[1], "a second Http.Serve in one program");
+        // Several Http.Serve lines are fine when they name the same method: the program picks one as it runs.
+        if (serves.FirstOrDefault(x => x.ArgumentList.Arguments[1].ToString() != serves[0].ArgumentList.Arguments[1].ToString()) is { } other) throw new Unsupported(other, "a second Http.Serve with another method in one program");
         if ((locals.Count > 0 ? locals[0] : serves[0]).Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is not { } home) return trees;
         var owner = home.Identifier.Text;
         var asks = string.Concat(locals.Select(l => $"if (url.StartsWith({l.ArgumentList.Arguments[0]})) {{ var sangreLocal = {l.ArgumentList.Arguments[1]}(method, url, body); return (sangreLocal == \"\" ? 404 : 200, sangreLocal); }} "));
@@ -422,7 +425,7 @@ sealed class LocalHttp(string owner, bool local, bool checks) : CSharpSyntaxRewr
         var inv = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         if (!IsHttp(inv, out var n) || n == "Local") return inv;
         var a = inv.ArgumentList.Arguments.Select(x => x.ToString()).ToList();
-        if (n is "Serve" or "ServeAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n == "ServeAll" ? "true" : "false")}, {(checks ? "true" : "false")})").WithTriviaFrom(inv);
+        if (n is "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 ? a[2] : "\"\"")}, {(n.EndsWith("All") ? "true" : "false")}, {(checks ? "true" : "false")}, {(n.StartsWith("ServeMany") ? "true" : "false")})").WithTriviaFrom(inv);
         if (!local) return inv;
         var call = n switch
         {
@@ -738,7 +741,7 @@ class Translator(Models model, string pkg)
             if (decl == null || model.GetDeclaredSymbol(decl) is not IMethodSymbol sym) return null;
             if (TakesHeap(sym)) throw new Unsupported(decl, "a method for Http.Serve that uses objects of a class; keep what it needs in files or the store");
             var call = $"{Fn(sym)}(method, url, bearer, body)";
-            return ("std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed,
+            return ("std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks" + StoreNeed,
                 throws.Contains(sym) || io.Contains(sym) ? $"try {{ {call}? }} catch {{ _ => \"\" }}" : call);
         }
     }
@@ -796,7 +799,7 @@ class Translator(Models model, string pkg)
         ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})", ["Store.Answer"] = "sangre_store({0}, {1}, {2})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
-        ["Json.Quote"] = "std.json.encode({0})", ["Json.Bytes"] = "sangre_json_bytes({0})", ["Json.FromBytes"] = "sangre_json_unbytes({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3})",
+        ["Json.Quote"] = "std.json.encode({0})", ["Json.Bytes"] = "sangre_json_bytes({0})", ["Json.FromBytes"] = "sangre_json_unbytes({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3}, {4})",
         ["Secret.Hash"] = "sangre_secret_hash({0})", ["Secret.Check"] = "sangre_secret_check({0}, {1})", ["Secret.Token"] = "sangre_random_hex(32)", ["Secret.Digest"] = "sangre_secret_digest({0})",
         ["Clock.Seconds"] = "(std.sys.Clock.wall().ns / 1000000000).to_i32()", ["Files.ToBase64"] = "sangre_file_base64({0})", ["Files.FromBase64"] = "sangre_base64_file({0}, {1})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
@@ -1882,8 +1885,9 @@ class Translator(Models model, string pkg)
         {
             Line("pub fn main() fails { std.sys.IoError } {");
             depth++;
-            Line("provide { std.sys.Host } {");
+            Line(Served != null ? "provide { std.sys.Host, std.tasks.PoolTasks } {" : "provide { std.sys.Host } {");
             depth++;
+            if (Served != null) { Line("provide { SangreEnv.AtStart(SANGRE_ENV_AT_START) } {"); depth++; }
             if (UsesStore)
             {
                 // The store is opened once and stays open while the program runs.
@@ -1970,6 +1974,7 @@ class Translator(Models model, string pkg)
             Line("}");
         }
         if (isMain && UsesStore) { depth--; Line("}"); }
+        if (isMain && Served != null) { depth--; Line("}"); }
         if (isMain) { depth--; Line("}"); }
         depth--;
         Line("}");
