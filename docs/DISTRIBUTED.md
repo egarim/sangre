@@ -13,7 +13,7 @@ node pushes its deltas and pulls the others'.
 | 4 | **The same server on Linux.** `sangre build --target linux-x64`. | The file built on the Mac running on a Linux box; then a Mac node and a Linux node in step. | Done: `tools/linux-sysroot.sh`, guide "A program for Linux" |
 | 5 | **Many nodes behind one address.** A balancer in front, nodes that sync. | Requests keep being answered while a node is stopped on camera. | Done: `sample/sync/balance.sh` |
 | 6 | **Talk to the SyncFramework server that exists.** The same wire format as `BIT.Data.Sync`. | A .NET app and a Sangre program syncing through one server. | Done for the wire: `sample/sync/syncframework.sh`. What is inside a delta is each node's own |
-| 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Fonts are the open question |
+| 7 | **The same pixels everywhere.** One window rendered on two systems, the pictures compared. | Two screenshots and the count of pixels that differ. | Measured: 19% differ, and why. Not the same pixels yet |
 | 8 | **CushtyUI's contract over Blood's windows.** The way [CushtyUI](https://github.com/Geevo/CushtyUI) writes a screen (`Render()`, nested `using` blocks, `.Pad(24).Gap(12)`, `[Command]` methods), implemented for Blood. | One app's source: run by CushtyUI on Windows and Linux, and through Sangre natively on the Mac. | Needs `using` scopes, partial classes and generated commands in the translator; size to be judged |
 
 The rule behind every goal: from a C# project we take the contract, the way its code is written, and implement it
@@ -56,6 +56,34 @@ Measured on 30 December 2026. Built on the Mac Studio; run on an Ubuntu 24.04 x6
 - Mixed: a hub and node 2 on Linux, node 1 on the Mac. Ana was saved on the Mac, Carla on Linux; after syncing,
   both hold both. (The Mac reached the hub through an SSH tunnel: the hub listens on its own machine only.)
 - What the Mac needed once: the C library's files copied from a Linux machine (7.7 MB) and `lld`.
+
+## Goal 7 in numbers
+
+Measured on 30 December 2026. The Mac Studio drew with Metal and Core Text; a Windows 11 machine (ARM, running the
+x64 program through emulation) drew with Direct3D 12 and DirectWrite. Both drew without a screen, at twice the
+size, with `--headless-render`.
+
+| Window | Size in pixels | Pixels that differ | |
+|---|---|---|---|
+| Counter (`sample/Counter.cs`) | 880 x 720 | 119,019 of 633,600 | 18.78% |
+| Gallery (`sample/Gallery.cs`) | 1960 x 1520 | 478,487 of 2,979,200 | 16.06% |
+
+- **The same machine draws the same picture every time**: two runs on the Mac differ in 0 pixels, and two runs on
+  Windows differ in 0 pixels. So a picture can be a test.
+- **Between the two systems they are not the same.** Widths, corners, the order of things and most colours agree (the small badge is a brighter red on Windows). The
+  text does not: the Mac writes with San Francisco and Windows with Segoe UI Variable, a line of Segoe is taller,
+  so everything under the first line of text sits a few pixels lower. That shift is most of the 19%.
+- **What it takes to reach zero**, in order: one font file that travels with the program and is used for every
+  text on every system (Blood can load a font file, but only for extra faces, not for the ones its controls use);
+  then the same way of turning letters into pixels, which Core Text and DirectWrite do differently even for one
+  font. Neither is done.
+- `tools/pixels.sh a.png b.png difference.png` counts and draws the difference; `test.sh` runs it when
+  `SANGRE_WINDOWS_HOST` is set. A window program for Windows is `sangre build <program> --target windows-x64`:
+  `counter.exe` is 1,500,672 bytes and `gallery.exe` 1,698,304, with nothing to install.
+- Blood 0.0.25's Windows host presses Tab and Space by itself when it draws without a screen, so the first try
+  showed a counter at -1. Sangre's build turns those presses off.
+- Not measured: Linux (Blood draws there with Vulkan through wgpu-native, which is not on the Linux machine), a
+  browser, a phone, and a window shown on a real screen.
 
 ## Windows, in numbers
 

@@ -257,6 +257,16 @@ if command -v x86_64-w64-mingw32-gcc > /dev/null; then
         ssh "$SANGRE_WINDOWS_HOST" 'cd sangre-test && demo.cmd 18797 sangre-sync-test.exe' | tr -d '\r' > out/sync/windows.txt
         diff out/sync/native.txt out/sync/windows.txt && echo "same output on $SANGRE_WINDOWS_HOST" || { echo "windows: FAILED"; exit 1; }
     fi
+    echo "== Pixels: the Counter window built for Windows; with SANGRE_WINDOWS_HOST set, drawn there and counted against this machine's picture"
+    ./sangre.sh build sample/Counter.cs && ./sangre.sh build sample/Counter.cs --target windows-x64
+    file out/counter/counter.exe | grep -q "PE32+ executable" && echo "counter.exe: $(wc -c < out/counter/counter.exe | tr -d ' ') bytes"
+    if [ -n "$SANGRE_WINDOWS_HOST" ]; then
+        ./shot.sh counter out/counter/mac.png > /dev/null
+        scp -q out/counter/counter.exe "$SANGRE_WINDOWS_HOST":sangre-test/sangre-counter-test.exe
+        ssh "$SANGRE_WINDOWS_HOST" 'cd sangre-test && sangre-counter-test.exe --headless-render counter.png --frames 3 > nul 2>&1'
+        scp -q "$SANGRE_WINDOWS_HOST":sangre-test/counter.png out/counter/windows.png
+        tools/pixels.sh out/counter/mac.png out/counter/windows.png out/counter/difference.png || { echo "pixels: FAILED"; exit 1; }
+    fi
 else echo "skipped: no MinGW-w64 here (brew install mingw-w64 llvm)"; fi
 
 echo "== tests: sample/calc ([Test] methods), run natively"
