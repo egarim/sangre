@@ -13,7 +13,7 @@ here; "ran" means the file was started on that system. Only what is marked "ran"
 | WebAssembly, WASI | Built | Hello, 77,424 bytes. Not run: no WASI runtime here |
 | iOS, iOS simulator, tvOS, visionOS, watchOS, Mac Catalyst | Built | The maze library as a static library, about 495,000 bytes each. An app must be made around it in Xcode |
 | Linux ARM 64 | Not yet | Linking needs the C library's files from a Linux ARM machine, as x64 did |
-| Windows x64 | Built and ran (Windows 11 on ARM, through its x64 emulation; no x64 processor here) | Hello, 250,880 bytes; the sync server and its demo, 3,893,760 bytes; a server that answers several requests at once. `sangre build --target windows-x64` |
+| Windows x64 | Built and ran (Windows 11 on ARM, through its x64 emulation; no x64 processor here) | Hello, 250,880 bytes; the sync server and its demo, 3,893,760 bytes; a server that answers several requests at once; the Counter and Gallery windows, drawn without a screen. `sangre build --target windows-x64` |
 | Windows ARM | Not yet | No native build tried; the x64 program runs there through emulation |
 
 ## What this means
@@ -23,6 +23,7 @@ here; "ran" means the file was started on that system. Only what is marked "ran"
 - Sangre itself offers three of these today, `--target linux-x64`, `--target windows-x64` and `--wasm`. The others were built by asking Blood
   directly with the Blood source Sangre wrote.
 - Windows on screen are a different matter. Sangre's windows are drawn by Blood's `ui` package, seen here on macOS
-  only. Its guide names desktop, iOS and the web; none of those was tried here beyond macOS.
+  and, drawn without a screen, on Windows, where 16 to 19% of the pixels differ from the Mac's because of the fonts
+  (goal 7 in [DISTRIBUTED.md](DISTRIBUTED.md)). Its guide also names Linux, iOS and the web; those were not tried.
 - On the Apple devices and on Android, what comes out is a library or a command-line program, not an app someone
   can install. The app around it is still to be made.

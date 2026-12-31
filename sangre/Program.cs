@@ -185,7 +185,8 @@ if (args[0] == "debug")
 if (wasm && (args[0] != "build" || t.IsExe)) { Console.Error.WriteLine("sangre: --wasm builds a library (no Main, public static methods that take and give numbers), with `sangre build`"); return 1; }
 if (wasm) lib = pkg + ".wasm";
 // Built for size: a page downloads it.
-if (target != null && (args[0] != "build" || !t.IsExe || t.IsUi || wasm)) { Console.Error.WriteLine("sangre: --target builds a console program, with `sangre build`"); return 1; }
+if (target != null && (args[0] != "build" || !t.IsExe || wasm)) { Console.Error.WriteLine("sangre: --target builds a program, with `sangre build`"); return 1; }
+if (target == "linux-x64" && t.IsUi) { Console.Error.WriteLine("sangre: a window program for Linux is not built yet; --target windows-x64 builds one for Windows"); return 1; }
 if (target == "linux-x64" && !File.Exists(linuxCc) && Environment.GetEnvironmentVariable("BLOOD_CC") == null) { Console.Error.WriteLine("sangre: Linux's system libraries are not on this machine yet. Run: tools/linux-sysroot.sh <a Linux x64 machine you reach with ssh>"); return 1; }
 var program = target == null ? pkg : $"{pkg}.{target}";   // beside this machine's own program, not over it
 // For Windows Blood writes its program as LLVM code; clang turns each piece into Windows code and MinGW-w64 links
@@ -201,7 +202,11 @@ int Windows()
     File.WriteAllText(Path.Combine(parts, "sangre_windows.c"), "void blood_restore_abnormal_exit(void) {} void blood_restore_abnormal_exit_async(void) {}\n");
     var script = $"set -e; cd '{parts}'; ls *.ll | xargs -P 8 -I{{}} '{clang}' -c --target=x86_64-w64-windows-gnu -O2 -Wno-override-module -ffunction-sections -fdata-sections {{}} -o {{}}.o; "
         + "x86_64-w64-mingw32-gcc -c sangre_windows.c -o sangre_windows.o; "
-        + $"x86_64-w64-mingw32-gcc -static -Wl,--gc-sections -Wl,-s -Wl,--stack,8388608 *.o -o '../{pkg}.exe' -lntdll -ladvapi32 -lsynchronization -lbcrypt -lws2_32 2>&1 | grep -v drectve || true; test -f '../{pkg}.exe'";
+        // ponytail: Blood 0.0.25's Windows host presses Tab, Space and four more keys when it draws without a screen;
+        // they become plain ticks here so `--headless-render` shows the window as it opens. Drop when Blood stops.
+        + "f=native/p0000/win/shell_win.c; [ -f $f ] && sed -i '' -E '/case [1-6]: ev.kind = EV_(KEY|TEXT);/s/case ([1-6]):.*/case \\1: ev.kind = EV_TICK; break;/' $f; "
+        + "n=0; for c in $(sed -n 's/^native-src: \\([^ ]*\\) .*/\\1/p' MANIFEST.txt); do n=$((n+1)); x86_64-w64-mingw32-gcc -c -O2 -std=c23 -w -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS $c -o native$n.o; done; "
+        + $"x86_64-w64-mingw32-gcc -static -Wl,--gc-sections -Wl,-s -Wl,--stack,8388608 *.o -o '../{pkg}.exe' {(t.IsUi ? "-ld3d12 -ldxgi -ldwrite -ldcomp -ldwmapi -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -luiautomationcore -lshell32 -lshcore -luuid " : "")}-lntdll -ladvapi32 -lsynchronization -lbcrypt -lws2_32 2>&1 | grep -v drectve || true; test -f '../{pkg}.exe'";
     using var sh = Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", script } })!;
     sh.WaitForExit();
     return sh.ExitCode;

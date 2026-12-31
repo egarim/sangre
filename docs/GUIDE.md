@@ -149,7 +149,9 @@ newer one. Servers, the store, `Session` and sync work there; windows on screen 
 `sangre build sample/server --target windows-x64` builds `out/server/server.exe` on this Mac. Copy that one file
 to a Windows machine and run it: it needs nothing installed there. The Mac needs MinGW-w64 and LLVM's clang once
 (`brew install mingw-w64 llvm`). Servers (`Http.Serve` and `Http.ServeMany`), the store, `Session` and sync work
-there; windows on screen do not. `sample/sync/demo.cmd` is the sync demo for Windows.
+there. A window program builds too (`sangre build sample/Counter.cs --target windows-x64`): it draws with
+Direct3D 12 and Windows' own fonts, so its text is not placed exactly as on the Mac; `tools/pixels.sh` counts the
+difference between two pictures. `sample/sync/demo.cmd` is the sync demo for Windows.
 
 ## A library for a web page
 
