@@ -59,7 +59,8 @@ Measured on 30 December 2026. Built on the Mac Studio; run on an Ubuntu 24.04 x6
 
 ## Windows, in numbers
 
-Measured on 30 December 2026. Built on the Mac Studio; run on a Windows 11 x64 machine.
+Measured on 30 December 2026. Built on the Mac Studio; run on a Windows 11 machine with an ARM processor, which
+runs x64 programs through Windows' own emulation. Not run on an x64 processor.
 
 - `sangre build sample/sync --target windows-x64` gives `sync.exe`, 3,893,760 bytes, with nothing to install on
   Windows. Hello is 250,880 bytes.
