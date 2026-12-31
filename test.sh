@@ -242,6 +242,13 @@ sample/reply/check.sh 18840 dotnet sample/reply/bin/Debug/net10.0/reply.dll > ou
 sample/reply/check.sh 18841 ./out/reply/reply > out/reply/native.txt
 diff out/reply/dotnet.txt out/reply/native.txt && grep -q '"currentRevision":1' out/reply/native.txt && grep -q "app=shop" out/reply/native.txt && echo "same output ($(wc -l < out/reply/native.txt | tr -d ' ') lines): 400, 409 with the revision, 204, and headers both ways" || { echo "reply: FAILED"; exit 1; }
 
+echo "== singular: sample/singular, Singular Framework's data API from one program (service key, revisions, filters), native vs .NET"
+./sangre.sh build sample/singular
+dotnet build sample/singular -v q > /dev/null
+sample/singular/check.sh 18850 dotnet sample/singular/bin/Debug/net10.0/singular.dll > out/singular/dotnet.txt
+sample/singular/check.sh 18851 ./out/singular/singular > out/singular/native.txt
+diff out/singular/dotnet.txt out/singular/native.txt && grep -q "based on revision 7.\",\"currentRevision\":1" out/singular/native.txt && [ "$(grep -c '"TIME"' out/singular/native.txt)" -ge 10 ] && echo "same output ($(wc -l < out/singular/native.txt | tr -d ' ') lines): keys, revisions, filters and Singular's refusals" || { echo "singular: FAILED"; exit 1; }
+
 echo "== Linux: sample/sync built here for linux-x64; with SANGRE_LINUX_HOST set, run there and compared with this machine's run"
 if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ]; then
     ./sangre.sh build sample/sync --target linux-x64

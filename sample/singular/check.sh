@@ -1,0 +1,45 @@
+#!/bin/bash
+# usage: sample/singular/check.sh <port> <the program and its arguments>
+# Speaks Singular Framework's data API to the program with curl and prints every answer. The key is a test value.
+port=$1; shift; base="http://127.0.0.1:$port"; key=xsk_000000000000000000000000000000000000000000000001
+rm -rf out/singular/store-$port
+SANGRE_STORE=out/singular/store-$port PORT=$port APP=repairs COLLECTIONS=jobs,clients \
+    KEY_DIGEST=$(printf %s "$key" | shasum -a 256 | cut -d' ' -f1) "$@" > /dev/null & server=$!
+trap 'kill $server 2>/dev/null' EXIT
+until curl -s -o /dev/null -m 2 "$base/health"; do kill -0 $server 2>/dev/null || { echo "the server did not start"; exit 1; }; sleep 0.2; done
+# Times change from run to run: they are checked for their shape and then hidden.
+show() { sed -E 's/"(createdAtUtc|updatedAtUtc)":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"/"\1":"TIME"/g'; }
+ask() { echo "-- ${*//$port/PORT}"; curl -s -m 10 -H "Authorization: Service $key" -H "X-App-Id: repairs" -w '\n%{http_code} version=%header{x-xafbase-version}\n' "$@" | show; }
+data="$base/api/app/data"
+curl -s -m 10 -w '\n%{http_code}\n' "$base/health"
+curl -s -m 10 -w '\nno key: %{http_code}\n' "$data/jobs"
+curl -s -m 10 -H "Authorization: Service xsk_wrong" -H "X-App-Id: repairs" -w '\nwrong key: %{http_code}\n' "$data/jobs"
+curl -s -m 10 -H "Authorization: Service $key" -w '\nno app: %{http_code}\n' "$data/jobs"
+curl -s -m 10 -H "Authorization: Service $key" -H "X-App-Id: other" -w '\nother app: %{http_code}\n' "$data/jobs"
+ask "$base/api/app/whoami"
+ask "$data/invoices"
+ask -X PUT -d '{"title":"Bicycle: new brakes","client":"marta","status":"received","total":120}' "$data/jobs/job-1"
+ask -X PUT -d '{"title":"Scooter: flat tyre","client":"omar","status":"ready","total":35.5}' "$data/jobs/job-2"
+ask -X PUT -d '{"title":"Bicycle: chain","client":"marta","status":"received","total":40,"address":{"city":"Nairobi"}}' "$data/jobs/job-3"
+ask "$data/jobs/job-1"
+ask "$data/jobs/job-9"
+ask -X PUT -H "If-None-Match: *" -d '{"title":"again"}' "$data/jobs/job-1"
+ask -X PUT -H "If-Match: 7" -d '{"title":"late"}' "$data/jobs/job-1"
+ask -X PUT -H "If-Match: 1" -H "If-None-Match: *" -d '{"title":"both"}' "$data/jobs/job-1"
+ask -X PUT -H 'If-Match: "1"' -d '{"title":"Bicycle: new brakes","client":"marta","status":"ready","total":120}' "$data/jobs/job-1"
+ask -X PUT -H "If-Match: 3" -d '{"title":"gone"}' "$data/jobs/job-9"
+ask -X PUT -d 'not json' "$data/jobs/job-4"
+ask -X PUT -d '{}' "$data/jobs/bad%20key"
+ask "$data/jobs"
+ask "$data/jobs?status=eq.ready&order=total.desc"
+ask "$data/jobs?total=gt.36&total=lte.120&count=false"
+ask "$data/jobs?client=in.(omar,ana)"
+ask "$data/jobs?address.city=eq.Nairobi"
+ask "$data/jobs?title=like.Bicycle%25&status=neq.ready"
+ask "$data/jobs?order=title.asc&limit=1&offset=1"
+ask "$data/jobs?limit=0"
+ask "$data/jobs?status=is.ready"
+ask -X DELETE -H "If-Match: 1" "$data/jobs/job-1"
+ask -X DELETE "$data/jobs/job-1"
+ask -X DELETE "$data/jobs/job-1"
+ask "$data/clients"
