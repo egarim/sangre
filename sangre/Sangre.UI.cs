@@ -2,6 +2,7 @@
 // your program and replaces every call with the Blood equivalent, so the bodies are empty:
 // a UI program runs only as a Sangre native build, not on .NET.
 using System;
+using System.Linq;
 
 namespace Sangre
 {
@@ -144,10 +145,21 @@ namespace Sangre
         public static void ServeManyAll(int port, Func<string, string, string, string> handler, string token) => Listen(port, handler, token, true, null, true);
         public static void ServeMany(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", false, handler, true);
         public static void ServeManyAll(int port, Func<string, string, string, string, string> handler) => Listen(port, (m, u, b) => "", "", true, handler, true);
-        public static void SangreServe(int port, string token, bool network, bool checks, bool many) { }   // what Sangre turns the four above into
-        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many)
+        // A method of five parameters, `(method, url, token, headers, body) => answer`, also gets the request's headers
+        // it asked for, as JSON: `Http.Serve(8080, Answer, new[] { "X-App-Id", "If-Match" })` gives
+        // {"X-App-Id":"shop","If-Match":"3"}; a header the request did not carry is left out.
+        public static void Serve(int port, Func<string, string, string, string, string, string> handler, string[] headers) => Listen(port, (m, u, b) => "", "", false, null, false, handler, headers);
+        public static void ServeAll(int port, Func<string, string, string, string, string, string> handler, string[] headers) => Listen(port, (m, u, b) => "", "", true, null, false, handler, headers);
+        public static void ServeMany(int port, Func<string, string, string, string, string, string> handler, string[] headers) => Listen(port, (m, u, b) => "", "", false, null, true, handler, headers);
+        public static void ServeManyAll(int port, Func<string, string, string, string, string, string> handler, string[] headers) => Listen(port, (m, u, b) => "", "", true, null, true, handler, headers);
+        // An answer with a status of its own: `return Http.Reply(409, "{\"error\":\"Conflict\"}");`. ReplyWith adds
+        // headers, written like those of Http.Ask: `Http.ReplyWith(200, body, new[] { "ETag", "3" })`.
+        public static string Reply(int status, string body) => ReplyWith(status, body, new string[0]);
+        public static string ReplyWith(int status, string body, string[] headers) => "\u0001" + status + "\n" + string.Concat(headers.Select(h => h + "\n")) + "\n" + body;
+        public static void SangreServe(int port, string token, bool network, bool checks, bool many, string[] headers) { }   // what Sangre turns the four above into
+        static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many, Func<string, string, string, string, string, string> full = null, string[] wanted = null)
         {
-            if (network && token == "" && checking == null) { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
+            if (network && token == "" && checking == null && full == null) { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
             var listener = new System.Net.HttpListener();
             listener.Prefixes.Add($"http://{(network ? "+" : "127.0.0.1")}:{port}/");
             try { listener.Start(); } catch (Exception) { Console.Error.WriteLine($"sangre: cannot serve on port {port}"); return; }
@@ -156,13 +168,13 @@ namespace Sangre
                 try
                 {
                     var context = listener.GetContext();
-                    if (many) System.Threading.Tasks.Task.Run(() => { try { Answer(context, handler, token, checking); } catch (Exception) { } });
-                    else Answer(context, handler, token, checking);
+                    if (many) System.Threading.Tasks.Task.Run(() => { try { Answer(context, handler, token, checking, full, wanted); } catch (Exception) { } });
+                    else Answer(context, handler, token, checking, full, wanted);
                 }
                 catch (Exception) { }   // a client that went away mid-answer must not stop the server
             }
         }
-        static void Answer(System.Net.HttpListenerContext context, Func<string, string, string, string> handler, string token, Func<string, string, string, string, string> checking)
+        static void Answer(System.Net.HttpListenerContext context, Func<string, string, string, string> handler, string token, Func<string, string, string, string, string> checking, Func<string, string, string, string, string, string> full, string[] wanted)
         {
             {
                 var (request, response) = (context.Request, context.Response);
@@ -174,9 +186,18 @@ namespace Sangre
                     var body = new System.IO.StreamReader(request.InputStream, System.Text.Encoding.UTF8).ReadToEnd();
                     var carried = request.Headers["Authorization"] ?? "";
                     var bearer = carried.StartsWith("Bearer ") ? carried.Substring(7) : "";
-                    try { answer = checking != null ? checking(request.HttpMethod, Uri.UnescapeDataString(request.RawUrl ?? ""), bearer, body) : handler(request.HttpMethod, Uri.UnescapeDataString(request.RawUrl ?? ""), body); } catch (Exception) { }
+                    var url = Uri.UnescapeDataString(request.RawUrl ?? "");
+                    var headers = "{" + string.Join(",", (wanted ?? new string[0]).Where(name => request.Headers[name] != null).Select(name => Json.Quote(name) + ":" + Json.Quote(request.Headers[name]!))) + "}";
+                    try { answer = full != null ? full(request.HttpMethod, url, bearer, headers, body) : checking != null ? checking(request.HttpMethod, url, bearer, body) : handler(request.HttpMethod, url, body); } catch (Exception) { }
                     response.StatusCode = answer == "" ? 404 : 200;
-                    response.ContentType = answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
+                    if (answer.Length > 0 && answer[0] == '\u0001')   // Http.Reply: the status, then name and value lines, an empty line, the body
+                    {
+                        var lines = answer.Substring(1, answer.IndexOf("\n\n", StringComparison.Ordinal) - 1).Split('\n');
+                        answer = answer.Substring(answer.IndexOf("\n\n", StringComparison.Ordinal) + 2);
+                        response.StatusCode = int.Parse(lines[0]);
+                        for (var i = 1; i + 1 < lines.Length; i += 2) response.Headers[lines[i]] = lines[i + 1];
+                    }
+                    response.ContentType ??= answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
                 }
                 var bytes = System.Text.Encoding.UTF8.GetBytes(answer);
                 response.ContentLength64 = bytes.Length;
