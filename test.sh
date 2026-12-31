@@ -247,6 +247,18 @@ if [ -x "$HOME/.sangre/sysroots/linux-x64/bin/x86_64-unknown-linux-gnu-clang" ];
     fi
 else echo "skipped: no Linux system libraries here (tools/linux-sysroot.sh <ssh host>)"; fi
 
+echo "== Windows: sample/sync built here for windows-x64; with SANGRE_WINDOWS_HOST set, run there and compared with this machine's run"
+if command -v x86_64-w64-mingw32-gcc > /dev/null; then
+    ./sangre.sh build sample/sync --target windows-x64
+    file out/sync/sync.exe | grep -q "PE32+ executable" && echo "sync.exe: $(wc -c < out/sync/sync.exe | tr -d ' ') bytes"
+    if [ -n "$SANGRE_WINDOWS_HOST" ]; then
+        ssh "$SANGRE_WINDOWS_HOST" 'if not exist sangre-test mkdir sangre-test'
+        scp -q out/sync/sync.exe "$SANGRE_WINDOWS_HOST":sangre-test/sangre-sync-test.exe; scp -q sample/sync/demo.cmd "$SANGRE_WINDOWS_HOST":sangre-test/
+        ssh "$SANGRE_WINDOWS_HOST" 'cd sangre-test && demo.cmd 18797 sangre-sync-test.exe' | tr -d '\r' > out/sync/windows.txt
+        diff out/sync/native.txt out/sync/windows.txt && echo "same output on $SANGRE_WINDOWS_HOST" || { echo "windows: FAILED"; exit 1; }
+    fi
+else echo "skipped: no MinGW-w64 here (brew install mingw-w64 llvm)"; fi
+
 echo "== tests: sample/calc ([Test] methods), run natively"
 ./sangre.sh test sample/calc
 

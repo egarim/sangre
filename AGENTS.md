@@ -53,7 +53,7 @@ Sangre is not on NuGet yet, so it is packed from the repo as above.
 sangre doctor
 ```
 
-Every row must say `ok` (`wasm-ld` and Binaryen are optional). Then, inside the repo:
+Every row must say `ok` (`wasm-ld`, Binaryen and MinGW-w64 are optional). Then, inside the repo:
 
 ```bash
 ./test.sh
@@ -77,6 +77,7 @@ sangre new console Hello        # or: window, library
 sangre check Hello              # is this C# inside what Sangre supports? builds nothing
 sangre build Hello              # native program in out/hello/hello, under the folder you are in
 sangre build Hello --target linux-x64   # the same program for Linux (first: tools/linux-sysroot.sh <ssh host>)
+sangre build Hello --target windows-x64 # Hello.exe for Windows (first: brew install mingw-w64 llvm)
 sangre build MyLibrary --wasm   # a library as WebAssembly for a web page (needs wasm-ld: brew install lld)
 sangre test Hello               # runs [Test] or xUnit [Fact] methods natively
 sangre debug Hello --break Hello.cs:12    # prints the variables each time that line is reached

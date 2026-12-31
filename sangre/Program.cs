@@ -35,7 +35,7 @@ if (wasm) args = args.Where(a => a != "--wasm").ToArray();
 // `sangre build <program> --target linux-x64`: a console program for Linux, built on this machine.
 string? target = null;
 if (Array.IndexOf(args, "--target") is var targetAt and >= 0 && targetAt + 1 < args.Length) { target = args[targetAt + 1]; args = [.. args[..targetAt], .. args[(targetAt + 2)..]]; }
-if (target is not (null or "linux-x64")) { Console.Error.WriteLine($"sangre: --target {target} is not built yet; today it is linux-x64"); return 2; }
+if (target is not (null or "linux-x64" or "windows-x64")) { Console.Error.WriteLine($"sangre: --target {target} is not built yet; today it is linux-x64 or windows-x64"); return 2; }
 if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug" or "app"))
 {
     Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre build <file.cs | folder> --target linux-x64   a console program for Linux: <outdir>/<name>.linux-x64\n       sangre build <file.cs | folder> --wasm     a library as WebAssembly: <outdir>/<name>.wasm\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
@@ -133,7 +133,7 @@ int Blood(params string[] bloodArgs)
 {
     var info = new ProcessStartInfo(blood) { WorkingDirectory = outDir };
     // Linking for Linux wants Linux's own system libraries: tools/linux-sysroot.sh copies them from a Linux machine.
-    if (target != null && Environment.GetEnvironmentVariable("BLOOD_CC") == null && File.Exists(linuxCc)) info.Environment["BLOOD_CC"] = linuxCc;
+    if (target == "linux-x64" && Environment.GetEnvironmentVariable("BLOOD_CC") == null && File.Exists(linuxCc)) info.Environment["BLOOD_CC"] = linuxCc;
     foreach (var a in bloodArgs) info.ArgumentList.Add(a);
     using var proc = Process.Start(info)!;
     proc.WaitForExit();
@@ -186,9 +186,29 @@ if (wasm && (args[0] != "build" || t.IsExe)) { Console.Error.WriteLine("sangre: 
 if (wasm) lib = pkg + ".wasm";
 // Built for size: a page downloads it.
 if (target != null && (args[0] != "build" || !t.IsExe || t.IsUi || wasm)) { Console.Error.WriteLine("sangre: --target builds a console program, with `sangre build`"); return 1; }
-if (target != null && !File.Exists(linuxCc) && Environment.GetEnvironmentVariable("BLOOD_CC") == null) { Console.Error.WriteLine("sangre: Linux's system libraries are not on this machine yet. Run: tools/linux-sysroot.sh <a Linux x64 machine you reach with ssh>"); return 1; }
+if (target == "linux-x64" && !File.Exists(linuxCc) && Environment.GetEnvironmentVariable("BLOOD_CC") == null) { Console.Error.WriteLine("sangre: Linux's system libraries are not on this machine yet. Run: tools/linux-sysroot.sh <a Linux x64 machine you reach with ssh>"); return 1; }
 var program = target == null ? pkg : $"{pkg}.{target}";   // beside this machine's own program, not over it
-var code = t.IsExe && target != null ? Blood("build", $"{pkg}.main", "--target", target, "-o", program) : t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : wasm ? Blood("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "-o", lib) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
+// For Windows Blood writes its program as LLVM code; clang turns each piece into Windows code and MinGW-w64 links
+// them with Windows' own libraries into one .exe that needs nothing installed. (The way BloodASR builds its app.)
+int Windows()
+{
+    var brewClang = "/opt/homebrew/opt/llvm/bin/clang";
+    var clang = File.Exists(brewClang) ? brewClang : "clang";
+    var parts = Path.Combine(outDir, "windows-x64");
+    if (Directory.Exists(parts)) Directory.Delete(parts, true);
+    if (Blood("build", $"{pkg}.main", "--target", "x86_64-pc-windows-msvc", "--emit", "ir", "-o", "windows-x64") is var emitted and not 0) return emitted;
+    // Two calls that Blood's runtime expects from its own Windows build.
+    File.WriteAllText(Path.Combine(parts, "sangre_windows.c"), "void blood_restore_abnormal_exit(void) {} void blood_restore_abnormal_exit_async(void) {}\n");
+    var script = $"set -e; cd '{parts}'; ls *.ll | xargs -P 8 -I{{}} '{clang}' -c --target=x86_64-w64-windows-gnu -O2 -Wno-override-module -ffunction-sections -fdata-sections {{}} -o {{}}.o; "
+        + "x86_64-w64-mingw32-gcc -c sangre_windows.c -o sangre_windows.o; "
+        + $"x86_64-w64-mingw32-gcc -static -Wl,--gc-sections -Wl,-s -Wl,--stack,8388608 *.o -o '../{pkg}.exe' -lntdll -ladvapi32 -lsynchronization -lbcrypt -lws2_32 2>&1 | grep -v drectve || true; test -f '../{pkg}.exe'";
+    using var sh = Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", script } })!;
+    sh.WaitForExit();
+    return sh.ExitCode;
+}
+if (target == "windows-x64" && Ask("x86_64-w64-mingw32-gcc", "--version") == null) { Console.Error.WriteLine("sangre: a program for Windows needs MinGW-w64 and LLVM's clang. Run: brew install mingw-w64 llvm"); return 1; }
+if (target == "windows-x64") program = pkg + ".exe";
+var code = target == "windows-x64" ? Windows() : t.IsExe && target != null ? Blood("build", $"{pkg}.main", "--target", target, "-o", program) : t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : wasm ? Blood("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "-o", lib) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
 if (testing && code == 0)
 {
     using var run = Process.Start(new ProcessStartInfo(Path.GetFullPath(Path.Combine(outDir, pkg))))!;
@@ -262,6 +282,7 @@ int Doctor()
     if (OperatingSystem.IsMacOS()) Row("Xcode Command Line Tools (windows need 16.3 or newer)", Ask("pkgutil", "--pkg-info=com.apple.pkg.CLTools_Executables") is { } p ? Ask("sh", "-c", "pkgutil --pkg-info=com.apple.pkg.CLTools_Executables | grep version") ?? p : null, "run: xcode-select --install");
     Row("Binaryen (makes `sangre build --wasm` much smaller)", Ask("wasm-opt", "--version"), "run: brew install binaryen", needed: false);
     Row("Linux system libraries (only for `sangre build --target linux-x64`)", File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".sangre", "sysroots", "linux-x64", "bin", "x86_64-unknown-linux-gnu-clang")) ? "copied" : null, "run: tools/linux-sysroot.sh <a Linux x64 machine you reach with ssh>", needed: false);
+    Row("MinGW-w64 (only for `sangre build --target windows-x64`)", Ask("x86_64-w64-mingw32-gcc", "--version"), "run: brew install mingw-w64 llvm", needed: false);
     Row("wasm-ld (only for `sangre build --wasm`)", Ask("wasm-ld", "--version"), "run: brew install lld", needed: false);
     Console.WriteLine(missing == 0 ? "Everything Sangre needs is here." : $"{missing} missing.");
     return missing == 0 ? 0 : 1;
