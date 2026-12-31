@@ -142,7 +142,14 @@ Only numbers and `bool` can cross between .NET and the library for now.
 `out/server/server.linux-x64`, beside the Mac's own. Copy that one file to the Linux machine and run it. Linking
 needs Linux's own system libraries, which `tools/linux-sysroot.sh <ssh host>` copies once (about 8 MB) from a Linux
 x64 machine that has gcc, and `lld` here (`brew install lld`). The program needs the C library of that machine or a
-newer one. Servers, the store, `Session` and sync work there; windows do not, and other targets are not built yet.
+newer one. Servers, the store, `Session` and sync work there; windows on screen do not.
+
+## A program for Windows
+
+`sangre build sample/server --target windows-x64` builds `out/server/server.exe` on this Mac. Copy that one file
+to a Windows machine and run it: it needs nothing installed there. The Mac needs MinGW-w64 and LLVM's clang once
+(`brew install mingw-w64 llvm`). Servers (`Http.Serve` and `Http.ServeMany`), the store, `Session` and sync work
+there; windows on screen do not. `sample/sync/demo.cmd` is the sync demo for Windows.
 
 ## A library for a web page
 

@@ -57,6 +57,20 @@ Measured on 30 December 2026. Built on the Mac Studio; run on an Ubuntu 24.04 x6
   both hold both. (The Mac reached the hub through an SSH tunnel: the hub listens on its own machine only.)
 - What the Mac needed once: the C library's files copied from a Linux machine (7.7 MB) and `lld`.
 
+## Windows, in numbers
+
+Measured on 30 December 2026. Built on the Mac Studio; run on a Windows 11 x64 machine.
+
+- `sangre build sample/sync --target windows-x64` gives `sync.exe`, 3,893,760 bytes, with nothing to install on
+  Windows. Hello is 250,880 bytes.
+- The hub-and-two-nodes demo (`sample/sync/demo.cmd`) prints the same 24 lines on Windows as on the Mac;
+  `test.sh` compares them when `SANGRE_WINDOWS_HOST` is set.
+- A server on `Http.ServeMany` that asks itself answered there too.
+- The way: Blood writes the program as LLVM code, clang compiles it for Windows and MinGW-w64 links it. It is
+  how [BloodASR](https://github.com/SaddexRnx/BloodASR) builds its Windows app.
+- Not tried on Windows: the balancer demo and the SyncFramework demo (their scripts are for bash), and a mixed
+  run with a Mac or Linux node.
+
 ## Goal 5 in numbers
 
 Measured on 30 December 2026, Mac Studio, all five programs on the one machine.
