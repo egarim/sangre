@@ -685,7 +685,7 @@ priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str nee
 // "" is "not found". Keys: name/000000000007 is a document, #/name its counter, #i/name its indexed fields,
 // ~/name/field/sortkey/000000000007 an index entry. Keys are sorted on disk, so a page or one value of an
 // indexed field is read from its place.
-service SangreDb {
+shareable service SangreDb {
     fn ask(method: str, url: str, body: str) -> str
 }
 
@@ -1174,15 +1174,42 @@ priv fn sangre_avatar<Msg>(mut v: ui.View<Msg>, key: str, path: str, initials: s
 // ---- serve
 // Http.Serve: every request goes to one method of the program, which gets the method, the address after the
 // host with %XX read back, and the body, and returns the answer; "" is 404. With a token, a request must carry
-// "Authorization: Bearer <token>" or it gets 401. Requests are answered one at a time. The traffic is not encrypted.
-layer SangreServe(token: str): http.App needs { SANGRE_NEEDS } {
+// "Authorization: Bearer <token>" or it gets 401. Http.Serve answers one request at a time, on one worker.
+// Http.ServeMany has up to eight workers: the method then runs several times at once, so two requests that read
+// a document and write it back can undo each other. The traffic is not encrypted.
+shareable service SangreEnv {
+    fn var(name: str) -> std.Option<str>
+}
+
+layer SangreEnv.AtStart(all: Vec<(str, str)>): SangreEnv {
+    fn var(name: str) -> std.Option<str> {
+        for pair in all {
+            if pair.0 == name { return .Some(pair.1.clone()) }
+        }
+        return .None
+    }
+}
+
+layer SangreFront: http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(http.Method.Get, "/*path", 1u32, http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Post, "/*path", 2u32, http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Put, "/*path", 3u32, http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Delete, "/*path", 4u32, http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Patch, "/*path", 5u32, http.BodyPlan.Worker {})?
     }
 
-    fn handle(mut req: http.Request) -> http.Response {
-        if token.len() > 0 && !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(token)) { return http.Response.text(401, "") }
+    // On the server's own thread: only what no route takes.
+    fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(http.Response.status(meta.match_status))
+    }
+}
+
+layer SangreWork(token: str): http.WorkerHandler needs { SANGRE_NEEDS } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if token.len() > 0 && !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(token)) { return http.Outcome.Reply(http.Response.text(401, "")) }
         let method = match req.method() { .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE", .Patch => "PATCH", _ => "" }
-        if method.len() == 0 { return http.Response.text(405, "") }
+        if method.len() == 0 { return http.Outcome.Reply(http.Response.text(405, "")) }
         let url = ""
         std.enc.push_percent_decode_lossy(mut url, std.bytes.to_str(req.path()) ?? "")
         let query = std.bytes.to_str(req.query()) ?? ""
@@ -1193,20 +1220,39 @@ layer SangreServe(token: str): http.App needs { SANGRE_NEEDS } {
         let body = std.bytes.to_str(req.body_bytes()) ?? ""
         let bearer = req.bearer() ?? ""
         let out: str = SANGRE_SERVED
-        if out.len() == 0 { return http.Response.text(404, "") }
-        if out.byte(0) == 123u8 || out.byte(0) == 91u8 { return http.Response.text(200, out).with_content_type("application/json") }
-        return http.Response.text(200, out)
+        if out.len() == 0 { return http.Outcome.Reply(http.Response.text(404, "")) }
+        if out.byte(0) == 123u8 || out.byte(0) == 91u8 { return http.Outcome.Reply(http.Response.text(200, out).with_content_type("application/json")) }
+        return http.Outcome.Reply(http.Response.text(200, out))
     }
 }
 
 // `checks`: the method takes the caller's token and decides itself, so no shared token is asked for.
-priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool) needs { SANGRE_NEEDS } {
+priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, many: bool) needs { SANGRE_NEEDS } {
     if network && token.len() == 0 && !checks {
         std.sys.Stdio.eprintln("sangre: Http.ServeAll needs a token; nothing is served")
         return
     }
-    let options = http.ServeOptions { addr: if network { http.ANY_ADDR } else { http.LOOPBACK } }
-    try {
-        provide { SangreServe(token) } { http.serve_with(port.to_u16(), options, { _ => .Continue })? }
-    } catch { _ => { std.sys.Stdio.eprintln("sangre: cannot serve on port ${port}") } }
+    let pool = match try http.WorkerPool.new(http.WorkerConfig { workers: if many { std.num.min(8u64, http.WorkerPool.max_workers()) } else { 1u64 } }) {
+        .Ok(made) => made,
+        .Err(_) => { std.sys.Stdio.eprintln("sangre: no workers to serve with"); return }
+    }
+    match try http.BoundServer.bind(http.ServerConfig { addr: if network { http.ANY_ADDR } else { http.LOOPBACK }, port: port.to_u16() }) {
+        .Err(_) => { std.sys.Stdio.eprintln("sangre: cannot serve on port ${port}") },
+        .Ok((srv, handle)) => {
+            http.ServerHandle.release(move handle)
+            provide { http.SseHub.None, SangreWork(token) } {
+                scope {
+                    let workers = fork { pool.run() }
+                    provide { http.WorkerLane.FromPool(pool) } {
+                        provide { SangreFront, http.Ticker.None, http.PipeLane.None } {
+                            try { srv.run()? } catch { _ => { std.sys.Stdio.eprintln("sangre: the server on port ${port} stopped") } }
+                        }
+                    }
+                    pool.close()
+                    workers.join_ok()
+                }
+            }
+        }
+    }
+    http.WorkerPool.release(move pool)
 }

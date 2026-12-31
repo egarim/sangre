@@ -72,6 +72,9 @@ Measured on 30 December 2026, Mac Studio, all five programs on the one machine.
   same 36 lines; `test.sh` compares them. The whole run takes 1.6 seconds.
 - 300 reads one after another through the balancer (each sent by a new `curl`): 15.9 ms each with three nodes
   up; 17.4 ms each with one stopped, 300 of 300 answered.
+- Since `Http.ServeMany` the balancer passes on several requests at once. 304 reads sent by one client after
+  another: 32 a second. Sent by eight clients at once: 134 a second, all answered, the three nodes working at the
+  same time (each client request was a new `curl`).
 - To film: run the script's steps by hand in one terminal, with the balancer's own output in a second one. It
   prints a line for each request, for example `GET /data/customer -> node 3` and `node 2 does not answer`.
 
@@ -97,8 +100,10 @@ Measured on 30 December 2026, Mac Studio. The server is `BIT.Data.Sync.AspNetCor
 - Through a SyncFramework server a node sends no date of its own (the server stamps the delta), and the
   server's device tokens, snapshots and conflict judging were not tried.
 
-- The balancer answers one request at a time and is itself one program: if it stops, the address stops. The hub
-  is one program too; while it is away the nodes still answer, each from what it has.
+- The balancer takes several requests at once (`Http.ServeMany`, up to eight threads), but it is itself one
+  program: if it stops, the address stops. The hub is one program too; while it is away the nodes still answer,
+  each from what it has. A hub or a node answers one request at a time, because each reads and then writes its
+  store.
 - A node on a machine that is switched off is waited for on every turn until the connection gives up; the
   balancer does not remember who is away. Tested with stopped programs on one machine, where that is instant.
 
