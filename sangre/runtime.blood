@@ -1754,6 +1754,7 @@ extern service SangrePage {
     fn ask(method: [u8], url: [u8], headers: [u8], body: [u8]) -> i32 = "sangre_page_ask";
     fn setting(name: [u8]) -> i32 = "sangre_page_setting";
     fn take(mut out: [u8]) -> u32 = "sangre_page_take";
+    fn random(mut out: [u8]) -> u32 = "sangre_page_random";
 }
 
 // What the page holds from the last call, as text; `size` is what the call said it is long.
@@ -1786,4 +1787,13 @@ priv fn sangre_page_env(name: str) -> Option<str> needs { SangrePage } {
     let size = SangrePage.setting(std.bytes.of_str(name).view_of())
     if size < 0 { return .None }
     return .Some(sangre_page_text(size.to_u64()))
+}
+
+// Random bytes from the browser's own source, as hex. The page stops the program if it has none, so that no secret
+// can be guessed. (The native one, above, is renamed out of the way for this build.)
+priv fn sangre_random_hex(n: u64) -> str needs { SangrePage } {
+    let held: Vec<u8> = std.Vec.filled<u8>(n, 0u8)
+    let got = SangrePage.random(mut held[0u64..n])
+    assert got.to_u64() == n
+    return std.enc.hex_str(held.view_of())
 }

@@ -8,7 +8,12 @@ class State
 {
     public List<string> Names = new List<string>();
     public List<string> Dates = new List<string>();
+    // `#if SANGRE_WEB` marks what is only for the build for a browser (sangre build --target web).
+#if SANGRE_WEB
+    public string Note = "Press Load. The page asks for the list.";
+#else
     public string Note = "Press Load.";
+#endif
 }
 
 enum Msg { Load, Clear }

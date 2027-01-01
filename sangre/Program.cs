@@ -52,7 +52,9 @@ var testing = args[0] == "test";
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", testing ? pkg + "-tests" : pkg);
 // ponytail: a file with tests in it is left out of a library's build as a whole file; keep tests in files of their own.
 if (wasm && sources.Count > 1) sources = sources.Where(f => File.ReadAllText(f) is var text && !text.Contains("[Test]") && !text.Contains("[Fact]")).ToList();
-var trees = LocalHttp.Apply(Persist.Apply(sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList()));
+// `#if SANGRE_WEB` in a program marks what is only for the browser build (and `#if !SANGRE_WEB` what is not).
+Parse.Options = target == "web" ? CSharpParseOptions.Default.WithPreprocessorSymbols("SANGRE_WEB") : CSharpParseOptions.Default;
+var trees = LocalHttp.Apply(Persist.Apply(sources.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), Parse.Options, path: f)).ToList()));
 if (testing)
 {
     // `sangre test`: a Main that calls every [Test] method takes the place of the program's own Main.
@@ -236,7 +238,7 @@ int Web()
     foreach (var gone in new[] { "std.sys.Fs", "std.sys.Process", "std.sys.Stdio", "std.sys.Env", "std.sys.Clock" })
         if (own.Contains(gone + ".")) { Console.Error.WriteLine($"sangre: this window is not built for the browser yet because it uses {gone.Replace("std.sys.Fs", "files or folders").Replace("std.sys.Process", "other programs").Replace("std.sys.Stdio", "the console").Replace("std.sys.Env", "the whole environment").Replace("std.sys.Clock", "the clock")}; in a page it can ask a server (Http) and read a setting (Environment.GetEnvironmentVariable)"); return 1; }
     File.WriteAllText(Path.Combine(stage, "lib.blood"), own);
-    File.WriteAllText(Path.Combine(stage, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (asks ? runtime[8] : ""));
+    File.WriteAllText(Path.Combine(stage, "sangre_rt.blood"), $"namespace {pkg}\n\n" + (asks ? runtime[0].Replace("priv fn sangre_random_hex(", "priv fn sangre_random_hex_machine(") + runtime[8] : runtime[0]));
     var needs = asks ? " needs { SangrePage }" : "";
     // A starting state that cannot fail needs no catch, and Blood refuses one.
     var starts = own.Contains("fn sangre_first() -> " + t.WebState + " {") || own.Contains("fn sangre_first() -> " + t.WebState + " needs { SangrePage } {");
@@ -484,7 +486,7 @@ static class Persist
                 """);
         }
         body.Append("}\n");
-        var result = trees.Select(t => CSharpSyntaxTree.ParseText(t.GetRoot().ReplaceNodes(changes.Keys.Where(k => k.SyntaxTree == t), (old, _) => changes[old]).ToFullString(), path: t.FilePath)).ToList();
+        var result = trees.Select(t => CSharpSyntaxTree.ParseText(t.GetRoot().ReplaceNodes(changes.Keys.Where(k => k.SyntaxTree == t), (old, _) => changes[old]).ToFullString(), Parse.Options, path: t.FilePath)).ToList();
         result.Add(CSharpSyntaxTree.ParseText("#nullable enable\n" + body, path: "Session.g.cs"));
         return result;
     }
@@ -536,7 +538,7 @@ sealed class LocalHttp(string owner, bool local, bool checks, bool wants) : CSha
                 var now = root.DescendantNodes().OfType<ClassDeclarationSyntax>().First(c => c.Identifier.Text == owner);
                 root = root.ReplaceNode(now, now.AddMembers(added.Select(a => SyntaxFactory.ParseMemberDeclaration(a)!).ToArray()));
             }
-            return CSharpSyntaxTree.ParseText(root.ToFullString(), path: t.FilePath);
+            return CSharpSyntaxTree.ParseText(root.ToFullString(), Parse.Options, path: t.FilePath);
         }).ToList();
     }
 
@@ -4134,3 +4136,6 @@ class Translator(Models model, string pkg)
 
     string List(IEnumerable<ExpressionSyntax> items) => $"[{string.Join(", ", items.Select(Owned))}]";
 }
+
+// How the program's own files are parsed: the same way each time one is parsed again after a rewrite.
+static class Parse { public static CSharpParseOptions Options = CSharpParseOptions.Default; }

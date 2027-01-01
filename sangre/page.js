@@ -29,6 +29,11 @@ globalThis.sangrePage = function (memory) {
       held = new TextEncoder().encode(String(value))
       return held.length
     },
+    // Throws where the browser has no source of random numbers: the program stops rather than make a weak secret.
+    sangre_page_random(out, size) {
+      crypto.getRandomValues(new Uint8Array(memory().buffer, out >>> 0, size >>> 0))
+      return size >>> 0
+    },
     sangre_page_take(out, size) {
       const count = Math.min(held.length, size >>> 0)
       new Uint8Array(memory().buffer, out >>> 0, count).set(held.subarray(0, count))

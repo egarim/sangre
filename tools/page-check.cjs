@@ -36,4 +36,6 @@ if (env.sangre_page_setting(...put('FROM_ADDRESS')) !== 3) throw Error('a settin
 globalThis.sangreSettings.LONG = 'añejo y más'
 const size = env.sangre_page_setting(...put('LONG'))
 if (size !== 13 || env.sangre_page_take(room, 8) !== 8) throw Error('take wrote past its room: ' + size)
+const dice = e.blood_alloc(32, 16) >>> 0
+if (env.sangre_page_random(dice, 32) !== 32 || new Uint8Array(e.memory.buffer, dice, 32).every(b => b === 0)) throw Error('no random bytes')
 console.log(`page: the window started, asked ${asked[0].method} ${asked[0].url.split('?')[0]} once and waited for it`)
