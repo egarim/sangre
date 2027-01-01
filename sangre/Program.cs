@@ -109,14 +109,14 @@ for (var i = 0; i < bloodLines.Length; i++)
 string Env(string blood) => t.Served == null ? blood : blood.Replace("std.sys.Env", "SangreEnv").Replace("SANGRE_ENV_AT_START", "std.sys." + "Env.vars()");
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), Env(string.Join('\n', bloodLines)));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
-var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- signing\n", "// ---- serve\n"], StringSplitOptions.None);
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.UsesSigning ? runtime[5] : "") + (t.Served is { } served ? runtime[6].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "")));
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- pictures\n", "// ---- signing\n", "// ---- serve\n"], StringSplitOptions.None);
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.UsesPictures ? runtime[5] : "") + (t.UsesSigning ? runtime[6] : "") + (t.Served is { } served ? runtime[7].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "")));
 var UiDeps = "    deps: [\n"
     + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
     + (t.UsesStore ? "        Dep { name: \"kv\", source: .Blood, caps: [.Fs] }\n" : "")
     + (t.UsesSql ? "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" : "")
-    + (t.UsesImages ? "        Dep { name: \"image\", source: .Blood }\n" : "")
+    + (t.UsesImages || t.UsesPictures ? "        Dep { name: \"image\", source: .Blood }\n" : "")
     + (t.UsesSigning ? "        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n" : "")
     + "    ]\n"
     + (t.UsesHttp || t.UsesSql ? "    grants: [\n"
@@ -124,10 +124,10 @@ var UiDeps = "    deps: [\n"
         + (t.UsesSql ? "" + (t.UsesSigning ? "" : "        Grant { via: [\"pg\", \"tls\"], caps: [.Fs] }\n") + "        Grant { via: [\"pg\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
         + "    ]\n" : "");
 File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
-    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning ? UiDeps : "")}}}\n"
+    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning || t.UsesPictures ? UiDeps : "")}}}\n"
     : $"Package {{\n    name: \"{pkg}\"\n    ffi: Ffi {{ symbols: [{string.Join(", ", t.Exports.Select(e => $"\"{e}\""))}] }}\n}}\n");
 if (!t.IsExe) File.WriteAllText(Path.Combine(outDir, "Native.g.cs"), t.Bindings.ToString());
-if (!t.IsUi && !t.UsesHttp && !t.UsesStore && !t.UsesSql && !t.UsesSigning) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
+if (!t.IsUi && !t.UsesHttp && !t.UsesStore && !t.UsesSql && !t.UsesSigning && !t.UsesPictures) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
 
 var linuxCc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".sangre", "sysroots", "linux-x64", "bin", "x86_64-unknown-linux-gnu-clang");
 int Blood(params string[] bloodArgs)
@@ -140,7 +140,7 @@ int Blood(params string[] bloodArgs)
     proc.WaitForExit();
     return proc.ExitCode;
 }
-if ((t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning) && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui and http packages
+if ((t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning || t.UsesPictures) && Blood("pkg", "lock") is var locked and not 0) return locked; // fetches Blood's ui and http packages
 var lib = OperatingSystem.IsWindows() ? $"{pkg}.dll" : OperatingSystem.IsMacOS() ? $"lib{pkg}.dylib" : $"lib{pkg}.so";
 if (args[0] == "debug")
 {
@@ -777,6 +777,7 @@ class Translator(Models model, string pkg)
     public bool UsesImages => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { Name: "Image" or "Avatar", ContainingType: { Name: "View", ContainingNamespace.Name: "Sangre" } });
     string ImageNeed(IMethodSymbol sym) => UsesImages && sym.Parameters.Any(p => p.Type is { Name: "View", ContainingNamespace.Name: "Sangre" }) ? " needs { SangreImages }" : "";
     public bool UsesSigning => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { Name: "SigningKey" or "PublicKey" or "Sign" or "Signed" or "Encode" or "Decode", ContainingType: { Name: "Secret", ContainingNamespace.Name: "Sangre" } });
+    public bool UsesPictures => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Pictures", ContainingNamespace.Name: "Sangre" } });
     public bool UsesSql => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Sql", ContainingNamespace.Name: "Sangre" } });
     public bool UsesStore => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Store", ContainingNamespace.Name: "Sangre" } });
     public bool UsesHttp => model.Nodes.OfType<InvocationExpressionSyntax>().Any(i => model.GetSymbolInfo(i).Symbol is IMethodSymbol { ContainingType: { Name: "Http", ContainingNamespace.Name: "Sangre" } });
@@ -832,7 +833,7 @@ class Translator(Models model, string pkg)
         ["Json.Quote"] = "std.json.encode({0})", ["Json.Bytes"] = "sangre_json_bytes({0})", ["Json.FromBytes"] = "sangre_json_unbytes({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Unescape"] = "sangre_unescape({0})", ["Http.ReplyFile"] = "sangre_reply_file({0}, {1}, {2})", ["Http.ReplyBytes"] = "sangre_reply_bytes({0}, {1}, {2})", ["Http.Alone"] = "\"\\u{{2}}\"", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3}, {4}, {5})", ["Http.Reply"] = "sangre_reply_text({0}, {1}, [])", ["Http.ReplyWith"] = "sangre_reply_text({0}, {1}, {2})",
         ["Secret.SigningKey"] = "sangre_sign_key()", ["Secret.PublicKey"] = "sangre_sign_public({0})", ["Secret.Sign"] = "sangre_sign({0}, {1})", ["Secret.Signed"] = "sangre_sign_check({0}, {1}, {2})", ["Secret.Encode"] = "sangre_text_encode({0})", ["Secret.Decode"] = "sangre_text_decode({0})",
         ["Secret.Hash"] = "sangre_secret_hash({0})", ["Secret.Check"] = "sangre_secret_check({0}, {1})", ["Secret.Token"] = "sangre_random_hex(32)", ["Secret.Digest"] = "sangre_secret_digest({0})",
-        ["Clock.Seconds"] = "(std.sys.Clock.wall().ns / 1000000000).to_i32()", ["Files.ToBase64"] = "sangre_file_base64({0})", ["Files.FromBase64"] = "sangre_base64_file({0}, {1})",
+        ["Clock.Seconds"] = "(std.sys.Clock.wall().ns / 1000000000).to_i32()", ["Pictures.Fit"] = "sangre_picture_fit({0}, {1}, {2}, {3}, {4})", ["Files.ToBase64"] = "sangre_file_base64({0})", ["Files.FromBase64"] = "sangre_base64_file({0}, {1})",
         ["Directory.GetDirectories"] = "sangre_list_dirs({0})?",
         ["Directory.GetCurrentDirectory"] = "std.sys.Fs.resolve(\".\")?",
         ["Directory.Exists"] = "std.sys.Fs.exists({0})?",

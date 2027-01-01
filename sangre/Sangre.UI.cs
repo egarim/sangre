@@ -625,6 +625,16 @@ namespace Sangre
     }
 
     // A file as text, to carry a picture inside JSON.
+    // Pictures made smaller: `Pictures.Fit("in.jpg", "out.webp", 320, 320, "webp")` reads a PNG, JPEG, GIF, WebP or BMP and
+    // writes it as "png", "jpeg" or "webp", fitted inside that size, keeping its shape, never made larger. Gives "WxH",
+    // the size written, or "" when it cannot be done.
+    // ponytail: the native program only, with Blood's own image package. On .NET this gives "": .NET has no picture
+    // code of its own that runs everywhere, and a library for it is a dependency nobody has asked for yet.
+    public static class Pictures
+    {
+        public static string Fit(string from, string to, int width, int height, string format) => "";
+    }
+
     public static class Files
     {
         public static string ToBase64(string file) { try { return Convert.ToBase64String(System.IO.File.ReadAllBytes(file)); } catch (Exception) { return ""; } }   // "" when it cannot be read

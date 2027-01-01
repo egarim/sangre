@@ -266,6 +266,13 @@ sample/bytes/check.sh 18834 dotnet sample/bytes/bin/Debug/net10.0/bytes.dll > ou
 sample/bytes/check.sh 18835 ./out/bytes/bytes > out/bytes/native.txt
 diff out/bytes/dotnet.txt out/bytes/native.txt && [ "$(grep -c 'the same' out/bytes/native.txt)" = 3 ] && grep -q "the same 3072000 bytes" out/bytes/native.txt && echo "same output: three files came back byte for byte, one of 3 MB" || { echo "bytes: FAILED"; exit 1; }
 
+echo "== shrink: sample/shrink, pictures made smaller by the program itself (Pictures.Fit), native only, sizes read back by file"
+./sangre.sh build sample/shrink
+sample/shrink/check.sh ./out/shrink/shrink > out/shrink/native.txt
+grep -q 'a.png: PNG image data, 128 x 80' out/shrink/native.txt && grep -q 'a.jpg: JPEG image data .*128x80' out/shrink/native.txt && grep -q 'a.webp: Web/P image' out/shrink/native.txt && grep -q 'b.jpg: JPEG image data .*30x100' out/shrink/native.txt \
+    && grep -q 'g.png: PNG image data, 64 x 40' out/shrink/native.txt && grep -q 'smaller again: 16x10' out/shrink/native.txt && grep -q 'never made larger:  *128x80' out/shrink/native.txt && [ "$(grep -c '""' out/shrink/native.txt)" = 2 ] \
+    && echo "png, jpeg and webp written and read back at the sizes asked for" || { echo "shrink: FAILED"; cat out/shrink/native.txt; exit 1; }
+
 echo "== reply: sample/reply, a server that reads headers and answers with a status and headers (Http.Reply), native vs .NET"
 ./sangre.sh build sample/reply
 dotnet build sample/reply -v q > /dev/null
