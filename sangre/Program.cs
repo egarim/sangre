@@ -399,14 +399,14 @@ sealed class LocalHttp(string owner, bool local, bool checks, bool wants) : CSha
     static bool IsHttp(InvocationExpressionSyntax inv, out string name)
     {
         name = inv.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Http" } } m ? m.Name.Identifier.Text : "";
-        return name is "Get" or "Post" or "Send" or "Ask" or "Local" or "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll";
+        return name is "Get" or "Post" or "Send" or "Ask" or "Local" or "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll" or "ServeTogether" or "ServeTogetherAll";
     }
 
     public static List<SyntaxTree> Apply(List<SyntaxTree> trees)
     {
         var locals = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n == "Local" && i.ArgumentList.Arguments.Count == 2).ToList();
         // Http.Serve(port, Handler, token): the handler becomes a method with a fixed name, which the server calls.
-        var serves = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n is "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll" && i.ArgumentList.Arguments.Count >= 2).ToList();
+        var serves = trees.SelectMany(t => t.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()).Where(i => IsHttp(i, out var n) && n is "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll" or "ServeTogether" or "ServeTogetherAll" && i.ArgumentList.Arguments.Count >= 2).ToList();
         if (locals.Count == 0 && serves.Count == 0) return trees;
         // Several Http.Serve lines are fine when they name the same method: the program picks one as it runs.
         if (serves.FirstOrDefault(x => x.ArgumentList.Arguments[1].ToString() != serves[0].ArgumentList.Arguments[1].ToString()) is { } other) throw new Unsupported(other, "a second Http.Serve with another method in one program");
@@ -454,7 +454,7 @@ sealed class LocalHttp(string owner, bool local, bool checks, bool wants) : CSha
         var inv = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         if (!IsHttp(inv, out var n) || n == "Local") return inv;
         var a = inv.ArgumentList.Arguments.Select(x => x.ToString()).ToList();
-        if (n is "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 && !wants ? a[2] : "\"\"")}, {(n.EndsWith("All") ? "true" : "false")}, {(checks ? "true" : "false")}, {(n.StartsWith("ServeMany") ? "true" : "false")}, {(a.Count > 2 && wants ? a[2] : "new string[0]")})").WithTriviaFrom(inv);
+        if (n is "Serve" or "ServeAll" or "ServeMany" or "ServeManyAll" or "ServeTogether" or "ServeTogetherAll") return a.Count < 2 ? inv : SyntaxFactory.ParseExpression($"Sangre.Http.SangreServe({a[0]}, {(a.Count > 2 && !wants ? a[2] : "\"\"")}, {(n.EndsWith("All") ? "true" : "false")}, {(checks ? "true" : "false")}, {(n.StartsWith("ServeMany") ? "1" : n.StartsWith("ServeTogether") ? "2" : "0")}, {(a.Count > 2 && wants ? a[2] : "new string[0]")})").WithTriviaFrom(inv);
         if (!local) return inv;
         var call = n switch
         {
@@ -829,7 +829,7 @@ class Translator(Models model, string pkg)
         ["Http.Send"] = "sangre_http({0}, {1}, {2}, {3})", ["Http.Ask"] = "sangre_http_ask({0}, {1}, {2}, {3})", ["Store.Answer"] = "sangre_store({0}, {1}, {2})",
         ["Json.Raw"] = "sangre_json_raw({0}, {1})", ["Json.Text"] = "sangre_json_text({0}, {1})", ["Json.Number"] = "sangre_json_number({0}, {1})",
         ["Json.Has"] = "(sangre_json_raw({0}, {1}).len() > 0)", ["Json.Count"] = "sangre_json_count({0}, {1})", ["Json.Keys"] = "sangre_json_keys({0}, {1})",
-        ["Json.Quote"] = "std.json.encode({0})", ["Json.Bytes"] = "sangre_json_bytes({0})", ["Json.FromBytes"] = "sangre_json_unbytes({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Unescape"] = "sangre_unescape({0})", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3}, {4}, {5})", ["Http.Reply"] = "sangre_reply_text({0}, {1}, [])", ["Http.ReplyWith"] = "sangre_reply_text({0}, {1}, {2})",
+        ["Json.Quote"] = "std.json.encode({0})", ["Json.Bytes"] = "sangre_json_bytes({0})", ["Json.FromBytes"] = "sangre_json_unbytes({0})", ["Json.Matches"] = "sangre_crit({0}, {1})", ["Http.Unescape"] = "sangre_unescape({0})", ["Http.Alone"] = "\"\\u{{2}}\"", ["Http.Escape"] = "sangre_escape({0})", ["Sql.Query"] = "sangre_sql({0}, {1}, {2})", ["Sql.Ask"] = "sangre_sql_ask({0}, {1}, {2})", ["Http.SangreServe"] = "sangre_serve({0}, {1}, {2}, {3}, {4}, {5})", ["Http.Reply"] = "sangre_reply_text({0}, {1}, [])", ["Http.ReplyWith"] = "sangre_reply_text({0}, {1}, {2})",
         ["Secret.SigningKey"] = "sangre_sign_key()", ["Secret.PublicKey"] = "sangre_sign_public({0})", ["Secret.Sign"] = "sangre_sign({0}, {1})", ["Secret.Signed"] = "sangre_sign_check({0}, {1}, {2})", ["Secret.Encode"] = "sangre_text_encode({0})", ["Secret.Decode"] = "sangre_text_decode({0})",
         ["Secret.Hash"] = "sangre_secret_hash({0})", ["Secret.Check"] = "sangre_secret_check({0}, {1})", ["Secret.Token"] = "sangre_random_hex(32)", ["Secret.Digest"] = "sangre_secret_digest({0})",
         ["Clock.Seconds"] = "(std.sys.Clock.wall().ns / 1000000000).to_i32()", ["Files.ToBase64"] = "sangre_file_base64({0})", ["Files.FromBase64"] = "sangre_base64_file({0}, {1})",

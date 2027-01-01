@@ -156,7 +156,17 @@ namespace Sangre
         // headers, written like those of Http.Ask: `Http.ReplyWith(200, body, new[] { "ETag", "3" })`.
         public static string Reply(int status, string body) => ReplyWith(status, body, new string[0]);
         public static string ReplyWith(int status, string body, string[] headers) => "\u0001" + status + "\n" + string.Concat(headers.Select(h => h + "\n")) + "\n" + body;
-        public static void SangreServe(int port, string token, bool network, bool checks, bool many, string[] headers) { }   // what Sangre turns the four above into
+        // Several requests at a time, and safe for a method that reads and then writes: GET requests run together,
+        // any other request runs alone, after the requests before it have finished. A GET must not change anything
+        // that a second GET at the same moment could change differently.
+        public static void ServeTogether(int port, Func<string, string, string, string, string, string> handler, string[] headers) { together = true; Listen(port, (m, u, b) => "", "", false, null, true, handler, headers); }
+        public static void ServeTogetherAll(int port, Func<string, string, string, string, string, string> handler, string[] headers) { together = true; Listen(port, (m, u, b) => "", "", true, null, true, handler, headers); }
+        // What a GET answers under ServeTogether when it finds it has to write, before writing anything: the method
+        // is then run again alone, and finds "Sangre-Alone":"true" among its headers.
+        public static string Alone() => "\u0002";
+        static bool together;
+        static readonly System.Threading.ReaderWriterLockSlim gate = new();
+        public static void SangreServe(int port, string token, bool network, bool checks, int many, string[] headers) { }   // what Sangre turns the four above into
         static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many, Func<string, string, string, string, string, string> full = null, string[] wanted = null)
         {
             if (network && token == "" && checking == null && full == null) { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
@@ -188,7 +198,15 @@ namespace Sangre
                     var bearer = carried.StartsWith("Bearer ") ? carried.Substring(7) : "";
                     var url = Uri.UnescapeDataString(request.RawUrl ?? "");
                     var headers = "{" + string.Join(",", (wanted ?? new string[0]).Where(name => request.Headers[name] != null).Select(name => Json.Quote(name) + ":" + Json.Quote(request.Headers[name]!))) + "}";
+                    if (together) { if (request.HttpMethod == "GET") gate.EnterReadLock(); else gate.EnterWriteLock(); }
                     try { answer = full != null ? full(request.HttpMethod, url, bearer, headers, body) : checking != null ? checking(request.HttpMethod, url, bearer, body) : handler(request.HttpMethod, url, body); } catch (Exception) { }
+                    finally { if (together) { if (request.HttpMethod == "GET") gate.ExitReadLock(); else gate.ExitWriteLock(); } }
+                    if (together && full != null && request.HttpMethod == "GET" && answer == "\u0002")
+                    {
+                        gate.EnterWriteLock();
+                        try { answer = full("GET", url, bearer, headers.Length > 2 ? "{\"Sangre-Alone\":\"true\"," + headers.Substring(1) : "{\"Sangre-Alone\":\"true\"}", body); } catch (Exception) { answer = ""; }
+                        finally { gate.ExitWriteLock(); }
+                    }
                     response.StatusCode = answer == "" ? 404 : 200;
                     if (answer.Length > 0 && answer[0] == '\u0001')   // Http.Reply: the status, then name and value lines, an empty line, the body
                     {
