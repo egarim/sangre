@@ -9,6 +9,7 @@ static class Bytes
 
     static string Answer(string method, string url, string token, string headers, string body)
     {
+        if (url == "/handed") return Http.ReplyBytes(200, Files.ToBase64(Folder() + "/kept.bin"), new[] { "Content-Type", "image/png" });
         if (url != "/file") return "";
         if (method == "PUT")
         {

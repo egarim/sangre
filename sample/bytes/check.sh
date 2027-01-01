@@ -12,5 +12,6 @@ printf '\xef\xbb\xbfhola, ma\xc3\xb1ana' > $dir/text.txt
 for name in small.bin large.bin text.txt; do
     curl -s -m 60 -X PUT --data-binary @$dir/$name "$base/file"; echo
     curl -s -m 60 -D $dir/head.txt -H "Accept: image/png" -o $dir/back "$base/file"
+    curl -s -m 60 -o $dir/handed "$base/handed"; cmp -s $dir/$name $dir/handed || echo "$name: DIFFERENT through Http.ReplyBytes"
     cmp -s $dir/$name $dir/back && echo "$name: the same $(wc -c < $dir/back | tr -d ' ') bytes came back, as $(grep -i '^content-type' $dir/head.txt | tr -d '\r' | cut -d' ' -f2)" || echo "$name: DIFFERENT"
 done

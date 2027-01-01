@@ -170,6 +170,8 @@ namespace Sangre
         // A file that cannot be read is 404. To be sent a file, ask for the header "Sangre-Body-Base64" in Http.Serve:
         // a PUT or POST then carries its body's bytes there as base64, for Files.FromBase64. Up to 32 MB natively.
         public static string ReplyFile(int status, string path, string[] headers) => ReplyWith(status, "\u0003" + path, headers);
+        // The same for bytes the program holds as base64, such as a file it was handed by another server.
+        public static string ReplyBytes(int status, string base64, string[] headers) => ReplyWith(status, "\u0004" + base64, headers);
         public static void SangreServe(int port, string token, bool network, bool checks, int many, string[] headers) { }   // what Sangre turns the four above into
         static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many, Func<string, string, string, string, string, string> full = null, string[] wanted = null)
         {
@@ -221,10 +223,11 @@ namespace Sangre
                         response.StatusCode = int.Parse(lines[0]);
                         for (var i = 1; i + 1 < lines.Length; i += 2) response.Headers[lines[i]] = lines[i + 1];
                     }
-                    response.ContentType ??= answer.Length > 0 && answer[0] == '\u0003' ? "application/octet-stream" : answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
+                    response.ContentType ??= answer.Length > 0 && (answer[0] == '\u0003' || answer[0] == '\u0004') ? "application/octet-stream" : answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
                 }
                 var bytes = System.Text.Encoding.UTF8.GetBytes(answer);
                 if (answer.Length > 0 && answer[0] == '\u0003') { try { bytes = System.IO.File.ReadAllBytes(answer.Substring(1)); } catch (Exception) { bytes = new byte[0]; response.StatusCode = 404; } }
+                if (answer.Length > 0 && answer[0] == '\u0004') { try { bytes = Convert.FromBase64String(answer.Substring(1)); } catch (Exception) { bytes = new byte[0]; response.StatusCode = 500; } }
                 response.ContentLength64 = bytes.Length;
                 response.OutputStream.Write(bytes, 0, bytes.Length);
                 response.Close();

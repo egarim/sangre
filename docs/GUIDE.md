@@ -325,7 +325,7 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
 - Files through a server: list `"Sangre-Body-Base64"` among the headers of `Http.Serve` and a PUT or POST carries
   its body's bytes there, as base64, whatever they are: `Files.FromBase64(path, Json.Text(headers, "Sangre-Body-Base64"))`
   keeps them. `Http.ReplyFile(200, path, new[] { "Content-Type", "image/png" })` answers with a file's bytes (404
-  when it cannot be read). A body that is not text arrives as `""` in `body`. Up to 32 MB, all of it in memory.
+  when it cannot be read); `Http.ReplyBytes(200, base64, headers)` does the same for bytes held as base64. A body that is not text arrives as `""` in `body`. Up to 32 MB, all of it in memory.
   See `sample/bytes`.
 - Several requests at once, safely: `Http.ServeTogether(port, Answer, headers)` (and `ServeTogetherAll`), for a
   method of five parameters. GET requests are answered together, on up to eight threads; any other request is
