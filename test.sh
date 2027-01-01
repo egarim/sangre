@@ -470,7 +470,12 @@ if command -v python3 > /dev/null; then
     grep -q "1 removed" out/terminal-tools.txt && grep -q "Plan: Team ▾" out/terminal-tools.txt && grep -q "Opened  *7 times" out/terminal-tools.txt && grep -q "^ready" out/terminal-tools.txt \
         && grep -q "^Places  *Customers" out/terminal-tools.txt || { echo "terminal tools: FAILED"; cat out/terminal-tools.txt; exit 1; }
     ./sangre.sh build sample/Schema.cs --target terminal
-    echo "counter counts, team picks and adds, greet takes typing and hides the password, hostile text is cleaned, a tool window asks, lists and opens a row"
+    # A Scroll scrolls: a file opened in the browser, thirty Page Downs stop at its last lines; Page Up goes back.
+    python3 tools/terminal-frame.py out/browser/terminal/browser "\\t\\r$(printf '\\x1b[6~%.0s' $(seq 1 30))" 90 12 > out/terminal-scrolled.txt
+    grep -q "primes below 2" out/terminal-scrolled.txt && ! grep -q "using System" out/terminal-scrolled.txt || { echo "terminal scroll: FAILED"; cat out/terminal-scrolled.txt; exit 1; }
+    python3 tools/terminal-frame.py out/browser/terminal/browser "\\t\\r$(printf '\\x1b[6~%.0s' 1 2 3)$(printf '\\x1b[5~%.0s' 1 2 3)" 90 12 > out/terminal-scrolled-back.txt
+    grep -q "using System" out/terminal-scrolled-back.txt || { echo "terminal scroll back: FAILED"; cat out/terminal-scrolled-back.txt; exit 1; }
+    echo "counter counts, team picks and adds, greet takes typing and hides the password, hostile text is cleaned, a tool window asks, lists and opens a row, a long text scrolls to its end and back"
 else
     echo "SKIPPED (no python3 to give the program a terminal)"
 fi

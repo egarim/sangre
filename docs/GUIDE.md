@@ -183,6 +183,7 @@ build. A text field is one line. Text is measured by an average letter width, so
 `out/greet/terminal/greet`. Nothing else is needed to run it, over SSH too. Blood's `tui` package draws it in
 whole letters; your `Draw` and `On` are the ones the desktop window uses.
 
+- **Scrolling:** Page Down and Page Up move a `Scroll` ten rows, the mouse wheel three; it stops at the end.
 - **Keys:** Tab and Shift-Tab move between controls, Enter or Space presses one, letters go to the text field that
   has the keyboard, Backspace takes the last one off, Ctrl-C ends the program. A click works where the terminal
   reports the mouse.
@@ -192,8 +193,8 @@ whole letters; your `Draw` and `On` are the ones the desktop window uses.
   `Category`, `Property` (the kind that is only read) and `Cells`; `Select`, whose list opens in place below it and
   pushes the rest down; and `Dialog`, a box over everything that keeps the keyboard until it is answered. Any other
   control stops the build with its name and line.
-- **Limits today:** the caret of a field stays at the end (no arrows, no paste); a `Scroll` cuts what does not
-  fit instead of scrolling; no pictures; no message every so often; sizes in points become whole cells.
+- **Limits today:** the caret of a field stays at the end (no arrows, no paste); a `Scroll` does not follow Tab
+  to a control that is out of view, and two of them side by side move together; no pictures; no message every so often; sizes in points become whole cells.
 - **Text is cleaned:** every text goes through the terminal package's cleaning before it is drawn, so text from a
   server or a file cannot send commands to the terminal.
 

@@ -1820,6 +1820,36 @@ priv fn sangre_term_tick(label: str, on: bool) -> str {
     return if on { "[x] ${sangre_term_safe(label)}" } else { "[ ] ${sangre_term_safe(label)}" }
 }
 
+// How many rows a key or the wheel moves what scrolls: Page Down and Page Up ten, the wheel three; 0 for the rest.
+priv fn sangre_term_scrolled(ev: terminal.Event) -> i32 {
+    match ev {
+        .Key { code, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return 0 }
+            return if code == terminal.KEY_PAGE_DOWN { 10 } else if code == terminal.KEY_PAGE_UP { -10 } else { 0 }
+        },
+        .Mouse { kind, .. } => { return if kind == terminal.MOUSE_SCROLL_DOWN { 3 } else if kind == terminal.MOUSE_SCROLL_UP { -3 } else { 0 } },
+        _ => { return 0 }
+    }
+}
+
+// About how many rows the content from node `from` on takes: what starts a row of its own counts one, a text
+// field three; under a padded parent (a Page, the one container here with a gap) one more for the gap.
+// ponytail: counted from what was declared, because tui.run does not hand the layout to the program, so the end
+// can be a few rows off (a little blank, never content out of reach); exact needs the laid-out height from tui.
+priv fn sangre_term_rows(d: tui.engine.Decl, from: u32) -> u32 {
+    let rows: u32 = 0
+    let at: u64 = from.to_u64() + 1
+    while at < d.len() {
+        let up: u64 = d.parent[at].to_u64()
+        if !(up < d.len() && d.kind[up] == tui.engine.NodeKind.Row) {
+            rows += if d.kind[at] == tui.engine.NodeKind.Input { 3u32 } else { 1u32 }
+            if d.node_pad_sides(up).0 > 0u8 { rows += 1 }
+        }
+        at += 1
+    }
+    return rows
+}
+
 // The text of a field after one key: a letter goes on the end, Backspace takes the last one off.
 // ponytail: the caret is always at the end; arrows, Delete and paste change nothing yet.
 priv fn sangre_term_typed(held: str, ev: terminal.Event) -> Option<str> {
