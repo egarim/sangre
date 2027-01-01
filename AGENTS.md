@@ -22,7 +22,7 @@ only after they say yes. At the time of writing it is:
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
 ```
 
-Sangre is tested with Blood 0.0.25. Blood changes often; if a newer one breaks the build, say so and name both versions.
+Sangre is tested with Blood 0.0.30 (and needs it: 0.0.25 reads a package file differently). Blood changes often; if a newer one breaks the build, say so and name both versions.
 
 ## 2. Download and install Sangre
 

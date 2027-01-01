@@ -118,18 +118,19 @@ File.WriteAllText(Path.Combine(outDir, "lib.blood"), Env(string.Join('\n', blood
 var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- pictures\n", "// ---- signing\n", "// ---- serve\n", "// ---- page\n", "// ---- terminal\n"], StringSplitOptions.None);
 File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.UsesPictures ? runtime[5] : "") + (t.UsesSigning ? runtime[6] : "") + (t.Served is { } served ? runtime[7].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "") + (terminal ? runtime[9] : "")));
 var UiDeps = "    deps: [\n"
-    + (terminal ? "        Dep { name: \"tui\", source: .Blood, caps: [.Env], allow_ffi: true }\n"
+    + (terminal ? "        Dep { name: \"tui\", source: .Blood, caps: [.Env], allow_ffi: true }\n        Dep { name: \"ui.tokens\", source: .Blood }\n        Dep { name: \"terminal\", source: .Blood, caps: [.Env], allow_ffi: true }\n"
         : t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
     + (t.UsesStore ? "        Dep { name: \"kv\", source: .Blood, caps: [.Fs] }\n" : "")
     + (t.UsesSql ? "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" : "")
+    + (t.UsesSql ? "        Dep { name: \"crypto\", source: .Blood }\n" : "")
     + (t.UsesImages || t.UsesPictures ? "        Dep { name: \"image\", source: .Blood }\n" : "")
-    + (t.UsesSigning ? "        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n" : "")
+    // Blood's web and database clients bring no TLS of their own: the program names the one it uses.
+    + (t.UsesSigning || t.UsesHttp || t.UsesSql || t.Served != null ? "        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n" : "")
     + "    ]\n"
-    + (t.UsesHttp || t.UsesSql || terminal ? "    grants: [\n"
-        + (terminal ? "        Grant { via: [\"tui\", \"terminal\"], caps: [.Env], allow_ffi: true }\n" : "")
-        + (t.UsesHttp ? "        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n" + (t.UsesSigning ? "" : "        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n") + "        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
-        + (t.UsesSql ? "" + (t.UsesSigning ? "" : "        Grant { via: [\"pg\", \"tls\"], caps: [.Fs] }\n") + "        Grant { via: [\"pg\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
+    + (t.UsesHttp || t.UsesSql ? "    grants: [\n"
+        + (t.UsesHttp ? "        Grant { via: [\"http\", \"schedule\"], source: .Blood, caps: [.Clock] }\n" + "        Grant { via: [\"http\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n" : "")
+        + (t.UsesSql ? "        Grant { via: [\"pg\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n" : "")
         + "    ]\n" : "");
 File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
     ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(terminal ? "    ffi: Ffi {}\n" : "")}{(t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning || t.UsesPictures ? UiDeps : "")}}}\n"
@@ -2392,7 +2393,7 @@ class Translator(Models model, string pkg)
         {
             // The same controls in whole cells. Every text goes through tui's own cleaning: what a server sends must
             // not reach the terminal as commands. Colours are the tone; sizes in points mean nothing here.
-            string Hue(ExpressionSyntax e) => $"tui.Color.hex(0x{Member(e) switch { "Accent" => "5aa2ff", "Ok" => "4fd38a", "Warn" => "e2b55a", "Danger" => "f0626a", _ => "8d8d98" }}u32)";
+            string Hue(ExpressionSyntax e) => $"ui.tokens.PackedColor.hex(0x{Member(e) switch { "Accent" => "5aa2ff", "Ok" => "4fd38a", "Warn" => "e2b55a", "Danger" => "f0626a", _ => "8d8d98" }}u32)";
             // A size in points as whole cells: a cell is about 8 points wide and 18 tall.
             string Cells(ExpressionSyntax size, int points) => model.GetConstantValue(size) is { HasValue: true, Value: int n } ? $"{Math.Max(1, n / points)}" : $"({Atom(Expr(size))} / {points}).to_u16()";
             void Words(string options) => Line($"{v}.text_untrusted({Str(a[0])}{(options == "" ? "" : $", tui.TextOptions {{ {options} }}")})");
@@ -2415,7 +2416,7 @@ class Translator(Models model, string pkg)
                 case "Space": Line(termRows.Peek() ? $"{v}.spacer(.Fill, .Hug)" : $"{v}.spacer(.Hug, .Fill)"); break;
                 case "Button":
                     var kind = Kind(IsInt(2) ? 3 : 2);
-                    Line($"{v}.button({key}, sangre_term_safe({Str(a[0])}), {Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")}, tui.ButtonOptions {{ {(kind == "Primary" ? "emphasis: .Primary" : kind == "Danger" ? "foreground: tui.Color.hex(0xf0626au32)" : "")} }})");
+                    Line($"{v}.button({key}, sangre_term_safe({Str(a[0])}), {Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")}, tui.ButtonOptions {{ {(kind == "Primary" ? "emphasis: .Primary" : kind == "Danger" ? "foreground: ui.tokens.PackedColor.hex(0xf0626au32)" : "")} }})");
                     break;
                 // A row that takes the keyboard and a click. ponytail: an Item's icon and indent are left out.
                 case "Item":
