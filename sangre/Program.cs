@@ -870,7 +870,7 @@ class Translator(Models model, string pkg)
     // no store, no pictures, no shared objects), which is what the browser target builds today.
     public string WebTitle = "", WebState = "", WebWhyNot = "";
     public bool Terminal;   // --target terminal: views are drawn with Blood's tui package, in whole cells
-    readonly Stack<bool> termRows = new([false]);   // is the container being filled a row? A Space grows along it.
+    readonly Stack<bool> termRows = new([false]); int termScrolls;   // is the container being filled a row? A Space grows along it.
     string StoreNeed => UsesStore ? ", SangreDb" : "";
     // Http.Serve: the method that answers (LocalHttp named it SangreServed), as the server's layer calls it.
     public (string Needs, string Call)? Served
@@ -2216,13 +2216,24 @@ class Translator(Models model, string pkg)
             // In a terminal Blood's tui.run is the loop. Around the program's state sits the text field that has the
             // keyboard: tui sends a key that no control took to one place, and that place has to know whose it is.
             var needs = onNeeds != "" ? $" needs {{ {onNeeds} }}" : "";
-            Line($"pub struct SangreTerm {{\n    app: {windowState}\n    field: {msg} = {msg} {{}}\n    typing: bool = false\n}}");
+            Line($"pub struct SangreTerm {{\n    app: {windowState}\n    field: {msg} = {msg} {{}}\n    typing: bool = false\n    scroll: u32 = 0\n    scrolled: u32 = 0\n}}");
             Blood.AppendLine();
             // ponytail: a field puts its message on itself only while it has the keyboard, marked with `poll`; the
             // last one drawn is the one typed into. The caret stays at the end: no arrows, no paste yet. Keys are per
             // call site (as on the desktop), so a drawing method called twice must not hold a field: both would type.
             Line($"priv fn sangre_term_draw(mut t: SangreTerm, mut v: tui.View<{msg}>) {{");
             Line("    sangre_draw(t.app, mut v)");
+            // ponytail: one offset for the window, given to every Scroll and put back to the top when another Scroll
+            // takes the place (a list, then a form). Two Scrolls side by side move together; each needs its own then.
+            Line("    let drawn: u64 = v.decl.scrolls.len()");
+            Line("    if drawn > 0 {");
+            Line("        if v.decl.scrolls[drawn - 1].node != t.scrolled { t.scroll = 0; t.scrolled = v.decl.scrolls[drawn - 1].node }");
+            Line("        let each: u64 = 0");
+            Line("        let most: u32 = sangre_term_rows(v.decl, t.scrolled)");
+            Line("        let room: u32 = if v.rows > 4u16 { v.rows.to_u32() - 4 } else { 0u32 }");
+            Line("        t.scroll = if most <= room { 0u32 } else if t.scroll > most - room { most - room } else { t.scroll }");
+            Line("        while each < drawn { v.decl.scrolls[each].offset_y = t.scroll; each += 1 }");
+            Line("    }");
             Line("    t.typing = false");
             Line("    let at: u64 = 0");
             Line("    while at < v.msgs.len() {");
@@ -2238,6 +2249,11 @@ class Translator(Models model, string pkg)
             Line("}");
             Blood.AppendLine();
             Line($"priv fn sangre_term_key(mut t: SangreTerm, ev: terminal.Event) -> tui.Action{needs} {{");
+            Line("    let moved: i32 = sangre_term_scrolled(ev)");
+            Line("    if moved != 0 {");
+            Line("        t.scroll = if moved < 0 { if t.scroll < (0 - moved).to_u32() { 0u32 } else { t.scroll - (0 - moved).to_u32() } } else { t.scroll + moved.to_u32() }");
+            Line("        return .Redraw");
+            Line("    }");
             Line("    if !t.typing { return .None }");
             Line("    let .Some(text) = sangre_term_typed(t.field.text, ev) else { return .None }");
             Line($"    sangre_on(mut t.app, {msg} {{ kind: t.field.kind, number: t.field.number, text: move text }})");
@@ -2466,9 +2482,10 @@ class Translator(Models model, string pkg)
                     Line("    }");
                     Line("}");
                     break;
-                case "Page": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: .Fill, padding: .all(1), gap: 1 }})", false); break;
+                // Inside a Scroll a Page is as tall as what it holds; filling would press it into the part that shows.
+                case "Page": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: {(termScrolls > 0 ? ".Hug" : ".Fill")}, padding: .all(1), gap: 1 }})", false); break;
                 // ponytail: what does not fit below is cut; scrolling needs a place kept for each list and keys to move it.
-                case "Scroll": Fill(a.Count - 1, $"{v}.col(tui.Box {{ width: .Fill, height: {(a.Count == 2 ? $".Fixed {{ cells: {Cells(a[0], 18)} }}" : ".Fill")}, clip: true }})", false); break;
+                case "Scroll": termScrolls++; Fill(a.Count - 1, $"{v}.scroll({key}, tui.Scroll {{ width: .Fill, height: {(a.Count == 2 ? $".Fixed {{ cells: {Cells(a[0], 18)} }}" : ".Fill")}, scrollbar: true }})", false); termScrolls--; break;
                 case "Split": Fill(a.Count - 1, $"{v}.row(tui.Box {{ width: .Fill, height: .Fill, gap: {(a.Count > 1 ? 0 : 1)} }})", true); break;
                 case "Fill": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: .Fill }})", false); break;
                 case "Panel": Fill(1, $"{v}.col(tui.Box {{ width: .Fixed {{ cells: {Cells(a[0], 8)} }}, height: .Fill, border: .Rounded, padding: tui.Insets {{ left: 1, right: 1 }} }})", false); break;
