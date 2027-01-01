@@ -87,6 +87,9 @@ namespace Sangre
         // With a number, for controls drawn in a loop: the message says which one it was.
         public void Checkbox<TMsg>(string label, bool on, TMsg msg, int number) where TMsg : Enum { }
         public void Field<TMsg>(string label, string text, TMsg msg, int number) where TMsg : Enum { }
+        // A field for a password: it shows a star for each letter. Typing and deleting at the end work as in any
+        // field; any other change (in the middle, or pasting over it) starts the text over.
+        public void Secret<TMsg>(string label, string text, TMsg msg) where TMsg : Enum { }
         public void Select<TMsg>(string placeholder, string[] options, int selected, bool open, TMsg toggle, TMsg pick, int number) where TMsg : Enum { }   // `toggle` carries it in value.Number, `pick` in value.Change
         public void Radio<TMsg>(string[] labels, int selected, TMsg msg) where TMsg : Enum { }                  // one of several, one under the other; a click sends value.Number
         public void Segments<TMsg>(string[] labels, int selected, int width, TMsg msg) where TMsg : Enum { }    // one of several, side by side in one strip
@@ -571,6 +574,16 @@ namespace Sangre
     // Passwords and tokens.
     public static class Secret
     {
+        // What a hidden field (View.Secret) holds after a change: `held` is what it held, `typed` what the field
+        // then showed, stars and new letters. The field works this out itself; here it is for a check.
+        public static string Typed(string held, string typed)
+        {
+            var letters = new System.Globalization.StringInfo(held);
+            var shown = new string('*', letters.LengthInTextElements);
+            if (typed.StartsWith(shown, StringComparison.Ordinal)) return held + typed.Substring(shown.Length);
+            if (shown.StartsWith(typed, StringComparison.Ordinal)) return letters.SubstringByTextElements(0, typed.Length);
+            return typed.Replace("*", "");
+        }
         // What to keep in place of a password: "pbkdf2$600000$<salt>$<hash>". Different every time, also for the same password.
         public static string Hash(string password)
         {
