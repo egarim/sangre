@@ -62,6 +62,31 @@ kill $native_server $net_server
 wait $native_server $net_server 2> /dev/null || true
 trap - EXIT
 
+echo "== HTTPS: the same server with a certificate (SANGRE_TLS_CERT, SANGRE_TLS_KEY); a test authority of this run signs it"
+tls=out/server/tls; rm -rf $tls; mkdir -p $tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes -keyout $tls/ca-key.pem -out $tls/ca.pem -days 2 -subj "/CN=Sangre test authority" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" 2> /dev/null
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' > $tls/ext.cnf
+for kind in ec rsa; do
+    if [ $kind = ec ]; then openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes -keyout $tls/$kind-key.pem -out $tls/$kind.csr -subj "/CN=localhost" 2> /dev/null
+    else openssl req -newkey rsa:2048 -nodes -keyout $tls/$kind-key.pem -out $tls/$kind.csr -subj "/CN=localhost" 2> /dev/null; fi
+    openssl x509 -req -in $tls/$kind.csr -CA $tls/ca.pem -CAkey $tls/ca-key.pem -CAcreateserial -days 2 -extfile $tls/ext.cnf -out $tls/$kind-leaf.pem 2> /dev/null
+    cat $tls/$kind-leaf.pem $tls/ca.pem > $tls/$kind.pem
+    SANGRE_TLS_CERT=$tls/$kind.pem SANGRE_TLS_KEY=$tls/$kind-key.pem SANGRE_STORE=$tls/store-$kind SERVER_TOKEN=test SERVER_PORT=18793 ./out/server/server > /dev/null 2>&1 &
+    secure=$!; trap 'kill $secure 2> /dev/null || true' EXIT
+    tries=0; until curl -s -o /dev/null -m 2 --cacert $tls/ca.pem "https://localhost:18793/"; do tries=$((tries + 1)); [ "$tries" -lt 50 ] || { echo "the HTTPS server ($kind) did not start"; exit 1; }; sleep 0.2; done
+    added=$(curl -s -m 10 --cacert $tls/ca.pem -H "Authorization: Bearer test" -d '{"name":"Ana"}' https://localhost:18793/data/people)
+    read=$(curl -s -m 10 --cacert $tls/ca.pem -w ' %{http_code}' -H "Authorization: Bearer test" https://127.0.0.1:18793/data/people/1)
+    distrusted=$(curl -s -m 10 -o /dev/null -w '%{http_code}' https://localhost:18793/data/people/1 || true)
+    plain=$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://localhost:18793/data/people/1 || true)
+    kill $secure; wait $secure 2> /dev/null || true; trap - EXIT
+    [ "$added" = '{"id":1,"name":"Ana"}' ] && [ "$read" = '{"id":1,"name":"Ana"} 200' ] && [ "$distrusted" = 000 ] && [ "$plain" = 000 ] || { echo "HTTPS ($kind): added '$added', read '$read', without the authority $distrusted, over plain HTTP $plain"; exit 1; }
+    echo "$kind certificate: a document added and read back over HTTPS; refused without the authority, and over plain HTTP"
+done
+wrong=$(SANGRE_STORE=$tls/store-wrong SANGRE_TLS_CERT=$tls/ec.pem SANGRE_TLS_KEY=$tls/rsa-key.pem SERVER_PORT=18793 ./out/server/server 2>&1 | tail -1)
+[ "$wrong" = "sangre: the key is not the certificate's own; nothing is served" ] && echo "a key that is not the certificate's: $wrong" || { echo "a wrong key gave: $wrong"; exit 1; }
+onnet=$(SANGRE_STORE=$tls/store-net SANGRE_TLS_CERT=$tls/ec.pem SANGRE_TLS_KEY=$tls/ec-key.pem SERVER_PORT=18793 dotnet sample/server/bin/Debug/net10.0/server.dll 2>&1 | tail -1)
+[ "$onnet" = "sangre: SANGRE_TLS_CERT and SANGRE_TLS_KEY are for the native program; on .NET nothing is served with them set" ] && echo "on .NET: said so, nothing served" || { echo "on .NET: $onnet"; exit 1; }
+
 echo "== signed: ES256 signatures, the kind a JSON Web Token carries, the same natively and on .NET, and the RFC's own signature checks"
 ./sangre.sh build sample/signed
 ./out/signed/signed > out/signed/native.txt
