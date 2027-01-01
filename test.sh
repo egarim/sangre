@@ -259,6 +259,13 @@ sample/together/check.sh 18832 dotnet sample/together/bin/Debug/net10.0/together
 sample/together/check.sh 18833 ./out/together/together > out/together/native.txt
 diff out/together/dotnet.txt out/together/native.txt && grep -q "at once: together" out/together/native.txt && grep -q '"n":20' out/together/native.txt && grep -q 'at once: made 1$' out/together/native.txt && echo "same output: eight reads together, twenty changes and none lost" || { echo "together: FAILED"; exit 1; }
 
+echo "== bytes: sample/bytes, a server that is sent a file and gives it back (Sangre-Body-Base64, Http.ReplyFile), native vs .NET"
+./sangre.sh build sample/bytes
+dotnet build sample/bytes -v q > /dev/null
+sample/bytes/check.sh 18834 dotnet sample/bytes/bin/Debug/net10.0/bytes.dll > out/bytes/dotnet.txt
+sample/bytes/check.sh 18835 ./out/bytes/bytes > out/bytes/native.txt
+diff out/bytes/dotnet.txt out/bytes/native.txt && [ "$(grep -c 'the same' out/bytes/native.txt)" = 3 ] && grep -q "the same 3072000 bytes" out/bytes/native.txt && echo "same output: three files came back byte for byte, one of 3 MB" || { echo "bytes: FAILED"; exit 1; }
+
 echo "== reply: sample/reply, a server that reads headers and answers with a status and headers (Http.Reply), native vs .NET"
 ./sangre.sh build sample/reply
 dotnet build sample/reply -v q > /dev/null
