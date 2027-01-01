@@ -442,6 +442,31 @@ grep -q "sangrePage" out/fetch/web/window.js
 ./sangre.sh build sample/Form.cs --target web
 if ./sangre.sh build sample/Hello.cs --target web 2> out/web-refused.txt; then echo "a console program was built for the browser"; exit 1; fi
 grep -q "builds a window program" out/web-refused.txt
+echo "== terminal: the same windows built with --target terminal and driven by keys, each in a terminal of its own"
+if command -v python3 > /dev/null; then
+    for w in Counter Team Greet Fetch Browser; do ./sangre.sh build sample/$w.cs --target terminal; done
+    # Tab to the plus button, Enter twice.
+    python3 tools/terminal-frame.py out/counter/terminal/counter '\t\r\r' 60 14 > out/terminal-counter.txt
+    grep -q "positive and even" out/terminal-counter.txt && grep -q "^ │ 2 " out/terminal-counter.txt || { echo "terminal counter: FAILED"; cat out/terminal-counter.txt; exit 1; }
+    # Pick the first person (a class on the heap), then Tab to Add and press it.
+    python3 tools/terminal-frame.py out/team/terminal/team '\r\t\t\t\t\t\t\r' 60 22 > out/terminal-team.txt
+    grep -q "5 people" out/terminal-team.txt && grep -q "Person 5, 20" out/terminal-team.txt && grep -q "│ Ana  " out/terminal-team.txt || { echo "terminal team: FAILED"; cat out/terminal-team.txt; exit 1; }
+    # Type a name, take two letters back, type two more; a password; tick the box; press the button.
+    python3 tools/terminal-frame.py out/greet/terminal/greet 'Ana\x7f\x7fda\tpw1\t \t\r' 50 19 > out/terminal-greet.txt
+    grep -q "HELLO, ADA!" out/terminal-greet.txt && grep -q "│\*\*\* " out/terminal-greet.txt && grep -q "3 letters in the password" out/terminal-greet.txt && grep -q "\[x\] Loud" out/terminal-greet.txt \
+        && ! grep -q "pw1" out/terminal-greet.txt || { echo "terminal greet: FAILED"; cat out/terminal-greet.txt; exit 1; }
+    # Text that tries to clear the screen arrives as plain letters: what was drawn before it is still there.
+    ./sangre.sh build tools/terminal-hazard.cs out/hazard --target terminal
+    python3 tools/terminal-frame.py out/hazard/terminal/terminal_hazard '' 50 20 > out/terminal-hazard.txt
+    grep -q "^ before" out/terminal-hazard.txt && grep -q "^ label" out/terminal-hazard.txt && grep -q "│field" out/terminal-hazard.txt && ! grep -q "2J" out/terminal-hazard.txt || { echo "terminal hazard: FAILED"; cat out/terminal-hazard.txt; exit 1; }
+    echo "counter counts, team picks and adds, greet takes typing and hides the password, hostile text is cleaned"
+else
+    echo "SKIPPED (no python3 to give the program a terminal)"
+fi
+if ./sangre.sh build sample/Gallery.cs --target terminal 2> out/terminal-refused.txt; then echo "a control the terminal does not draw yet was built"; exit 1; fi
+grep -q "in a terminal yet" out/terminal-refused.txt
+if ./sangre.sh build sample/Hello.cs --target terminal 2> out/terminal-refused.txt; then echo "a console program was built as a terminal window"; exit 1; fi
+grep -q "builds a window program" out/terminal-refused.txt
 
 echo "== tools: doctor, and check accepts a sample and refuses a list with two owners"
 ./sangre.sh doctor

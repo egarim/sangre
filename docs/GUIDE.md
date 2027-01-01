@@ -177,6 +177,26 @@ the browser build leaves it out before anything is checked.
 `Http.Upload` and `Http.Download` answer status 0. Of the samples, Counter, Team, Fetch, Form, Gallery and Schema
 build. A text field is one line. Text is measured by an average letter width, so it is not placed exactly as on the Mac.
 
+## A window in a terminal
+
+`sangre build sample/Greet.cs --target terminal` builds the same window as a program that draws in a terminal:
+`out/greet/terminal/greet`. Nothing else is needed to run it, over SSH too. Blood's `tui` package draws it in
+whole letters; your `Draw` and `On` are the ones the desktop window uses.
+
+- **Keys:** Tab and Shift-Tab move between controls, Enter or Space presses one, letters go to the text field that
+  has the keyboard, Backspace takes the last one off, Ctrl-C ends the program. A click works where the terminal
+  reports the mouse.
+- **What is drawn today:** `Label`, `Title`, `Hero`, `Muted`, `Code`, `Badge`, `Divider`, `Space`, `Button`, `Item`,
+  `Switch`, `Checkbox`, `Field`, `Secret`, `Callout`, `Card`, `Row`, `Column`, `Tabs`, `Page`, `Split`, `Panel`,
+  `Fill` and `Scroll`. Any other control stops the build with its name and line.
+- **Limits today:** the caret of a field stays at the end (no arrows, no paste); a `Scroll` cuts what does not
+  fit instead of scrolling; no pictures; no message every so often; sizes in points become whole cells.
+- **Text is cleaned:** every text goes through the terminal package's cleaning before it is drawn, so text from a
+  server or a file cannot send commands to the terminal.
+
+`tools/terminal-frame.py <program> <keys> [columns rows]` runs such a program in a terminal of its own, types the
+keys and prints the screen as text. `test.sh` uses it; it is also how to look at a screen without a person.
+
 ## A library for a web page
 
 `sangre build sample/maze --wasm` builds the same kind of library as WebAssembly: `out/maze/maze.wasm`. It needs
