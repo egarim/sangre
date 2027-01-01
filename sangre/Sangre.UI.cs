@@ -166,6 +166,10 @@ namespace Sangre
         public static string Alone() => "\u0002";
         static bool together;
         static readonly System.Threading.ReaderWriterLockSlim gate = new();
+        // An answer that is a file's bytes: `Http.ReplyFile(200, "files/a.png", new[] { "Content-Type", "image/png" })`.
+        // A file that cannot be read is 404. To be sent a file, ask for the header "Sangre-Body-Base64" in Http.Serve:
+        // a PUT or POST then carries its body's bytes there as base64, for Files.FromBase64. Up to 32 MB natively.
+        public static string ReplyFile(int status, string path, string[] headers) => ReplyWith(status, "\u0003" + path, headers);
         public static void SangreServe(int port, string token, bool network, bool checks, int many, string[] headers) { }   // what Sangre turns the four above into
         static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many, Func<string, string, string, string, string, string> full = null, string[] wanted = null)
         {
@@ -193,11 +197,13 @@ namespace Sangre
                 else if (request.HttpMethod is not ("GET" or "POST" or "PUT" or "DELETE" or "PATCH")) response.StatusCode = 405;
                 else
                 {
-                    var body = new System.IO.StreamReader(request.InputStream, System.Text.Encoding.UTF8).ReadToEnd();
+                    var body = "";
                     var carried = request.Headers["Authorization"] ?? "";
                     var bearer = carried.StartsWith("Bearer ") ? carried.Substring(7) : "";
                     var url = Uri.UnescapeDataString(request.RawUrl ?? "");
-                    var headers = "{" + string.Join(",", (wanted ?? new string[0]).Where(name => request.Headers[name] != null).Select(name => Json.Quote(name) + ":" + Json.Quote(request.Headers[name]!))) + "}";
+                    var sent = new System.IO.MemoryStream(); request.InputStream.CopyTo(sent);
+                    try { body = new System.Text.UTF8Encoding(false, true).GetString(sent.ToArray()); } catch (Exception) { body = ""; }
+                    var headers = "{" + string.Join(",", (wanted ?? new string[0]).Where(name => name == "Sangre-Body-Base64" ? request.HttpMethod is "PUT" or "POST" : request.Headers[name] != null).Select(name => Json.Quote(name) + ":" + Json.Quote(name == "Sangre-Body-Base64" ? Convert.ToBase64String(sent.ToArray()) : request.Headers[name]!))) + "}";
                     if (together) { if (request.HttpMethod == "GET") gate.EnterReadLock(); else gate.EnterWriteLock(); }
                     try { answer = full != null ? full(request.HttpMethod, url, bearer, headers, body) : checking != null ? checking(request.HttpMethod, url, bearer, body) : handler(request.HttpMethod, url, body); } catch (Exception) { }
                     finally { if (together) { if (request.HttpMethod == "GET") gate.ExitReadLock(); else gate.ExitWriteLock(); } }
@@ -215,9 +221,10 @@ namespace Sangre
                         response.StatusCode = int.Parse(lines[0]);
                         for (var i = 1; i + 1 < lines.Length; i += 2) response.Headers[lines[i]] = lines[i + 1];
                     }
-                    response.ContentType ??= answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
+                    response.ContentType ??= answer.Length > 0 && answer[0] == '\u0003' ? "application/octet-stream" : answer.StartsWith("{") || answer.StartsWith("[") ? "application/json" : "text/plain; charset=utf-8";
                 }
                 var bytes = System.Text.Encoding.UTF8.GetBytes(answer);
+                if (answer.Length > 0 && answer[0] == '\u0003') { try { bytes = System.IO.File.ReadAllBytes(answer.Substring(1)); } catch (Exception) { bytes = new byte[0]; response.StatusCode = 404; } }
                 response.ContentLength64 = bytes.Length;
                 response.OutputStream.Write(bytes, 0, bytes.Length);
                 response.Close();

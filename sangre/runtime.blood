@@ -1456,8 +1456,8 @@ layer SangreEnv.AtStart(all: Vec<(str, str)>): SangreEnv {
 layer SangreFront: http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(http.Method.Get, "/*path", 1u32, http.BodyPlan.Worker {})?
-        b.add_with_plan(http.Method.Post, "/*path", 2u32, http.BodyPlan.Worker {})?
-        b.add_with_plan(http.Method.Put, "/*path", 3u32, http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Post, "/*path", 2u32, http.BodyPlan.Worker { max_bytes: .Some(33554432u64) })?
+        b.add_with_plan(http.Method.Put, "/*path", 3u32, http.BodyPlan.Worker { max_bytes: .Some(33554432u64) })?
         b.add_with_plan(http.Method.Delete, "/*path", 4u32, http.BodyPlan.Worker {})?
         b.add_with_plan(http.Method.Patch, "/*path", 5u32, http.BodyPlan.Worker {})?
     }
@@ -1484,6 +1484,16 @@ layer SangreWork(token: str, wanted: Vec<str>, gate: std.sync.Semaphore, togethe
         let bearer = req.bearer() ?? ""
         let headers = "{"
         for name in wanted {
+            // Not a header of the request: the program asks for the body's bytes, as base64, for a file it is sent.
+            if name == "Sangre-Body-Base64" {
+                if method == "PUT" || method == "POST" {
+                    if headers.len() > 1 { headers.push(",") }
+                    headers.push("\"Sangre-Body-Base64\":\"")
+                    headers.push(std.enc.base64_str(req.body_bytes(), .Standard))
+                    headers.push("\"")
+                }
+                continue
+            }
             match req.header(name) {
                 .Some(value) => {
                     if headers.len() > 1 { headers.push(",") }
@@ -1510,6 +1520,10 @@ layer SangreWork(token: str, wanted: Vec<str>, gate: std.sync.Semaphore, togethe
     }
 }
 
+priv fn sangre_reply_file(status: i32, path: str, headers: [str]) -> str {
+    return sangre_reply_text(status, "\u{3}${path}", headers)
+}
+
 priv fn sangre_reply_text(status: i32, body: str, headers: [str]) -> str {
     let out = "\u{1}${status}\n"
     for line in headers { out.push(line); out.push("\n") }
@@ -1520,7 +1534,7 @@ priv fn sangre_reply_text(status: i32, body: str, headers: [str]) -> str {
 
 // What the method returned, as a response: "" is 404, text is 200, and Http.Reply's text (it starts with the
 // byte 1) carries the status, then name and value lines, an empty line, and the body.
-priv fn sangre_reply(out: str) -> http.Response {
+priv fn sangre_reply(out: str) -> http.Response needs { std.sys.Fs } {
     if out.len() == 0 { return http.Response.text(404, "") }
     let status: i64 = 200
     let body: str = out.clone()
@@ -1537,8 +1551,12 @@ priv fn sangre_reply(out: str) -> http.Response {
             else { lines.push(line) }
         }
     }
-    let answer = http.Response.text(status.to_u16(), body.clone())
-    if body.len() > 0 && (body.byte(0) == 123u8 || body.byte(0) == 91u8) { answer = answer.with_content_type("application/json") }
+    // Http.ReplyFile: the body is the byte 3 and a file's path, and the answer is that file's bytes.
+    let from_file = body.len() > 0 && body.byte(0) == 3u8
+    let answer = if from_file {
+        match try std.sys.Fs.read(body[1..]) { .Ok(bytes) => http.Response.bytes(status.to_u16(), bytes), .Err(_) => http.Response.text(404, "") }
+    } else { http.Response.text(status.to_u16(), body.clone()) }
+    if !from_file && body.len() > 0 && (body.byte(0) == 123u8 || body.byte(0) == 91u8) { answer = answer.with_content_type("application/json") }
     let i: u64 = 0
     while i + 1 < lines.len() {
         answer = answer.with_header(lines[i], lines[i + 1])
@@ -1557,7 +1575,7 @@ priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, mode: i
         .Ok(made) => made,
         .Err(_) => { std.sys.Stdio.eprintln("sangre: no workers to serve with"); return }
     }
-    match try http.BoundServer.bind(http.ServerConfig { addr: if network { http.ANY_ADDR } else { http.LOOPBACK }, port: port.to_u16() }) {
+    match try http.BoundServer.bind(http.ServerConfig { addr: if network { http.ANY_ADDR } else { http.LOOPBACK }, port: port.to_u16(), config: http.Config { max_body: 33554432u64 } }) {
         .Err(_) => { std.sys.Stdio.eprintln("sangre: cannot serve on port ${port}") },
         .Ok((srv, handle)) => {
             http.ServerHandle.release(move handle)
