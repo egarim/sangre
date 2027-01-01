@@ -1524,6 +1524,10 @@ priv fn sangre_reply_file(status: i32, path: str, headers: [str]) -> str {
     return sangre_reply_text(status, "\u{3}${path}", headers)
 }
 
+priv fn sangre_reply_bytes(status: i32, base64: str, headers: [str]) -> str {
+    return sangre_reply_text(status, "\u{4}${base64}", headers)
+}
+
 priv fn sangre_reply_text(status: i32, body: str, headers: [str]) -> str {
     let out = "\u{1}${status}\n"
     for line in headers { out.push(line); out.push("\n") }
@@ -1552,8 +1556,11 @@ priv fn sangre_reply(out: str) -> http.Response needs { std.sys.Fs } {
         }
     }
     // Http.ReplyFile: the body is the byte 3 and a file's path, and the answer is that file's bytes.
-    let from_file = body.len() > 0 && body.byte(0) == 3u8
-    let answer = if from_file {
+    // Http.ReplyBytes: the byte 4 and the bytes as base64.
+    let from_file = body.len() > 0 && (body.byte(0) == 3u8 || body.byte(0) == 4u8)
+    let answer = if from_file && body.byte(0) == 4u8 {
+        match try std.enc.base64_decode_vec(std.bytes.of_str(body[1..]), .Standard) { .Ok(bytes) => http.Response.bytes(status.to_u16(), bytes), .Err(_) => http.Response.text(500, "") }
+    } else if from_file {
         match try std.sys.Fs.read(body[1..]) { .Ok(bytes) => http.Response.bytes(status.to_u16(), bytes), .Err(_) => http.Response.text(404, "") }
     } else { http.Response.text(status.to_u16(), body.clone()) }
     if !from_file && body.len() > 0 && (body.byte(0) == 123u8 || body.byte(0) == 91u8) { answer = answer.with_content_type("application/json") }
