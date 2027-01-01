@@ -796,7 +796,7 @@ priv fn sangre_http_ask(method: str, url: str, headers: [str], body: str) -> (i3
             i += 2
         }
         if body.len() > 0 { req = req.with_json_body(body) }
-        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             let answer = http.Client.execute(req)?
             return (answer.status.to_i32(), answer.text()?)
         }
@@ -816,7 +816,7 @@ priv fn sangre_http_file(method: str, url: str, headers: [str], path: str, uploa
         }
         // A fetched file may be up to 1 GB; it is whole in memory on its way to the disk.
         if upload { req = req.with_bytes_body(std.sys.Fs.read(path)?) } else { req = req.with_max_response_bytes(1073741824u64) }
-        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             let answer = http.Client.execute(req)?
             if upload || answer.status < 200u16 || answer.status > 299u16 { return (answer.status.to_i32(), answer.text() ?? "") }
             std.sys.Fs.write_atomic(path, answer.bytes())?
@@ -1308,7 +1308,7 @@ priv fn sangre_sql_rows(r: pg.QueryResult) -> str {
     return out
 }
 
-priv fn sangre_sql_run(url: str, sql: str, values: [str]) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { pg.Error } {
+priv fn sangre_sql_run(url: str, sql: str, values: [str]) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto } fails { pg.Error } {
     let c = pg.connect(pg.Config.from_url(url)?)?
     let params: Vec<pg.Param> = []
     for v in values { params.push(pg.Param.text(v)) }
@@ -1319,11 +1319,13 @@ priv fn sangre_sql_run(url: str, sql: str, values: [str]) -> str needs { std.sys
 
 // The error, "" when there is none, and the rows.
 priv fn sangre_sql_ask(url: str, sql: str, values: [str]) -> (str, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    provide { tls.Unaudited, crypto.Unaudited } {
     return try { ("", sangre_sql_run(url, sql, values)?) } catch {
         pg.Error.Server(e) => ("${e.code}: ${e.message}", ""),
         pg.Error.Config(m) => ("address: ${m}", ""),
         pg.Error.Auth(m) => ("sign-in: ${m}", ""),
         _ => ("the database could not be reached", "")
+    }
     }
 }
 
@@ -1656,7 +1658,7 @@ priv fn sangre_reply(out: str) -> http.Response needs { std.sys.Fs } {
 }
 
 // The server's certificate and key, from two PEM files. Says what is wrong and gives None when they cannot be used.
-priv fn sangre_tls(cert: str, key: str) -> Option<tls.TlsServer> needs { std.sys.Fs, std.sys.Stdio } {
+priv fn sangre_tls(cert: str, key: str) -> Option<tls.Server> needs { std.sys.Fs, std.sys.Stdio, tls.Tls } {
     let read_chain: Option<Vec<u8>> = try std.sys.Fs.read(cert)
     let read_secret: Option<Vec<u8>> = try std.sys.Fs.read(key)
     let chain: Vec<u8> = read_chain ?? []
@@ -1668,7 +1670,7 @@ priv fn sangre_tls(cert: str, key: str) -> Option<tls.TlsServer> needs { std.sys
     let made: Result<tls.ServerIdentity, tls.ServerConfigError> = try tls.ServerIdentity.from_pem(chain, secret, [])
     match made {
         .Ok(identity) => {
-            let server: Option<tls.TlsServer> = try tls.TlsServer.from_config(tls.ServerConfig { identities: [identity], fallback: .Some(0u64) })
+            let server: Option<tls.Server> = try tls.Tls.open_server(tls.ServerConfig { identities: [identity], fallback: .Some(0u64) })
             if server.is_none() { std.sys.Stdio.eprintln("sangre: the certificate cannot be served; nothing is served") }
             return server
         },
@@ -1720,7 +1722,7 @@ priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, mode: i
             http.ServerHandle.release(move handle)
             let wanted: Vec<str> = []
             for name in headers { wanted.push(name.clone()) }
-            provide { http.SseHub.None, SangreWork(token, wanted, std.sync.Semaphore.new(8u64), mode == 2) } {
+            provide { tls.Unaudited, http.SseHub.None, SangreWork(token, wanted, std.sync.Semaphore.new(8u64), mode == 2) } {
                 scope {
                     let workers = fork { pool.run() }
                     provide { http.WorkerLane.FromPool(pool) } {
