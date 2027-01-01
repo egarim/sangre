@@ -2435,7 +2435,7 @@ class Translator(Models model, string pkg)
                     // The box around it keeps its three rows when the column is full; an input alone is pressed flat.
                     Line($"{v}.col(tui.Box {{ width: .Fill, min_height: 3 }}) {{ mut sangre_in =>");
                     Line($"    sangre_in.input_box({key}, if {held}.len() == 0 {{ sangre_term_safe({Str(a[0])}) }} else {{ {(name == "Secret" ? $"sangre_stars({held})" : $"sangre_term_safe({held})")} }}, tui.InputOptions {{ is_placeholder: {held}.len() == 0, cursor_col: {held}.str_width().to_u32(), border: .Rounded }})");
-                    Line($"    if sangre_in.last_focused() {{ sangre_in.on_click({Msg(a[2], $", text: {held}, poll: true" + (a.Count > 3 ? $", number: {Expr(a[3])}" : ""))}) }}");
+                    Line($"    if sangre_in.last_focused() {{ sangre_in.on_click({Msg(a[2], $", text: {held}.clone(), poll: true" + (a.Count > 3 ? $", number: {Expr(a[3])}" : ""))}) }}");
                     Line("}");
                     break;
                 case "Callout":
@@ -2472,6 +2472,68 @@ class Translator(Models model, string pkg)
                 case "Split": Fill(a.Count - 1, $"{v}.row(tui.Box {{ width: .Fill, height: .Fill, gap: {(a.Count > 1 ? 0 : 1)} }})", true); break;
                 case "Fill": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: .Fill }})", false); break;
                 case "Panel": Fill(1, $"{v}.col(tui.Box {{ width: .Fixed {{ cells: {Cells(a[0], 8)} }}, height: .Fill, border: .Rounded, padding: tui.Insets {{ left: 1, right: 1 }} }})", false); break;
+                // The pieces of a tool window: strips, docked columns, table rows, a property grid.
+                case "Bar": Fill(0, $"{v}.row(tui.Box {{ width: .Fill, gap: 1 }})", true); break;
+                case "Tool":
+                    Line($"{v}.button({key}, sangre_term_safe({Str(a[0])}), {Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")}, tui.ButtonOptions {{ {(a.Count > 2 && !IsInt(2) ? $"foreground: {Hue(a[2])}" : "")} }})");
+                    break;
+                case "Pane" or "Layers": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: .Fill }})", false); break;
+                case "Dock": Fill(1, $"{v}.col(tui.Box {{ width: .Fixed {{ cells: {Cells(a[0], 8)} }}, height: .Fill, padding: tui.Insets {{ right: 1 }} }})", false); break;
+                case "Header": Words("bold: true, reverse: true, width: .Fill"); break;
+                case "Status": Words("reverse: true, width: .Fill"); break;
+                case "Category": Words("bold: true, underline: true"); break;
+                case "Property" when a.Count == 2:
+                    Line($"{v}.row(tui.Box {{ width: .Fill, gap: 1 }}) {{ mut sangre_pair =>");
+                    Line($"    sangre_pair.text_untrusted({Str(a[0])}, tui.TextOptions {{ dim: true, width: .Fixed {{ cells: 22 }} }})");
+                    Line($"    sangre_pair.text_untrusted({Str(a[1])}, tui.TextOptions {{ width: .Fill }})");
+                    Line("}");
+                    break;
+                // One row of a table: each text in its width, the last takes the rest. With a message it takes the
+                // keyboard and a click.
+                case "Cells":
+                    var (termCells, termWidths, termCell) = ($"sangre_cells{keys}", $"sangre_widths{keys}", $"sangre_cell{keys++}");
+                    var termPressed = a.Count >= 4;   // (texts, widths, msg, number) or (texts, widths, header, msg, number)
+                    Line($"let {termCells}: Vec<str> = {Expr(a[0])}");
+                    Line($"let {termWidths}: Vec<i32> = {Expr(a[1])}");
+                    Line($"{v}.row_keyed({key}, tui.Box {{ width: .Fill, gap: 1, focusable: {(termPressed ? "true" : "false")} }}) {{ mut sangre_row =>");
+                    Line($"    let {termCell}: u64 = 0");
+                    Line($"    while {termCell} < {termCells}.len() {{");
+                    Line($"        sangre_row.text_untrusted({termCells}[{termCell}], tui.TextOptions {{ bold: {(a.Count is 3 or 5 ? Expr(a[2]) : "false")}, width: if {termCell} < {termWidths}.len() {{ .Fixed {{ cells: sangre_term_cells({termWidths}[{termCell}]) }} }} else {{ .Fill }} }})");
+                    Line($"        {termCell} += 1");
+                    Line("    }");
+                    Line("}");
+                    if (termPressed) Line($"{v}.on_click({Msg(a[^2], $", number: {Expr(a[^1])}")})");
+                    break;
+                // ponytail: the list opens in place, below its button, and pushes the rest down; no floating list.
+                case "Select":
+                    var (termOptions, termOption, termChosen) = ($"sangre_options{keys}", $"sangre_option{keys}", $"sangre_chosen{keys++}");
+                    var termMore = a.Count > 6;
+                    Line($"let {termOptions}: Vec<str> = {Expr(a[1])}");
+                    Line($"let {termChosen}: i32 = {Expr(a[2])}");
+                    Line($"{v}.row_keyed({key}, tui.Box {{ width: .Fill, focusable: true }}) {{ mut sangre_row =>");
+                    Line($"    sangre_row.text(sangre_term_select({Str(a[0])}, if {termChosen} >= 0 && {termChosen}.to_u64() < {termOptions}.len() {{ {termOptions}[{termChosen}.to_u64()] }} else {{ \"\" }}, {Expr(a[3])}), tui.TextOptions {{ width: .Fill }})");
+                    Line("}");
+                    Line($"{v}.on_click({Msg(a[4], termMore ? $", number: {Expr(a[6])}" : "")})");
+                    Line($"if {Expr(a[3])} {{");
+                    Line($"    let {termOption}: u64 = 0");
+                    Line($"    while {termOption} < {termOptions}.len() {{");
+                    Line($"        {v}.row_keyed({key[..^1]}.${{{termOption}}}\", tui.Box {{ width: .Fill, focusable: true, padding: tui.Insets {{ left: 2 }} }}) {{ mut sangre_row =>");
+                    Line($"            sangre_row.text(sangre_term_tick({termOptions}[{termOption}], {termOption}.to_i32() == {termChosen}), tui.TextOptions {{ width: .Fill }})");
+                    Line("        }");
+                    Line($"        {v}.on_click({Msg(a[5], $", number: {termOption}.to_i32()" + (termMore ? $", change: {Expr(a[6])}" : ""))})");
+                    Line($"        {termOption} += 1");
+                    Line("    }");
+                    Line("}");
+                    break;
+                // A question over everything else: the keyboard stays inside it while it is open.
+                case "Dialog":
+                    if (a[3] is not SimpleLambdaExpressionSyntax termAsked) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Dialog");
+                    Line($"if {Expr(a[0])} {{");
+                    Line($"    tui.kit.modal(mut {v}, {key}, sangre_term_safe({Str(a[1])}), tui.Overlay {{ width: .Fixed {{ cells: 52 }}, border: .Rounded, padding: .all(1), gap: 1 }}) {{ mut {Id(termAsked.Parameter.Identifier.Text)} =>");
+                    depth++; termRows.Push(false); Inside(termAsked, name); termRows.Pop(); depth--;
+                    Line("    }");
+                    Line("}");
+                    break;
                 case "Row": Fill(0, $"{v}.row(tui.Box {{ width: .Fill, gap: 1 }})", true); break;
                 case "Column": Fill(0, $"{v}.col(tui.Box {{ width: .Fill }})", false); break;
                 default: throw new Unsupported(inv, $"View.{name} in a terminal");

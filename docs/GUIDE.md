@@ -188,7 +188,10 @@ whole letters; your `Draw` and `On` are the ones the desktop window uses.
   reports the mouse.
 - **What is drawn today:** `Label`, `Title`, `Hero`, `Muted`, `Code`, `Badge`, `Divider`, `Space`, `Button`, `Item`,
   `Switch`, `Checkbox`, `Field`, `Secret`, `Callout`, `Card`, `Row`, `Column`, `Tabs`, `Page`, `Split`, `Panel`,
-  `Fill` and `Scroll`. Any other control stops the build with its name and line.
+  `Fill` and `Scroll`; the pieces of a tool window: `Bar`, `Tool`, `Dock`, `Pane`, `Layers`, `Header`, `Status`,
+  `Category`, `Property` (the kind that is only read) and `Cells`; `Select`, whose list opens in place below it and
+  pushes the rest down; and `Dialog`, a box over everything that keeps the keyboard until it is answered. Any other
+  control stops the build with its name and line.
 - **Limits today:** the caret of a field stays at the end (no arrows, no paste); a `Scroll` cuts what does not
   fit instead of scrolling; no pictures; no message every so often; sizes in points become whole cells.
 - **Text is cleaned:** every text goes through the terminal package's cleaning before it is drawn, so text from a

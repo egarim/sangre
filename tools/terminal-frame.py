@@ -2,7 +2,7 @@
 # For checks of `sangre build --target terminal`, where no person is looking.
 #   python3 tools/terminal-frame.py <program> <keys> [columns rows]
 # Keys are typed one at a time; \t is Tab, \r is Enter, \x7f is Backspace. Ctrl-C ends the program afterwards.
-import fcntl, os, pty, re, select, signal, struct, sys, termios, time
+import fcntl, os, pty, re, select, signal, struct, sys, termios, time, unicodedata
 
 prog = sys.argv[1]
 keys = sys.argv[2].encode('latin1', 'backslashreplace').decode('unicode_escape')   # é stays é, \t becomes Tab
@@ -52,12 +52,17 @@ last = ' '
 text = data.decode('utf-8', 'replace')
 csi = re.compile(r'\x1b\[([0-?]*)([ -/]*)([@-~])')
 other = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-~]')
+rev = False; lit = [[False] * cols for _ in range(rows)]   # FRAME_LIT=1 also prints what is drawn in reverse video
 wrap = False    # a letter in the last column leaves the cursor there; the next letter goes to the next row
 def put(ch):
     global r, c, last, wrap
     if wrap: r, c, wrap = r + 1, 0, False
-    if 0 <= r < rows and 0 <= c < cols: screen[r][c] = ch
+    if 0 <= r < rows and 0 <= c < cols: screen[r][c] = ch; lit[r][c] = rev
     last = ch
+    # A wide letter (＋, 你) fills two cells: the second holds nothing, so what is printed lines up in a terminal.
+    if unicodedata.east_asian_width(ch) in 'WF' and c < cols - 1:
+        c += 1
+        if 0 <= r < rows: screen[r][c] = ''
     if c >= cols - 1: wrap = True
     else: c += 1
 i = 0
@@ -69,6 +74,14 @@ while i < len(text):
             p = [int(x) if x.isdigit() else 0 for x in m.group(1).split(';')] if not m.group(1).startswith(('?', '>', '<', '=')) else []
             n = (p[0] if p and p[0] else 1)
             if m.group(3) in 'HfABCDGd': wrap = False
+            if m.group(3) == 'm' and not m.group(2):   # reverse video on and off; a colour's own numbers are skipped
+                k = 0
+                while k < max(len(p), 1):
+                    v = p[k] if p else 0
+                    if v in (38, 48): k += 4 if k + 1 < len(p) and p[k + 1] == 2 else 2
+                    elif v == 7: rev = True
+                    elif v in (0, 27): rev = False
+                    k += 1
             f = m.group(3) if not m.group(2) and not m.group(1).startswith(('?', '>', '<', '=')) else '?'   # '?': a setting, not a move
             if f in 'Hf': r, c = (p[0] or 1) - 1 if p else 0, (p[1] or 1) - 1 if len(p) > 1 else 0
             elif f == 'A': r -= n
@@ -107,3 +120,9 @@ while i < len(text):
     i += 1
 if os.environ.get('FRAME_KINDS'): print(sorted(set(m.group(2) + m.group(3) for m in csi.finditer(text))), sorted(set(m.group(0)[:3] for m in other.finditer(csi.sub('', text)))), sorted(set(ch for ch in text if ch < ' ')))
 print('\n'.join(''.join(row).rstrip() for row in screen))
+if os.environ.get('FRAME_LIT'):
+    for y in range(rows):
+        run = ''.join(screen[y][x] if lit[y][x] else '\0' for x in range(cols))
+        for part in run.split('\0'):
+            if part.strip(): print(f'lit {y + 1}: {part.strip()}')
+
