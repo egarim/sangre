@@ -327,6 +327,9 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   keeps them. `Http.ReplyFile(200, path, new[] { "Content-Type", "image/png" })` answers with a file's bytes (404
   when it cannot be read); `Http.ReplyBytes(200, base64, headers)` does the same for bytes held as base64. A body that is not text arrives as `""` in `body`. Up to 32 MB, all of it in memory.
   See `sample/bytes`.
+- Pictures made smaller: `Pictures.Fit("in.jpg", "out.webp", 320, 320, "webp")` reads a PNG, JPEG, GIF, WebP or BMP
+  and writes it as `png`, `jpeg` or `webp`, fitted inside that size, keeping its shape, never made larger. It gives
+  `"WxH"`, or `""` when it cannot be done. Native only: on .NET it gives `""`. See `sample/shrink`.
 - Several requests at once, safely: `Http.ServeTogether(port, Answer, headers)` (and `ServeTogetherAll`), for a
   method of five parameters. GET requests are answered together, on up to eight threads; any other request is
   answered alone, so a method may read a document and write it back. A GET must not make a change that a second

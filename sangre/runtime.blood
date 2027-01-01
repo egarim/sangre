@@ -1341,6 +1341,28 @@ priv fn sangre_avatar<Msg>(mut v: ui.View<Msg>, key: str, path: str, initials: s
     else { ui.kit.avatar_image(mut v, key, id, size, .Circle) }
 }
 
+// ---- pictures
+// A picture made to fit inside w by h, keeping its shape and never made larger, written as png, jpeg or webp.
+// Gives "WxH", the size written; "" when the picture cannot be read or written.
+priv fn sangre_picture_fit(from: str, to: str, w: i32, h: i32, format: str) -> str needs { std.sys.Fs } {
+    if w < 1 || h < 1 { return "" }
+    return try {
+        let source = image.decode(std.sys.Fs.read(from)?, image.Caps.default())?
+        let sw: u64 = source.w.to_u64()
+        let sh: u64 = source.h.to_u64()
+        let ow: u64 = sw
+        let oh: u64 = sh
+        if sw > w.to_u64() || sh > h.to_u64() {
+            if sw * h.to_u64() > sh * w.to_u64() { ow = w.to_u64(); oh = std.num.max(1u64, sh * ow / sw) }
+            else { oh = h.to_u64(); ow = std.num.max(1u64, sw * oh / sh) }
+        }
+        let small = if ow == sw && oh == sh { source } else { image.resize(source, ow.to_u32(), oh.to_u32())? }
+        let bytes = if format == "jpeg" { image.jpeg_encode(small, 82u32)? } else if format == "webp" { image.webp_encode(small)? } else { image.png_encode(small)? }
+        std.sys.Fs.write(to, bytes)?
+        "${ow}x${oh}"
+    } catch { _ => "" }
+}
+
 // ---- signing
 // A signature the way a JWT carries it (ES256): ECDSA on P-256 over the SHA-256 of the text, r and s side by side,
 // as base64url without padding. The key is 64 hex letters; the public key is "x.y", the two halves a JWK holds.
