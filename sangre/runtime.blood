@@ -788,7 +788,8 @@ priv fn sangre_http_file(method: str, url: str, headers: [str], path: str, uploa
             req = req.with_header(headers[i], headers[i + 1])?
             i += 2
         }
-        if upload { req = req.with_bytes_body(std.sys.Fs.read(path)?) }
+        // A fetched file may be up to 1 GB; it is whole in memory on its way to the disk.
+        if upload { req = req.with_bytes_body(std.sys.Fs.read(path)?) } else { req = req.with_max_response_bytes(1073741824u64) }
         provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             let answer = http.Client.execute(req)?
             if upload || answer.status < 200u16 || answer.status > 299u16 { return (answer.status.to_i32(), answer.text() ?? "") }
