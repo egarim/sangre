@@ -119,6 +119,16 @@ static class Schema
                 }));
                 sp.Fill(g =>
                 {
+                    // A table whose columns come from the schema: the texts and widths are worked out, not written in place.
+                    var (titles, cells, widths) = (new string[s.Keys.Count], new string[s.Keys.Count], new int[s.Keys.Count]);
+                    for (var i = 0; i < s.Keys.Count; i++)
+                    {
+                        titles[i] = Json.Text(s.Schema, $"properties.{s.Keys[i]}.title");
+                        cells[i] = s.Values[i];
+                        widths[i] = 68;
+                    }
+                    g.Cells(titles, widths, true);
+                    g.Cells(cells, widths);
                     g.Muted("The document");
                     foreach (var line in (s.Saved == "" ? Document(s) : s.Saved).Split('\n')) g.Code(line);
                 });

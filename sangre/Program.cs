@@ -2433,7 +2433,24 @@ class Translator(Models model, string pkg)
             case "Cells":
                 // One row of a table: fixed-width cells, the last one takes the rest. The arrays are written out in place.
                 if (a[0] is not (ImplicitArrayCreationExpressionSyntax or ArrayCreationExpressionSyntax or CollectionExpressionSyntax) || a[1] is not (ImplicitArrayCreationExpressionSyntax or ArrayCreationExpressionSyntax or CollectionExpressionSyntax))
-                    throw new Unsupported(inv, "Cells without its texts and widths written in place, as new[] { ... }");
+                {
+                    // Arrays the program worked out, as a table drawn from data has them: one loop over the cells.
+                    var (cmpSt, cmpV, cmpHead) = ($"sangre_st{keys}", $"sangre_r{keys++}", a.Count is 3 or 5);
+                    Line($"let {cmpSt} = {v}.style(ui.Style {{ pad: ui.Insets.xy(12.0, 4.0){(cmpHead ? ", bg: .Some(ui.Color.from_rgb(0x202024u32, 1.0)), color: .Some(ui.Color.from_rgb(0x8d8d98u32, 1.0))" : a.Count > 3 ? ", hover_bg: .Some(ui.Color.from_rgb(0x26262cu32, 1.0))" : "")} }})");
+                    Line($"{v}.row({key}, ui.Box {{ gap: 8.0, style: {cmpSt} }}) {{ mut {cmpV} =>");
+                    Line($"    let sangre_ct = {Expr(a[0])}");
+                    Line($"    let sangre_cw = {Expr(a[1])}");
+                    Line($"    for sangre_c in 0..sangre_ct.len() {{");
+                    Line($"        if sangre_c + 1 < sangre_ct.len() && sangre_c < sangre_cw.len() {{");
+                    Line($"            {cmpV}.col_at(\"c\", sangre_c, ui.Box {{ w: .Fixed {{ pt: sangre_cw[sangre_c].to_f32() }} }}) {{ mut n => n.text(\"t\", sangre_ct[sangre_c], n.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(cmpHead ? "SEMIBOLD" : "REGULAR")})))) }}");
+                    Line($"        }} else {{");
+                    Line($"            {cmpV}.col_at(\"c\", sangre_c, ui.Box {{}}) {{ mut n => n.text(\"t\", sangre_ct[sangre_c], n.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_{(cmpHead ? "SEMIBOLD" : "REGULAR")})))) }}");
+                    Line($"        }}");
+                    Line($"    }}");
+                    Line("}");
+                    if (a.Count > 3) Line($"{v}.on_click({Msg(a[^2], $", number: {Expr(a[^1])}")})");
+                    break;
+                }
                 List<ExpressionSyntax> Items(ExpressionSyntax arr) => arr switch
                 {
                     ImplicitArrayCreationExpressionSyntax im => im.Initializer.Expressions.ToList(),

@@ -201,7 +201,8 @@ priv fn sangre_top(top: i32, count: u64) -> u64 {
 priv fn sangre_json_step(json: str, seg: str) -> str fails { std.json.Bad, std.Malformed, std.Overflow } {
     let src = std.bytes.of_str(json)
     let c = std.json.Cursor.new(src)
-    if seg.byte(0) >= 48u8 && seg.byte(0) <= 57u8 { return std.bytes.to_str(c.index(std.num.parse_u64(seg)?)?.raw()?)? }
+    // A step that starts with a digit is a place in a list; in an object it is a name like any other ("42", "9f3a").
+    if seg.byte(0) >= 48u8 && seg.byte(0) <= 57u8 && json.len() > 0 && json.byte(0) == 91u8 { return std.bytes.to_str(c.index(std.num.parse_u64(seg)?)?.raw()?)? }
     match c.get_field(seg)? { .Some(f) => { return std.bytes.to_str(f.raw()?)? }, .None => { return "" } }
 }
 

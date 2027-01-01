@@ -54,5 +54,9 @@ static class Objects
         session.Delete(bruno);
         Console.WriteLine($"after deleting Bruno: {session.Query<Customer>("").Count} customers, number 2 is {(session.Find<Customer>(2) == null ? "gone" : "still there")}");
         Console.WriteLine($"red team: {session.Query<Customer>("Team = 'red'").Count}, names with 'a': {session.Query<Customer>("Name contains 'a'").Count}");
+
+        // A document's key may start with a digit; in an object such a step is a name, in a list a place.
+        var byKey = "{\"42\":7,\"9f3a\":{\"rows\":[5,6]},\"rows\":[{\"7\":\"seven\"}]}";
+        Console.WriteLine($"by key: {Json.Raw(byKey, "42")}, {Json.Raw(byKey, "9f3a.rows.1")}, {Json.Text(byKey, "rows.0.7")}, missing '{Json.Raw(byKey, "1")}', past the end '{Json.Raw(byKey, "9f3a.rows.2")}'");
     }
 }
