@@ -35,10 +35,13 @@ if (wasm) args = args.Where(a => a != "--wasm").ToArray();
 // `sangre build <program> --target linux-x64`: a console program for Linux, built on this machine.
 string? target = null;
 if (Array.IndexOf(args, "--target") is var targetAt and >= 0 && targetAt + 1 < args.Length) { target = args[targetAt + 1]; args = [.. args[..targetAt], .. args[(targetAt + 2)..]]; }
-if (target is not (null or "linux-x64" or "windows-x64" or "web")) { Console.Error.WriteLine($"sangre: --target {target} is not built yet; today it is linux-x64, windows-x64 or web"); return 2; }
+if (target is not (null or "linux-x64" or "windows-x64" or "web" or "terminal")) { Console.Error.WriteLine($"sangre: --target {target} is not built yet; today it is linux-x64, windows-x64, web or terminal"); return 2; }
+// `--target terminal`: the same window drawn in a terminal, for this machine. From here on it is a build like any other.
+var terminal = target == "terminal";
+if (terminal) target = null;
 if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug" or "app"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre build <file.cs | folder> --target linux-x64   a console program for Linux: <outdir>/<name>.linux-x64\n       sangre build <file.cs> --target web   a window program for a browser: <outdir>/web\n       sangre build <file.cs | folder> --wasm     a library as WebAssembly: <outdir>/<name>.wasm\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre build <file.cs | folder> --target linux-x64   a console program for Linux: <outdir>/<name>.linux-x64\n       sangre build <file.cs> --target web   a window program for a browser: <outdir>/web\n       sangre build <file.cs> --target terminal   a window program drawn in a terminal: <outdir>/terminal/<name>\n       sangre build <file.cs | folder> --wasm     a library as WebAssembly: <outdir>/<name>.wasm\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 // One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
@@ -50,6 +53,7 @@ if (sources.Count == 0) { Console.Error.WriteLine($"sangre: no .cs files in {arg
 var pkg = new string(Path.GetFileNameWithoutExtension(Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 var testing = args[0] == "test";
 var outDir = args.Length > 2 ? args[2] : Path.Combine("out", testing ? pkg + "-tests" : pkg);
+if (terminal) outDir = Path.Combine(outDir, "terminal");   // beside the window build, not over it
 // ponytail: a file with tests in it is left out of a library's build as a whole file; keep tests in files of their own.
 if (wasm && sources.Count > 1) sources = sources.Where(f => File.ReadAllText(f) is var text && !text.Contains("[Test]") && !text.Contains("[Fact]")).ToList();
 // `#if SANGRE_WEB` in a program marks what is only for the browser build (and `#if !SANGRE_WEB` what is not).
@@ -88,7 +92,7 @@ Translator t;
 var shared = new HashSet<string>();
 while (true)
 {
-    try { t = new Translator(new Models(comp, trees), pkg) { OnlyMain = testing ? "SangreTests" : null, SharedNames = shared }; t.Run(); break; }
+    try { t = new Translator(new Models(comp, trees), pkg) { OnlyMain = testing ? "SangreTests" : null, SharedNames = shared, Terminal = terminal }; t.Run(); break; }
     catch (NeedsSharing again) when (shared.Add(again.TypeName)) { } // write the program once more, with that class on the heap
     catch (Unsupported u) { Console.Error.WriteLine(u.Message); return 1; }
 }
@@ -111,22 +115,24 @@ for (var i = 0; i < bloodLines.Length; i++)
 string Env(string blood) => t.Served == null ? blood : blood.Replace("std.sys.Env", "SangreEnv").Replace("SANGRE_ENV_AT_START", "std.sys." + "Env.vars()");
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), Env(string.Join('\n', bloodLines)));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
-var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- pictures\n", "// ---- signing\n", "// ---- serve\n", "// ---- page\n"], StringSplitOptions.None);
-File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.UsesPictures ? runtime[5] : "") + (t.UsesSigning ? runtime[6] : "") + (t.Served is { } served ? runtime[7].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "")));
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- pictures\n", "// ---- signing\n", "// ---- serve\n", "// ---- page\n", "// ---- terminal\n"], StringSplitOptions.None);
+File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.UsesPictures ? runtime[5] : "") + (t.UsesSigning ? runtime[6] : "") + (t.Served is { } served ? runtime[7].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "") + (terminal ? runtime[9] : "")));
 var UiDeps = "    deps: [\n"
-    + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
+    + (terminal ? "        Dep { name: \"tui\", source: .Blood, caps: [.Env], allow_ffi: true }\n"
+        : t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
     + (t.UsesHttp ? "        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n" : "")
     + (t.UsesStore ? "        Dep { name: \"kv\", source: .Blood, caps: [.Fs] }\n" : "")
     + (t.UsesSql ? "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" : "")
     + (t.UsesImages || t.UsesPictures ? "        Dep { name: \"image\", source: .Blood }\n" : "")
     + (t.UsesSigning ? "        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n" : "")
     + "    ]\n"
-    + (t.UsesHttp || t.UsesSql ? "    grants: [\n"
+    + (t.UsesHttp || t.UsesSql || terminal ? "    grants: [\n"
+        + (terminal ? "        Grant { via: [\"tui\", \"terminal\"], caps: [.Env], allow_ffi: true }\n" : "")
         + (t.UsesHttp ? "        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n" + (t.UsesSigning ? "" : "        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n") + "        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
         + (t.UsesSql ? "" + (t.UsesSigning ? "" : "        Grant { via: [\"pg\", \"tls\"], caps: [.Fs] }\n") + "        Grant { via: [\"pg\", \"tls.io\"], caps: [.Fs, .Net] }\n" : "")
         + "    ]\n" : "");
 File.WriteAllText(Path.Combine(outDir, "package.blood"), t.IsExe
-    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning || t.UsesPictures ? UiDeps : "")}}}\n"
+    ? $"Package {{\n    name: \"{pkg}\"\n    entry: \"{pkg}.main\"\n{(terminal ? "    ffi: Ffi {}\n" : "")}{(t.IsUi || t.UsesHttp || t.UsesStore || t.UsesSql || t.UsesSigning || t.UsesPictures ? UiDeps : "")}}}\n"
     : $"Package {{\n    name: \"{pkg}\"\n    ffi: Ffi {{ symbols: [{string.Join(", ", t.Exports.Select(e => $"\"{e}\""))}] }}\n}}\n");
 if (!t.IsExe) File.WriteAllText(Path.Combine(outDir, "Native.g.cs"), t.Bindings.ToString());
 if (!t.IsUi && !t.UsesHttp && !t.UsesStore && !t.UsesSql && !t.UsesSigning && !t.UsesPictures) File.Delete(Path.Combine(outDir, "package.lock")); // a window build before this one leaves a lock that no longer fits
@@ -189,6 +195,7 @@ if (wasm && (args[0] != "build" || t.IsExe)) { Console.Error.WriteLine("sangre: 
 if (wasm) lib = pkg + ".wasm";
 // Built for size: a page downloads it.
 if (target != null && (args[0] != "build" || !t.IsExe || wasm)) { Console.Error.WriteLine("sangre: --target builds a program, with `sangre build`"); return 1; }
+if (terminal && (args[0] != "build" || !t.IsUi)) { Console.Error.WriteLine("sangre: --target terminal builds a window program (one that calls App.Run), with `sangre build`"); return 1; }
 if (target == "linux-x64" && t.IsUi) { Console.Error.WriteLine("sangre: a window program for Linux is not built yet; --target windows-x64 builds one for Windows"); return 1; }
 if (target == "linux-x64" && !File.Exists(linuxCc) && Environment.GetEnvironmentVariable("BLOOD_CC") == null) { Console.Error.WriteLine("sangre: Linux's system libraries are not on this machine yet. Run: tools/linux-sysroot.sh <a Linux x64 machine you reach with ssh>"); return 1; }
 var program = target == null ? pkg : $"{pkg}.{target}";   // beside this machine's own program, not over it
@@ -861,6 +868,8 @@ class Translator(Models model, string pkg)
     // For a window program: what its window is opened with, and whether it is only a window (no files, no server,
     // no store, no pictures, no shared objects), which is what the browser target builds today.
     public string WebTitle = "", WebState = "", WebWhyNot = "";
+    public bool Terminal;   // --target terminal: views are drawn with Blood's tui package, in whole cells
+    readonly Stack<bool> termRows = new([false]);   // is the container being filled a row? A Space grows along it.
     string StoreNeed => UsesStore ? ", SangreDb" : "";
     // Http.Serve: the method that answers (LocalHttp named it SangreServed), as the server's layer calls it.
     public (string Needs, string Call)? Served
@@ -1289,7 +1298,7 @@ class Translator(Models model, string pkg)
         INamedTypeSymbol sp when IsSpan(sp) => $"[{Ty(sp.TypeArguments[0], at)}]",
         INamedTypeSymbol l when IsList(l) => $"Vec<{Ty(l.TypeArguments[0], at)}>",
         INamedTypeSymbol d when IsDict(d) => $"std.OrderedMap{DictArgs(d, at)}",
-        _ when IsView(t) && appRun != null => "ui.View<SangreMsg>",
+        _ when IsView(t) && appRun != null => Terminal ? "tui.View<SangreMsg>" : "ui.View<SangreMsg>",
         _ when IsValue(t) => "SangreMsg",
         _ when IsBuilder(t) => "str",
         INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Struct or TypeKind.Class or TypeKind.Interface, IsStatic: false, SpecialType: SpecialType.None } n when Mine(n) => TypeName(n),
@@ -2151,21 +2160,28 @@ class Translator(Models model, string pkg)
         if (heaped) Blood.AppendLine().AppendLine($"pub struct SangreApp {{\n    heap: SangreHeap = SangreHeap {{}}\n    state: {Ty(stateType, m)} = {Zero(stateType, m)}\n}}");
         var handle = $"{Id(update.Identifier.Text)}({HeapOf(handler)}{(IsShared(stateType) ? "" : "mut ")}{st}, msg.kind{(handler.Parameters.Length == 3 ? ", msg" : "")})";
         Blood.AppendLine();
-        Line($"priv fn sangre_draw({stPar}, mut v: ui.View<{msg}>){(UsesImages ? " needs { SangreImages }" : "")} {{");
+        if (Terminal && a.Count > 8) throw new Unsupported(call, "a message every so often, in a terminal");
+        if (Terminal && UsesImages) throw new Unsupported(call, "pictures in a terminal");
+        Line($"priv fn sangre_draw({stPar}, mut v: {(Terminal ? "tui" : "ui")}.View<{msg}>){(UsesImages ? " needs { SangreImages }" : "")} {{");
         // Layout.Edge: content reaches the window's edges, as a tool with docked panels wants.
         if (io.Contains(model.GetSymbolInfo(a[4]).Symbol!)) throw new Unsupported(a[4], "a drawing method that reads files, folders or the environment; do that in the update method and keep the result in the state");
         var edge = a.Count > 6 && a[6].ToString().EndsWith("Edge");
+        if (Terminal) Line($"    v.col(tui.Box {{ width: .Fill, height: .Fill, padding: .all({(edge ? 0 : 1)}), gap: {(edge ? 0 : 1)} }}) {{ mut v =>");
+        else
+        {
         Line($"    let root = v.style(ui.Style {{ pad: ui.Insets.all({(edge ? "0.0" : "24.0")}){(edge ? ", bg: .Some(ui.Color.from_rgb(0x161618u32, 1.0))" : "")} }})");
         Line($"    v.col(\"root\", ui.Box {{ h: .Fill, gap: {(edge ? "0.0" : "12.0")}, style: root }}) {{ mut v =>");
+        }
         var drawn = model.GetSymbolInfo(a[4]).Symbol!;
         if (Writes(drawn)) Line("        let sangre_heap: SangreHeap = sangre_app.heap.clone()"); // ponytail: a copy each frame; fine for thousands of objects
         Line($"        {Id(draw.Identifier.Text)}({(Writes(drawn) ? "mut sangre_heap, " : HeapOf(drawn))}{st}, mut v)");
         Line("    }");
         Line("}");
         Blood.AppendLine();
-        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}, mut cmds: ui.Cmds<{msg}>){(io.Contains(handler) ? " needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed + " }" : "")} {{");
+        var onNeeds = io.Contains(handler) ? "std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed : "";
+        Line($"priv fn sangre_on(mut {stPar}, move msg: {msg}{(Terminal ? "" : $", mut cmds: ui.Cmds<{msg}>")}){(onNeeds != "" ? $" needs {{ {onNeeds} }}" : "")} {{");
         // A handler that reads or writes files gets the file service here; a file error leaves the state as it was.
-        Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
+        if (!Terminal) Line("    if msg.focus != 0 { cmds.focus(ui.Id { bits: msg.focus }) }"); // an Editor asks for the caret to follow
         if (FollowsCaret)
         {
             // After each message the window is drawn again, and the drawing says where the caret's line went. A moment
@@ -2194,6 +2210,57 @@ class Translator(Models model, string pkg)
         var hostRow = "std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns" + StoreNeed;
         var windowState = heaped ? "SangreApp" : Ty(stateType, m);
         Blood.AppendLine();
+        if (Terminal)
+        {
+            // In a terminal Blood's tui.run is the loop. Around the program's state sits the text field that has the
+            // keyboard: tui sends a key that no control took to one place, and that place has to know whose it is.
+            var needs = onNeeds != "" ? $" needs {{ {onNeeds} }}" : "";
+            Line($"pub struct SangreTerm {{\n    app: {windowState}\n    field: {msg} = {msg} {{}}\n    typing: bool = false\n}}");
+            Blood.AppendLine();
+            // ponytail: a field puts its message on itself only while it has the keyboard, marked with `poll`; the
+            // last one drawn is the one typed into. The caret stays at the end: no arrows, no paste yet. Keys are per
+            // call site (as on the desktop), so a drawing method called twice must not hold a field: both would type.
+            Line($"priv fn sangre_term_draw(mut t: SangreTerm, mut v: tui.View<{msg}>) {{");
+            Line("    sangre_draw(t.app, mut v)");
+            Line("    t.typing = false");
+            Line("    let at: u64 = 0");
+            Line("    while at < v.msgs.len() {");
+            Line("        if v.msgs[at].poll { t.field = v.msgs[at].clone(); t.typing = true }");
+            Line("        at += 1");
+            Line("    }");
+            Line("}");
+            Blood.AppendLine();
+            Line($"priv fn sangre_term_on(mut t: SangreTerm, move msg: {msg}) -> tui.Action{needs} {{");
+            Line("    if msg.poll { return .None }   // a click on the field itself: it takes the keyboard, nothing is typed");
+            Line("    sangre_on(mut t.app, move msg)");
+            Line("    return .Redraw");
+            Line("}");
+            Blood.AppendLine();
+            Line($"priv fn sangre_term_key(mut t: SangreTerm, ev: terminal.Event) -> tui.Action{needs} {{");
+            Line("    if !t.typing { return .None }");
+            Line("    let .Some(text) = sangre_term_typed(t.field.text, ev) else { return .None }");
+            Line($"    sangre_on(mut t.app, {msg} {{ kind: t.field.kind, number: t.field.number, text: move text }})");
+            Line("    return .Redraw");
+            Line("}");
+            Blood.AppendLine();
+            Line($"priv fn sangre_window(title: str, w: f32, h: f32, move state: {windowState}) -> u8 needs {{ std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, {(onNeeds != "" ? onNeeds : "std.sys.Env")} }} {{");
+            Line("    let config = tui.RunConfig { title: sangre_term_safe(title) }");
+            Line($"    let rt = tui.Runtime.new<{msg}>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)");
+            Line("    let wake = terminal.WakeChannel.open()");
+            Line("    defer terminal.WakeChannel.close(move wake)");
+            Line($"    let inbox = std.sync.Channel.new<{msg}>(16)");
+            Line("    defer std.sync.Channel.release(inbox)");
+            Line("    let t = SangreTerm { app: move state }");
+            Line("    let status = tui.run(");
+            Line("        mut rt, mut t, config, wake, inbox,");
+            Line("        { mut t, mut v => sangre_term_draw(mut t, mut v) },");
+            Line("        { mut t, move msg => sangre_term_on(mut t, move msg) },");
+            Line("        { mut t, ev, _ => sangre_term_key(mut t, ev) },");
+            Line("    )");
+            Line("    return if status == 0 { 0u8 } else { 1u8 }");
+            Line("}");
+            goto main;   // the window's own loop below is the desktop's
+        }
         Line($"priv fn sangre_window(title: str, w: f32, h: f32, move state: {windowState}) -> u8 needs {{ ui.WindowHost{(io.Count > 0 || UsesImages ? ", " + hostRow : "")}{(UsesImages ? ", SangreImages" : "")} }} {{");
         Line($"    let r = ui.app.Runner.open<ui.app.Main, {msg}>()");
         Line("    defer r.close()");
@@ -2252,9 +2319,11 @@ class Translator(Models model, string pkg)
         Line("    }");
         Line("    return 0u8");
         Line("}");
+        main:
         Blood.AppendLine();
         Line($"pub fn main() -> u8{FailsRow(io.Count > 0, throws.Count > 0)} {{");
-        Line(io.Count > 0 || UsesImages ? $"    provide {{ ui.WindowHost, std.sys.Host{(UsesImages ? ", SangreImages.Live" : "")} }} {{" : "    provide { ui.WindowHost } {");
+        Line(Terminal ? "    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {"
+            : io.Count > 0 || UsesImages ? $"    provide {{ ui.WindowHost, std.sys.Host{(UsesImages ? ", SangreImages.Live" : "")} }} {{" : "    provide { ui.WindowHost } {");
         if (UsesStore) { Line("    let sangre_folder: str = sangre_store_folder()"); Line("    let sangre_opened = sangre_store_open(sangre_folder)"); Line("    provide { SangreDb.Live(move sangre_opened, sangre_folder) } {"); }
         if (heaped)
         {
@@ -2319,6 +2388,95 @@ class Translator(Models model, string pkg)
         string Member(ExpressionSyntax e) => model.GetSymbolInfo(e).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } f ? f.Name : throw new Unsupported(e, "anything but a named value here, such as Kind.Danger");
         string C(string hex) => $"ui.Color.from_rgb(0x{hex}u32, 1.0)";
         string Tone(ExpressionSyntax e) => C(Member(e) switch { "Accent" => "5aa2ff", "Ok" => "4fd38a", "Warn" => "e2b55a", "Danger" => "f0626a", _ => "8d8d98" });
+        if (Terminal)
+        {
+            // The same controls in whole cells. Every text goes through tui's own cleaning: what a server sends must
+            // not reach the terminal as commands. Colours are the tone; sizes in points mean nothing here.
+            string Hue(ExpressionSyntax e) => $"tui.Color.hex(0x{Member(e) switch { "Accent" => "5aa2ff", "Ok" => "4fd38a", "Warn" => "e2b55a", "Danger" => "f0626a", _ => "8d8d98" }}u32)";
+            // A size in points as whole cells: a cell is about 8 points wide and 18 tall.
+            string Cells(ExpressionSyntax size, int points) => model.GetConstantValue(size) is { HasValue: true, Value: int n } ? $"{Math.Max(1, n / points)}" : $"({Atom(Expr(size))} / {points}).to_u16()";
+            void Words(string options) => Line($"{v}.text_untrusted({Str(a[0])}{(options == "" ? "" : $", tui.TextOptions {{ {options} }}")})");
+            void Fill(int bodyAt, string open, bool row)
+            {
+                if (a[bodyAt] is not SimpleLambdaExpressionSyntax group) throw new Unsupported(inv, $"anything but `x => {{ ... }}` as the body of a {name}");
+                Line($"{open} {{ mut {Id(group.Parameter.Identifier.Text)} =>");
+                termRows.Push(row);
+                Inside(group, name);
+                termRows.Pop();
+                Line("}");
+            }
+            switch (name)
+            {
+                case "Label" or "Code": Words(""); break;
+                case "Title" or "Hero": Words("bold: true"); break;
+                case "Muted": Words("dim: true"); break;
+                case "Badge": Line($"{v}.badge(sangre_term_safe({Str(a[0])}), tui.Style {{ foreground: {Hue(a[1])} }})"); break;
+                case "Divider": Line($"{v}.divider()"); break;
+                case "Space": Line(termRows.Peek() ? $"{v}.spacer(.Fill, .Hug)" : $"{v}.spacer(.Hug, .Fill)"); break;
+                case "Button":
+                    var kind = Kind(IsInt(2) ? 3 : 2);
+                    Line($"{v}.button({key}, sangre_term_safe({Str(a[0])}), {Msg(a[1], IsInt(2) ? $", number: {Expr(a[2])}" : "")}, tui.ButtonOptions {{ {(kind == "Primary" ? "emphasis: .Primary" : kind == "Danger" ? "foreground: tui.Color.hex(0xf0626au32)" : "")} }})");
+                    break;
+                // A row that takes the keyboard and a click. ponytail: an Item's icon and indent are left out.
+                case "Item":
+                    var at = a.Count == 7 ? 2 : 0;
+                    Line($"{v}.row_keyed({key}, tui.Box {{ width: .Fill, focusable: true, selected: {Expr(a[at + 1])} }}) {{ mut sangre_item =>");
+                    Line($"    sangre_item.text_untrusted({Str(a[at])}, tui.TextOptions {{ reverse: {Expr(a[at + 1])} }})");
+                    Line("}");
+                    Line($"{v}.on_click({Msg(a[at + 2], $", number: {Expr(a[at + 3])}")})");
+                    break;
+                case "Switch" or "Checkbox":
+                    Line($"{v}.button({key}, sangre_term_tick({Str(a[0])}, {Expr(a[1])}), {Msg(a[2], a.Count > 3 ? $", number: {Expr(a[3])}" : "")})");
+                    break;
+                case "Field" or "Secret":
+                    var held = $"sangre_held{keys++}";
+                    Line($"let {held}: str = {Str(a[1])}");
+                    // The box around it keeps its three rows when the column is full; an input alone is pressed flat.
+                    Line($"{v}.col(tui.Box {{ width: .Fill, min_height: 3 }}) {{ mut sangre_in =>");
+                    Line($"    sangre_in.input_box({key}, if {held}.len() == 0 {{ sangre_term_safe({Str(a[0])}) }} else {{ {(name == "Secret" ? $"sangre_stars({held})" : $"sangre_term_safe({held})")} }}, tui.InputOptions {{ is_placeholder: {held}.len() == 0, cursor_col: {held}.str_width().to_u32(), border: .Rounded }})");
+                    Line($"    if sangre_in.last_focused() {{ sangre_in.on_click({Msg(a[2], $", text: {held}, poll: true" + (a.Count > 3 ? $", number: {Expr(a[3])}" : ""))}) }}");
+                    Line("}");
+                    break;
+                case "Callout":
+                    Line($"{v}.col(tui.Box {{ width: .Fill, border: .LeftThick, border_color: {Hue(a[0])}, padding: tui.Insets {{ left: 1 }} }}) {{ mut sangre_note =>");
+                    Line($"    sangre_note.text_untrusted({Str(a[1])}, tui.TextOptions {{ bold: true, foreground: {Hue(a[0])} }})");
+                    Line($"    sangre_note.text_untrusted({Str(a[2])})");
+                    Line("}");
+                    break;
+                case "Card":
+                    if (a[2] is not SimpleLambdaExpressionSyntax card) throw new Unsupported(inv, "anything but `x => { ... }` as the body of a Card");
+                    var inCard = Id(card.Parameter.Identifier.Text);
+                    Line($"tui.kit.card(mut {v}, {key}, tui.Box {{ width: .Fill }}) {{ mut {inCard} =>");
+                    foreach (var (words, options) in new[] { (a[0], "bold: true"), (a[1], "dim: true") })
+                        if (model.GetConstantValue(words) is not { HasValue: true, Value: "" }) Line($"    if {Str(words)}.len() > 0 {{ {inCard}.text_untrusted({Str(words)}, tui.TextOptions {{ {options} }}) }}");
+                    termRows.Push(false);
+                    Inside(card, name);
+                    termRows.Pop();
+                    Line("}");
+                    break;
+                case "Tabs":
+                    var (tabs, tab) = ($"sangre_tabs{keys}", $"sangre_tab{keys++}");
+                    Line($"let {tabs} = {Expr(a[0])}");
+                    Line($"{v}.row(tui.Box {{ width: .Fill, gap: 1 }}) {{ mut sangre_row =>");
+                    Line($"    let {tab}: u64 = 0");
+                    Line($"    while {tab} < {tabs}.len() {{");
+                    Line($"        sangre_row.button({key[..^1]}.${{{tab}}}\", sangre_term_safe({tabs}[{tab}]), {Msg(a[2], $", number: {tab}.to_i32()")}, tui.ButtonOptions {{ emphasis: if {tab} == {Atom(Expr(a[1]))}.to_u64() {{ .Primary }} else {{ .Secondary }} }})");
+                    Line($"        {tab} += 1");
+                    Line("    }");
+                    Line("}");
+                    break;
+                case "Page": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: .Fill, padding: .all(1), gap: 1 }})", false); break;
+                // ponytail: what does not fit below is cut; scrolling needs a place kept for each list and keys to move it.
+                case "Scroll": Fill(a.Count - 1, $"{v}.col(tui.Box {{ width: .Fill, height: {(a.Count == 2 ? $".Fixed {{ cells: {Cells(a[0], 18)} }}" : ".Fill")}, clip: true }})", false); break;
+                case "Split": Fill(a.Count - 1, $"{v}.row(tui.Box {{ width: .Fill, height: .Fill, gap: {(a.Count > 1 ? 0 : 1)} }})", true); break;
+                case "Fill": Fill(0, $"{v}.col(tui.Box {{ width: .Fill, height: .Fill }})", false); break;
+                case "Panel": Fill(1, $"{v}.col(tui.Box {{ width: .Fixed {{ cells: {Cells(a[0], 8)} }}, height: .Fill, border: .Rounded, padding: tui.Insets {{ left: 1, right: 1 }} }})", false); break;
+                case "Row": Fill(0, $"{v}.row(tui.Box {{ width: .Fill, gap: 1 }})", true); break;
+                case "Column": Fill(0, $"{v}.col(tui.Box {{ width: .Fill }})", false); break;
+                default: throw new Unsupported(inv, $"View.{name} in a terminal");
+            }
+            return;
+        }
         switch (name)
         {
             case "Label": Line($"{v}.label({Str(a[0])})"); break;

@@ -194,6 +194,9 @@ sangre app MyApp --name "My App"      # a window program as a macOS .app
 - The debugger is small: `sangre debug Hello.cs --break Hello.cs:24` stops at that C# line every time and prints the
   variables (Debug > Run to the Marked Line in the Studio). No stepping, and a string shows as an address, not its text.
 - A window app runs only as a native build. On .NET the window calls do nothing.
+- A window also builds for a terminal (`sangre build sample/Greet.cs --target terminal`, see the
+  [guide](docs/GUIDE.md#a-window-in-a-terminal)): the same `Draw` and `On`, drawn in letters, for a machine
+  you reach over SSH. The common controls are there; the rest stop the build by name.
 - A window also builds for a browser (`sangre build sample/Counter.cs --target web`, see the
   [guide](docs/GUIDE.md#a-window-in-a-browser)), where it can ask a server (`Http`) and read a setting; no files,
   no store and no pictures there yet.

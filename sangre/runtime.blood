@@ -1797,3 +1797,35 @@ priv fn sangre_random_hex(n: u64) -> str needs { SangrePage } {
     assert got.to_u64() == n
     return std.enc.hex_str(held.view_of())
 }
+// ---- terminal
+// What a program shows in a terminal is cleaned first: text from a server must not reach the terminal as commands.
+priv fn sangre_term_safe(s: str) -> str {
+    return if terminal.has_term_hazard(s) { terminal.sanitize(s) } else { s.clone() }
+}
+
+priv fn sangre_term_tick(label: str, on: bool) -> str {
+    return if on { "[x] ${sangre_term_safe(label)}" } else { "[ ] ${sangre_term_safe(label)}" }
+}
+
+// The text of a field after one key: a letter goes on the end, Backspace takes the last one off.
+// ponytail: the caret is always at the end; arrows, Delete and paste change nothing yet.
+priv fn sangre_term_typed(held: str, ev: terminal.Event) -> Option<str> {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE || (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META)) != 0 { return .None }
+            if code == terminal.KEY_BACKSPACE || code == 8 {
+                let end: u64 = held.len()
+                if end == 0 { return .None }
+                end -= 1
+                while end > 0 && (held.byte(end) & 192u8) == 128u8 { end -= 1 }   // back to the start of the last letter
+                return .Some(held[0..end].clone())
+            }
+            // Not a letter: Tab, Enter and the other controls, and the private range where arrows and F keys live.
+            if code < 32 || (code >= 127 && code < 160) || (code >= 57344 && code <= 63743) { return .None }
+            let text: str = held.clone()
+            text.push_scalar(code)
+            return .Some(move text)
+        }
+        _ => { return .None }
+    }
+}
