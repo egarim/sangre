@@ -109,7 +109,7 @@ for (var i = 0; i < bloodLines.Length; i++)
 string Env(string blood) => t.Served == null ? blood : blood.Replace("std.sys.Env", "SangreEnv").Replace("SANGRE_ENV_AT_START", "std.sys." + "Env.vars()");
 File.WriteAllText(Path.Combine(outDir, "lib.blood"), Env(string.Join('\n', bloodLines)));
 // The part of the runtime after this mark needs Blood's http package: it goes in only for a program that calls Http.
-var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- pictures\n", "// ---- signing\n", "// ---- serve\n"], StringSplitOptions.None);
+var runtime = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "runtime.blood")).Split(["// ---- http\n", "// ---- store\n", "// ---- sql\n", "// ---- images\n", "// ---- pictures\n", "// ---- signing\n", "// ---- serve\n", "// ---- page\n"], StringSplitOptions.None);
 File.WriteAllText(Path.Combine(outDir, "sangre_rt.blood"), Env($"namespace {pkg}\n\n" + runtime[0] + (t.UsesHttp ? runtime[1] : "") + (t.UsesStore ? runtime[2] : "") + (t.UsesSql ? runtime[3] : "") + (t.UsesImages ? runtime[4] : "") + (t.UsesPictures ? runtime[5] : "") + (t.UsesSigning ? runtime[6] : "") + (t.Served is { } served ? runtime[7].Replace("SANGRE_NEEDS", served.Needs).Replace("SANGRE_SERVED", served.Call) : "")));
 var UiDeps = "    deps: [\n"
     + (t.IsUi ? "        Dep { name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }\n        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n" : "")
@@ -221,7 +221,7 @@ int Web()
     if (!t.IsUi) { Console.Error.WriteLine("sangre: --target web builds a window program (one that calls App.Run)"); return 1; }
     // ponytail: only a window that keeps everything in its own state. Blood's browser host lets the program ask
     // nothing of the page, so files, Http, the store and pictures wait for a bridge through the page.
-    var whyNot = t.WebWhyNot != "" ? t.WebWhyNot : t.UsesHttp || t.UsesSql || t.UsesSigning || t.UsesPictures ? "it uses the network or pictures" : "";
+    var whyNot = t.WebWhyNot != "" ? t.WebWhyNot : t.UsesSql ? "it asks a database" : t.UsesSigning ? "it signs" : t.UsesPictures ? "it works on pictures" : t.Served != null ? "it is a server" : "";
     if (whyNot != "") { Console.Error.WriteLine($"sangre: --target web builds a window that keeps everything in its own state; this one is not built for the browser yet because {whyNot}"); return 1; }
     var stage = Path.Combine(outDir, "web-parts");
     var site = Path.Combine(outDir, "web");
@@ -229,20 +229,29 @@ int Web()
     var source = File.ReadAllText(Path.Combine(outDir, "lib.blood"));
     // The window's own loop and Main stay out; sangre_first, written after them, stays in.
     int cut = source.IndexOf("priv fn sangre_window("), first = source.IndexOf("priv fn sangre_first(");
-    File.WriteAllText(Path.Combine(stage, "lib.blood"), source[..cut] + source[first..]);
-    File.Copy(Path.Combine(outDir, "sangre_rt.blood"), Path.Combine(stage, "sangre_rt.blood"), true);
+    // In the page there is no machine to ask: the one outside service is the page, which gives settings and asks servers.
+    const string machine = "std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns";
+    var own = (source[..cut] + source[first..]).Replace(machine, "SangrePage").Replace("std.sys." + "Env.var(", "sangre_page_env(");
+    var asks = own.Contains("SangrePage");
+    foreach (var gone in new[] { "std.sys.Fs", "std.sys.Process", "std.sys.Stdio", "std.sys.Env", "std.sys.Clock" })
+        if (own.Contains(gone + ".")) { Console.Error.WriteLine($"sangre: this window is not built for the browser yet because it uses {gone.Replace("std.sys.Fs", "files or folders").Replace("std.sys.Process", "other programs").Replace("std.sys.Stdio", "the console").Replace("std.sys.Env", "the whole environment").Replace("std.sys.Clock", "the clock")}; in a page it can ask a server (Http) and read a setting (Environment.GetEnvironmentVariable)"); return 1; }
+    File.WriteAllText(Path.Combine(stage, "lib.blood"), own);
+    File.WriteAllText(Path.Combine(stage, "sangre_rt.blood"), $"namespace {pkg}\n\n" + runtime[0] + (asks ? runtime[8] : ""));
+    var needs = asks ? " needs { SangrePage }" : "";
+    // A starting state that cannot fail needs no catch, and Blood refuses one.
+    var starts = own.Contains("fn sangre_first() -> " + t.WebState + " {") || own.Contains("fn sangre_first() -> " + t.WebState + " needs { SangrePage } {");
     // What the page calls: open, close, one step for each event or frame, an edit of a text field, and a read of
     // each part of the frame. The shape is Blood's own (tools/ui-preview/frame.blood).
     var frame = new StringBuilder($"namespace {pkg}\n\nstruct SangreWeb {{\n    model: {t.WebState}\n    surface: ui.web.Surface<SangreMsg>\n}}\n\n"
-        + $"priv fn sangre_web_on(mut s: {t.WebState}, move msg: SangreMsg, move cmds: ui.Cmds<SangreMsg>) -> ui.Cmds<SangreMsg> {{\n    let sink = move cmds\n    sangre_on(mut s, move msg, mut sink)\n    return move sink\n}}\n\n"
-        + $"@export(\"open_surface\")\npub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {{\n    std.hot.box_new<SangreWeb>(SangreWeb {{\n        model: sangre_first()\n        surface: ui.web.Surface.open<SangreMsg>(width, height, reduced)\n    }})\n}}\n\n"
+        + $"priv fn sangre_web_on(mut s: {t.WebState}, move msg: SangreMsg, move cmds: ui.Cmds<SangreMsg>) -> ui.Cmds<SangreMsg>{needs} {{\n    let sink = move cmds\n    sangre_on(mut s, move msg, mut sink)\n    return move sink\n}}\n\n"
+        + $"@export(\"open_surface\")\npub fn open_surface(width: f32, height: f32, reduced: bool) -> u64{needs} {{\n    {(starts ? "" : "try {\n    ")}    return std.hot.box_new<SangreWeb>(SangreWeb {{\n            model: sangre_first(){(starts ? "" : "?")}\n            surface: ui.web.Surface.open<SangreMsg>(width, height, reduced)\n        }})\n{(starts ? "" : "    } catch { _ => { return 0u64 } }\n")}}}\n\n"
         + "@export(\"close_surface\")\npub fn close_surface(handle: u64) -> bool {\n    std.hot.try_box_drop<SangreWeb>(handle)\n}\n\n"
-        + "@export(\"step_surface\")\npub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else { return 0u32 }\n    defer { std.hot.box_put<SangreWeb>(handle, move s) }\n    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, sangre_draw, sangre_web_on)\n    ui.web.write_header(h, mut header)\n}\n\n"
-        + "@export(\"edit_surface\")\npub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else { return false }\n    defer { std.hot.box_put<SangreWeb>(handle, move s) }\n    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, sangre_draw, sangre_web_on)\n}\n");
+        + $"@export(\"step_surface\")\npub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32{needs} {{\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else {{ return 0u32 }}\n    defer {{ std.hot.box_put<SangreWeb>(handle, move s) }}\n    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, sangre_draw, sangre_web_on)\n    ui.web.write_header(h, mut header)\n}}\n\n"
+        + $"@export(\"edit_surface\")\npub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool{needs} {{\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else {{ return false }}\n    defer {{ std.hot.box_put<SangreWeb>(handle, move s) }}\n    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, sangre_draw, sangre_web_on)\n}}\n");
     foreach (var (part, of) in new[] { ("text", "u8"), ("quads", "ui.engine.QuadInst"), ("tris", "ui.engine.TriInst"), ("icons", "ui.engine.IconRun"), ("runs", "ui.engine.TextRun"), ("glyphs", "ui.engine.GlyphInst"), ("strokes", "ui.engine.StrokeInst"), ("images", "ui.engine.ImageInst"), ("clips", "ui.engine.ClipRect"), ("controls", "ui.engine.A11yNode"), ("names", "u8"), ("surfaces", "ui.web.SurfaceWire") })
         frame.Append($"\n@export(\"read_surface_{part}\")\npub fn read_surface_{part}(handle: u64, mut out: [{of}]) -> u32 {{\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else {{ return 0u32 }}\n    defer {{ std.hot.box_put<SangreWeb>(handle, move s) }}\n    let len = out.len()\n    s.surface.copy_{part}(mut out[0u64..len])\n}}\n");
     File.WriteAllText(Path.Combine(stage, "frame.blood"), frame.ToString());
-    File.WriteAllText(Path.Combine(stage, "package.blood"), $"Package {{\n    name: \"{pkg}\"\n    deps: [\n        Dep {{ name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }}\n        Dep {{ name: \"ui.web\", source: .Blood, allow_ffi: true }}\n    ]\n    ffi: Ffi {{ symbols: [\"open_surface\", \"close_surface\", \"step_surface\", \"edit_surface\", \"read_surface_*\"] }}\n}}\n");
+    File.WriteAllText(Path.Combine(stage, "package.blood"), $"Package {{\n    name: \"{pkg}\"\n    deps: [\n        Dep {{ name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }}\n        Dep {{ name: \"ui.web\", source: .Blood, allow_ffi: true }}\n    ]\n    ffi: Ffi {{ symbols: [\"open_surface\", \"close_surface\", \"step_surface\", \"edit_surface\", \"read_surface_*\"{(asks ? ", \"sangre_page_*\"" : "")}]{(asks ? ", common: Link { ld_flags: [\"--allow-undefined\"] }" : "")} }}\n}}\n");
     int In(params string[] bloodArgs)
     {
         var info = new ProcessStartInfo(blood) { WorkingDirectory = stage };
@@ -252,7 +261,11 @@ int Web()
         return proc.ExitCode;
     }
     if (In("pkg", "lock") is var lockedWeb and not 0) return lockedWeb;
-    if (In("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "surface.wasm") is var built and not 0) return built;
+    if (In("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "surface.wasm") is var built and not 0)
+    {
+        if (asks) Console.Error.WriteLine("sangre: in a browser a window can ask a server (Http) and read a setting (Environment.GetEnvironmentVariable); files, folders, other programs and the console are not there");
+        return built;
+    }
     // Blood's packages are kept by their hash; the lock file says which.
     string Kept(string name)
     {
@@ -284,6 +297,13 @@ int Web()
     if (painted.Split(cutTo).Length == 2) File.WriteAllText(paint, painted.Replace(cutTo, "ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size)); ink.rect(x, y, align === 0 ? Math.max(w, ink.measureText(text).width + 1) : w, h)"));
     else Console.Error.WriteLine("sangre: Blood's render.js is not the one this was written for; labels may be cut at their right end");
     Take(shader, "ui.wgsl");
+    // Blood's loader takes a program that asks nothing. Ours may ask the page (sangre/page.js), and nothing else.
+    var loader = Path.Combine(site, "window.js");
+    var loading = File.ReadAllText(loader);
+    const string alone = "const { module, instance: { exports: e } } = await WebAssembly.instantiate(bytes, {})\n  if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')";
+    if (loading.Split(alone).Length == 2) File.WriteAllText(loader, loading.Replace(alone, "let e\n  const module = await WebAssembly.compile(bytes)\n  const env = globalThis.sangrePage(() => e.memory)\n  // Letting the page's functions in also lets in the ones Blood's ui keeps for a real window; none is called here.\n  for (const i of WebAssembly.Module.imports(module)) {\n    if (i.module !== 'env' || !/^(sangre_page_|blood_ui_)/.test(i.name)) throw Error('Unexpected imports')\n    env[i.name] ??= () => { throw Error(i.name + ' is not there in a browser') }\n  }\n  e = (await WebAssembly.instantiate(module, { env })).exports"));
+    else if (asks) { Console.Error.WriteLine("sangre: Blood's window.js is not the one this was written for; the program cannot ask the page"); return 1; }
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "page.js"), Path.Combine(site, "page.js"), true);
     File.Copy(Path.Combine(stage, "surface.wasm"), Path.Combine(site, "surface.wasm"), true);
     File.WriteAllText(Path.Combine(site, "index.html"), File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "web.html")).Replace("SANGRE_TITLE", System.Net.WebUtility.HtmlEncode(t.WebTitle)));
     Console.WriteLine($"sangre: {args[1]} -> {site}/ (serve that folder and open it in a browser)");
@@ -2244,12 +2264,12 @@ class Translator(Models model, string pkg)
         Line("}");
         (WebTitle, WebState) = (model.GetConstantValue(a[0]) is { HasValue: true, Value: string named } ? named : "Sangre", windowState);
         // The browser target (--target web) builds a window that asks nothing of the machine it runs on.
-        WebWhyNot = io.Count > 0 ? "it reads files, folders, the environment or asks a server" : throws.Count > 0 ? "it throws" : UsesStore ? "it keeps a store" : UsesImages ? "it shows pictures" : "";
+        WebWhyNot = UsesStore ? "it keeps a store" : UsesImages ? "it shows pictures" : "";
         if (WebWhyNot == "")
         {
             // The state the window starts with, for a host other than sangre_window.
             Blood.AppendLine();
-            Line($"priv fn sangre_first() -> {windowState} {{");
+            Line($"priv fn sangre_first() -> {windowState}{(io.Count > 0 ? " needs { " + hostRow + " }" : "")}{FailsRow(io.Count > 0, throws.Count > 0)} {{");
             depth += 1;
             if (heaped) { NewHeap(); Line($"let sangre_state: {Ty(stateType, m)} = {Expr(a[3])}"); Line("return SangreApp { heap: sangre_heap, state: sangre_state }"); }
             else Line($"return {Expr(a[3])}");
