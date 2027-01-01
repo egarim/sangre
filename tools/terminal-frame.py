@@ -37,7 +37,7 @@ def read(wait):
 try:
     data = read(float(os.environ.get('FRAME_WAIT', '1.0')))
     # An escape sequence (Page Down is ESC [ 6 ~, Shift-Tab ESC [ Z) goes in one piece, as a terminal sends it.
-    for k in re.findall(r'\x1b\[[0-9;]*[A-Za-z~]|.', keys, re.S):
+    for k in re.findall(r'\x1b\[200~.*?\x1b\[201~|\x1b\[[0-9;]*[A-Za-z~]|.', keys, re.S):
         os.write(fd, k.encode())
         data += read(float(os.environ.get('FRAME_KEY_WAIT', '0.4')))
     os.write(fd, b'\x03')

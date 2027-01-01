@@ -1850,25 +1850,76 @@ priv fn sangre_term_rows(d: tui.engine.Decl, from: u32) -> u32 {
     return rows
 }
 
-// The text of a field after one key: a letter goes on the end, Backspace takes the last one off.
-// ponytail: the caret is always at the end; arrows, Delete and paste change nothing yet.
-priv fn sangre_term_typed(held: str, ev: terminal.Event) -> Option<str> {
+// Where the caret is, as a place in the bytes: `back` letters from the end (0 is the end).
+priv fn sangre_term_caret(held: str, back: u64) -> u64 {
+    let at: u64 = held.len()
+    let left: u64 = back
+    while left > 0 && at > 0 {
+        at -= 1
+        while at > 0 && (held.byte(at) & 192u8) == 128u8 { at -= 1 }   // back to the start of that letter
+        left -= 1
+    }
+    return at
+}
+
+priv fn sangre_term_letters(held: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < held.len() { if (held.byte(at) & 192u8) != 128u8 { n += 1 }; at += 1 }
+    return n
+}
+
+// Pasted bytes as letters to put in a one-line field: no controls (a line break becomes a space), no bad UTF-8.
+priv fn sangre_term_pasted(bytes: [u8]) -> str {
+    let kept: Vec<u8> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b: u8 = bytes[at]
+        if b == 10u8 || b == 13u8 || b == 9u8 { kept.push(32u8) }
+        else if b == 194u8 && at + 1 < bytes.len() && bytes[at + 1] >= 128u8 && bytes[at + 1] < 160u8 { at += 1 }   // U+0080 to U+009F: controls too
+        else if b >= 32u8 && b != 127u8 { kept.push(b) }
+        at += 1
+    }
+    return std.text.from_utf8_lossy(kept)
+}
+
+// A field after one key or a paste: the new text (None when the text stays) and the caret, in letters from the end.
+// Letters go in at the caret; Backspace takes the letter before it, Delete the one after; Left, Right, Home and
+// End move it.
+priv fn sangre_term_typed(held: str, back: u64, ev: terminal.Event, bytes: [u8]) -> (Option<str>, u64) {
+    let at: u64 = sangre_term_caret(held, back)
     match ev {
+        .Paste { span } => {
+            let from: u64 = span.off.to_u64()
+            let to: u64 = from + span.len.to_u64()
+            if to > bytes.len() || to == from { return (.None, back) }
+            let put: str = sangre_term_pasted(bytes[from..to])
+            if put.len() == 0 { return (.None, back) }
+            return (.Some("${held[0..at]}${put}${held[at..held.len()]}"), back)
+        },
         .Key { code, mods, kind, .. } => {
-            if kind == terminal.KEY_RELEASE || (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META)) != 0 { return .None }
+            if kind == terminal.KEY_RELEASE || (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META)) != 0 { return (.None, back) }
+            if code == terminal.KEY_LEFT { return (.None, if at > 0 { back + 1 } else { back }) }
+            if code == terminal.KEY_RIGHT { return (.None, if back > 0 { back - 1 } else { 0u64 }) }
+            if code == terminal.KEY_HOME { return (.None, sangre_term_letters(held)) }
+            if code == terminal.KEY_END { return (.None, 0u64) }
             if code == terminal.KEY_BACKSPACE || code == 8 {
-                let end: u64 = held.len()
-                if end == 0 { return .None }
-                end -= 1
-                while end > 0 && (held.byte(end) & 192u8) == 128u8 { end -= 1 }   // back to the start of the last letter
-                return .Some(held[0..end].clone())
+                if at == 0 { return (.None, back) }
+                let from: u64 = at - 1
+                while from > 0 && (held.byte(from) & 192u8) == 128u8 { from -= 1 }   // back to the start of the letter before
+                return (.Some("${held[0..from]}${held[at..held.len()]}"), back)
+            }
+            if code == terminal.KEY_DELETE {
+                if back == 0 { return (.None, back) }
+                let to: u64 = sangre_term_caret(held, back - 1)
+                return (.Some("${held[0..at]}${held[to..held.len()]}"), back - 1)
             }
             // Not a letter: Tab, Enter and the other controls, and the private range where arrows and F keys live.
-            if code < 32 || (code >= 127 && code < 160) || (code >= 57344 && code <= 63743) { return .None }
-            let text: str = held.clone()
+            if code < 32 || (code >= 127 && code < 160) || (code >= 57344 && code <= 63743) { return (.None, back) }
+            let text: str = held[0..at].clone()
             text.push_scalar(code)
-            return .Some(move text)
-        }
-        _ => { return .None }
+            return (.Some("${text}${held[at..held.len()]}"), back)
+        },
+        _ => { return (.None, back) }
     }
 }
