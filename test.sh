@@ -435,6 +435,9 @@ grep -q "not built for the browser yet because it uses files or folders" out/web
 echo "== browser: a window that asks a server and reads a setting does both through the page (sample/Fetch.cs, a stand-in server)"
 ./sangre.sh build sample/Fetch.cs --target web
 node tools/page-check.cjs out/fetch/web
+# #if SANGRE_WEB: the browser build has the line marked for it, the desktop build does not.
+grep -q "The page asks for the list" out/fetch/web-parts/lib.blood
+./sangre.sh build sample/Fetch.cs && ! grep -q "The page asks for the list" out/fetch/lib.blood
 grep -q "sangrePage" out/fetch/web/window.js
 ./sangre.sh build sample/Form.cs --target web
 if ./sangre.sh build sample/Hello.cs --target web 2> out/web-refused.txt; then echo "a console program was built for the browser"; exit 1; fi
