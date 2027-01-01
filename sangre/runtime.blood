@@ -1805,6 +1805,17 @@ priv fn sangre_term_safe(s: str) -> str {
     return if terminal.has_term_hazard(s) { terminal.sanitize(s) } else { s.clone() }
 }
 
+// A width in points as whole cells: a cell is about 8 points wide.
+priv fn sangre_term_cells(points: i32) -> u16 {
+    return if points < 8 { 1u16 } else if points > 2000 { 250u16 } else { (points / 8).to_u16() }
+}
+
+// What a closed or open list shows on its button: its name, and what is chosen.
+priv fn sangre_term_select(name: str, chosen: str, open: bool) -> str {
+    let mark: str = if open { "▴" } else { "▾" }
+    return if chosen.len() == 0 { "${sangre_term_safe(name)} ${mark}" } else { "${sangre_term_safe(name)}: ${sangre_term_safe(chosen)} ${mark}" }
+}
+
 priv fn sangre_term_tick(label: str, on: bool) -> str {
     return if on { "[x] ${sangre_term_safe(label)}" } else { "[ ] ${sangre_term_safe(label)}" }
 }

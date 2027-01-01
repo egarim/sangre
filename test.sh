@@ -459,7 +459,18 @@ if command -v python3 > /dev/null; then
     ./sangre.sh build tools/terminal-hazard.cs out/hazard --target terminal
     python3 tools/terminal-frame.py out/hazard/terminal/terminal_hazard '' 50 20 > out/terminal-hazard.txt
     grep -q "^ before" out/terminal-hazard.txt && grep -q "^ label" out/terminal-hazard.txt && grep -q "│field" out/terminal-hazard.txt && ! grep -q "2J" out/terminal-hazard.txt || { echo "terminal hazard: FAILED"; cat out/terminal-hazard.txt; exit 1; }
-    echo "counter counts, team picks and adds, greet takes typing and hides the password, hostile text is cleaned"
+    # The pieces of a tool window: a question answered Yes, a plan picked from a list that opens in place, a table
+    # row opened; the hostile plan is listed as plain letters.
+    ./sangre.sh build tools/terminal-tools.cs out/tools --target terminal
+    python3 tools/terminal-frame.py out/tools/terminal/terminal_tools '\r' 70 14 > out/terminal-asked.txt
+    grep -q "│ Remove every customer?" out/terminal-asked.txt && grep -q "│  No   Yes" out/terminal-asked.txt || { echo "terminal question: FAILED"; cat out/terminal-asked.txt; exit 1; }
+    python3 tools/terminal-frame.py out/tools/terminal/terminal_tools '\r\t\r\t\r' 70 14 > out/terminal-listed.txt
+    grep -q "\[ \] Hostile" out/terminal-listed.txt && ! grep -q "2J" out/terminal-listed.txt || { echo "terminal list: FAILED"; cat out/terminal-listed.txt; exit 1; }
+    python3 tools/terminal-frame.py out/tools/terminal/terminal_tools '\r\t\r\t\r\t\t\r\t\t\r' 70 14 > out/terminal-tools.txt
+    grep -q "1 removed" out/terminal-tools.txt && grep -q "Plan: Team ▾" out/terminal-tools.txt && grep -q "Opened  *7 times" out/terminal-tools.txt && grep -q "^ready" out/terminal-tools.txt \
+        && grep -q "^Places  *Customers" out/terminal-tools.txt || { echo "terminal tools: FAILED"; cat out/terminal-tools.txt; exit 1; }
+    ./sangre.sh build sample/Schema.cs --target terminal
+    echo "counter counts, team picks and adds, greet takes typing and hides the password, hostile text is cleaned, a tool window asks, lists and opens a row"
 else
     echo "SKIPPED (no python3 to give the program a terminal)"
 fi
