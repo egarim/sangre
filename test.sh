@@ -278,8 +278,8 @@ echo "== carry: sample/carry, a request signed as S3 asks (HMAC-SHA256, Amazon's
 dotnet build sample/carry -v q > /dev/null
 sample/carry/check.sh 18836 dotnet sample/bytes/bin/Debug/net10.0/bytes.dll -- dotnet sample/carry/bin/Debug/net10.0/carry.dll > out/carry/dotnet.txt
 sample/carry/check.sh 18837 ./out/bytes/bytes -- ./out/carry/carry > out/carry/native.txt
-diff out/carry/dotnet.txt out/carry/native.txt && grep -q 'signature: f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41' out/carry/native.txt && grep -q 'the same 1024000 bytes came back' out/carry/native.txt \
-    && echo "same output: the signature Amazon publishes, and 1 MB sent and fetched byte for byte" || { echo "carry: FAILED"; exit 1; }
+diff out/carry/dotnet.txt out/carry/native.txt && grep -q 'signature: f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41' out/carry/native.txt && grep -q 'the same 12000000 bytes came back' out/carry/native.txt \
+    && echo "same output: the signature Amazon publishes, and 12 MB sent and fetched byte for byte" || { echo "carry: FAILED"; exit 1; }
 
 echo "== reply: sample/reply, a server that reads headers and answers with a status and headers (Http.Reply), native vs .NET"
 ./sangre.sh build sample/reply
