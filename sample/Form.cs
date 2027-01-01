@@ -15,6 +15,7 @@ class State
 {
     public List<Person> People = new List<Person>();
     public string Name = "";
+    public string Word = "";                // a password: the field shows stars
     public string Notes = "";
     public int Country = -1;
     public bool CountryOpen;
@@ -29,7 +30,7 @@ class State
     public int Page;
 }
 
-enum Msg { Name, Notes, CountryToggle, Country, Plan, Size, Seats, News, Save, Closed, Sort, Prev, Next, Clear, ClearYes }
+enum Msg { Name, Word, Notes, CountryToggle, Country, Plan, Size, Seats, News, Save, Closed, Sort, Prev, Next, Clear, ClearYes }
 
 static class Form
 {
@@ -94,6 +95,7 @@ static class Form
                     sp.Panel(330, panel => panel.Scroll(f =>
                     {
                         f.Field("Name", s.Name, Msg.Name);
+                        f.Secret("Password", s.Word, Msg.Word);
                         f.Select("Country", Countries(), s.Country, s.CountryOpen, Msg.CountryToggle, Msg.Country);
                         f.Muted("Plan");
                         f.Radio(Plans(), s.Plan, Msg.Plan);
@@ -148,6 +150,7 @@ static class Form
         switch (msg)
         {
             case Msg.Name: s.Name = value.Text; break;
+            case Msg.Word: s.Word = value.Text; break;
             case Msg.Notes: s.Notes = value.Text; break;
             case Msg.CountryToggle: s.CountryOpen = !s.CountryOpen; break;
             case Msg.Country:

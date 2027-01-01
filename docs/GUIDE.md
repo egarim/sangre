@@ -85,6 +85,7 @@ each of them in a picture. A container's body is `x => { ... }`, or one control 
 | `v.Button(label, msg, number)` | A button whose message carries a number |
 | `v.Item(label, selected, msg, number)` | One row of a list, as wide as its column; the message carries `number` |
 | `v.Field(label, text, msg)` | A text field; each change sends `msg` carrying the new text |
+| `v.Secret(label, text, msg)` | A field for a password: a star for each letter. Typing and deleting at the end work; any other change starts the text over |
 | `v.Tabs(labels, selected, msg)` | A strip of tabs; a click sends `msg` carrying the tab's number |
 | `v.Code(text)` | A line in a fixed-width font |
 | `v.Editor(lines, msg)` | A `List<string>` you can type in, one line each; see below |

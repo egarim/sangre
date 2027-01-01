@@ -58,5 +58,7 @@ static class Objects
         // A document's key may start with a digit; in an object such a step is a name, in a list a place.
         var byKey = "{\"42\":7,\"9f3a\":{\"rows\":[5,6]},\"rows\":[{\"7\":\"seven\"}]}";
         Console.WriteLine($"by key: {Json.Raw(byKey, "42")}, {Json.Raw(byKey, "9f3a.rows.1")}, {Json.Text(byKey, "rows.0.7")}, missing '{Json.Raw(byKey, "1")}', past the end '{Json.Raw(byKey, "9f3a.rows.2")}'");
+        // A hidden field: typing and deleting at the end, a letter of two bytes, and a change in the middle.
+        Console.WriteLine($"hidden: '{Secret.Typed("", "a")}' '{Secret.Typed("abc", "***d")}' '{Secret.Typed("abc", "**")}' '{Secret.Typed("añb", "**")}' '{Secret.Typed("añ", "**o")}' '{Secret.Typed("abc", "")}' '{Secret.Typed("abc", "*x**")}' '{Secret.Typed("abc", "xyz")}'");
     }
 }

@@ -592,6 +592,31 @@ priv fn sangre_file_stem(path: str) -> str {
     return sangre_substring(name, 0, at)
 }
 
+// A hidden field shows one star for each letter of what it holds.
+priv fn sangre_stars(real: str) -> str {
+    let out: str = ""
+    for c in real.chars() { out.push("*") }
+    return out
+}
+
+// What a hidden field holds after a change: letters typed at the end are added, letters deleted at the end go.
+// ponytail: any other change (typing in the middle, pasting over it) starts over with what was typed.
+priv fn sangre_secret(real: str, typed: str) -> str {
+    let shown: str = sangre_stars(real)
+    if typed.starts_with(shown) { return "${real}${typed[shown.len()..]}" }
+    if shown.starts_with(typed) {
+        let cut: u64 = 0
+        let kept: u64 = 0
+        while kept < typed.len() {
+            cut += 1
+            while real.floor_char_boundary(cut) != cut { cut += 1 }
+            kept += 1
+        }
+        return real[0..cut].clone()
+    }
+    return typed.replace("*", "")
+}
+
 priv fn sangre_pad(s: str, width: i32, left: bool) -> str {
     let out: str = ""
     let gap: i32 = width - s.len().to_i32()

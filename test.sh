@@ -250,7 +250,7 @@ echo "== objects: sample/objects (Persistent classes and a Session over the stor
 rm -rf out/objects/store-*
 SANGRE_STORE=out/objects/store-net dotnet run --project sample/objects > out/objects/dotnet.txt
 SANGRE_STORE=out/objects/store-native ./out/objects/objects > out/objects/native.txt
-diff out/objects/dotnet.txt out/objects/native.txt && grep -q "^by key: 7, 6, seven, missing '', past the end ''$" out/objects/native.txt && echo "same output ($(wc -l < out/objects/native.txt | tr -d ' ') lines)"
+diff out/objects/dotnet.txt out/objects/native.txt && grep -q "^by key: 7, 6, seven, missing '', past the end ''$" out/objects/native.txt && grep -q "^hidden: 'a' 'abcd' 'ab' 'añ' 'año' '' 'x' 'xyz'$" out/objects/native.txt && echo "same output ($(wc -l < out/objects/native.txt | tr -d ' ') lines)"
 
 echo "== sync: sample/sync (a hub and two nodes, every change a delta), native output vs .NET output"
 ./sangre.sh build sample/sync
