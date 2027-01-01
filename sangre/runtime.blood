@@ -1629,6 +1629,55 @@ priv fn sangre_reply(out: str) -> http.Response needs { std.sys.Fs } {
     return answer
 }
 
+// The server's certificate and key, from two PEM files. Says what is wrong and gives None when they cannot be used.
+priv fn sangre_tls(cert: str, key: str) -> Option<tls.TlsServer> needs { std.sys.Fs, std.sys.Stdio } {
+    let read_chain: Option<Vec<u8>> = try std.sys.Fs.read(cert)
+    let read_secret: Option<Vec<u8>> = try std.sys.Fs.read(key)
+    let chain: Vec<u8> = read_chain ?? []
+    let secret: Vec<u8> = read_secret ?? []
+    if chain.len() == 0 || secret.len() == 0 {
+        std.sys.Stdio.eprintln("sangre: SANGRE_TLS_CERT and SANGRE_TLS_KEY must both name a file that can be read; nothing is served")
+        return .None
+    }
+    let made: Result<tls.ServerIdentity, tls.ServerConfigError> = try tls.ServerIdentity.from_pem(chain, secret, [])
+    match made {
+        .Ok(identity) => {
+            let server: Option<tls.TlsServer> = try tls.TlsServer.from_config(tls.ServerConfig { identities: [identity], fallback: .Some(0u64) })
+            if server.is_none() { std.sys.Stdio.eprintln("sangre: the certificate cannot be served; nothing is served") }
+            return server
+        },
+        .Err(why) => {
+            let said = match why {
+                .EmptyChain => "SANGRE_TLS_CERT holds no certificate",
+                .BadPem => "a file is not PEM",
+                .EncryptedKey => "the key is encrypted; give it without a passphrase",
+                .UnsupportedKey => "the key is of a kind that is not supported (use P-256, P-384 or RSA)",
+                .KeyMismatch => "the key is not the certificate's own",
+                .BadChain { fault, .. } => match fault {
+                    .Expired => "the certificate has expired",
+                    .NotYetValid => "the certificate is not valid yet",
+                    .CaAsLeaf => "the first certificate in SANGRE_TLS_CERT is an authority's, not a server's",
+                    .KeyUsage => "the certificate may not be used to sign (key usage)",
+                    .ExtendedKeyUsage => "the certificate is not for a server (extended key usage)",
+                    .UnknownIssuer => "the chain in SANGRE_TLS_CERT is out of order or misses a certificate",
+                    .NotVersion3 => "the certificate is not an X.509 version 3 certificate",
+                    .BadEncoding => "a certificate is not well formed",
+                    .UnsupportedKey => "a certificate has a key of a kind that is not supported",
+                    .UnsupportedSignature => "a certificate is signed in a way that is not supported",
+                    .BadSignature => "a certificate's signature does not match the one after it",
+                    .NotCa => "a certificate after the first is not an authority's",
+                    .UnknownCriticalExtension => "a certificate has a critical extension that is not understood",
+                    .NameMismatch => "the certificate names no host",
+                    _ => "the certificate or its chain is not valid",
+                },
+                _ => "the certificate and key cannot be used",
+            }
+            std.sys.Stdio.eprintln("sangre: ${said}; nothing is served")
+            return .None
+        },
+    }
+}
+
 // `checks`: the method takes the caller's token and decides itself, so no shared token is asked for.
 priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, mode: i32, headers: [str]) needs { SANGRE_NEEDS } {
     if network && token.len() == 0 && !checks {
@@ -1650,7 +1699,18 @@ priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, mode: i
                     let workers = fork { pool.run() }
                     provide { http.WorkerLane.FromPool(pool) } {
                         provide { SangreFront, http.Ticker.None, http.PipeLane.None } {
-                            try { srv.run()? } catch { _ => { std.sys.Stdio.eprintln("sangre: the server on port ${port} stopped") } }
+                            // HTTPS: SANGRE_TLS_CERT and SANGRE_TLS_KEY name two PEM files, the certificate with its
+                            // chain and its private key. With both set the port speaks HTTPS and nothing else.
+                            let cert = std.sys.Env.var("SANGRE_TLS_CERT") ?? ""
+                            let key = std.sys.Env.var("SANGRE_TLS_KEY") ?? ""
+                            if cert.len() == 0 && key.len() == 0 {
+                                try { srv.run()? } catch { _ => { std.sys.Stdio.eprintln("sangre: the server on port ${port} stopped") } }
+                            } else {
+                                match sangre_tls(cert, key) {
+                                    .Some(ready) => { try { srv.run_tls(move ready)? } catch { _ => { std.sys.Stdio.eprintln("sangre: the server on port ${port} stopped") } } },
+                                    .None => { srv.close() },
+                                }
+                            }
                         }
                     }
                     pool.close()

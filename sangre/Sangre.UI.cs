@@ -176,6 +176,9 @@ namespace Sangre
         static void Listen(int port, Func<string, string, string, string> handler, string token, bool network, Func<string, string, string, string, string> checking, bool many, Func<string, string, string, string, string, string> full = null, string[] wanted = null)
         {
             if (network && token == "" && checking == null && full == null) { Console.Error.WriteLine("sangre: Http.ServeAll needs a token; nothing is served"); return; }
+            // HTTPS is the native program's: HttpListener cannot take a certificate from a file on every system.
+            if ((Environment.GetEnvironmentVariable("SANGRE_TLS_CERT") ?? "") != "" || (Environment.GetEnvironmentVariable("SANGRE_TLS_KEY") ?? "") != "")
+            { Console.Error.WriteLine("sangre: SANGRE_TLS_CERT and SANGRE_TLS_KEY are for the native program; on .NET nothing is served with them set"); return; }
             var listener = new System.Net.HttpListener();
             listener.Prefixes.Add($"http://{(network ? "+" : "127.0.0.1")}:{port}/");
             try { listener.Start(); } catch (Exception) { Console.Error.WriteLine($"sangre: cannot serve on port {port}"); return; }

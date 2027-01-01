@@ -335,6 +335,10 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   status is 2xx (up to 1 GB, whole in memory on its way), and gives the answer as text otherwise. `Secret.Hmac(keyHex, text)` is HMAC-SHA256, which S3 and
   Azure sign requests with; `Secret.Hex`, `Secret.HexToBase64` and `Secret.Base64ToHex` carry keys between forms.
   See `sample/carry`.
+- HTTPS: start the program with `SANGRE_TLS_CERT` and `SANGRE_TLS_KEY` naming two PEM files, the certificate
+  (followed by its chain) and its private key, and every `Http.Serve…` speaks HTTPS on its port and nothing
+  else. The key is RSA or P-256, not encrypted; a file that cannot be used is named in one line and nothing is
+  served. The native program only: on .NET the program says so and serves nothing. Blood's TLS is not audited.
 - Several requests at once, safely: `Http.ServeTogether(port, Answer, headers)` (and `ServeTogetherAll`), for a
   method of five parameters. GET requests are answered together, on up to eight threads; any other request is
   answered alone, so a method may read a document and write it back. A GET must not make a change that a second
