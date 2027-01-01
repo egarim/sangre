@@ -162,10 +162,17 @@ holds `surface.wasm` (the program), Blood's host scripts, the shader and `index.
 WebGPU. The window fills the page. Blood draws it, and keeps a real button or text field behind each control for
 the keyboard and for screen readers.
 
-Today this builds a window that keeps everything in its own state: `sample/Counter.cs` and `sample/Team.cs`
-(classes and lists in the state) build. A window that reads files or the environment, asks a server (`Http`),
-keeps a store, shows pictures or throws is refused with the reason, because the program in the page can ask
-nothing of the page yet. Text is measured by an average letter width, so it is not placed exactly as on the Mac.
+In the page the window can do two things outside itself, both through the page (`page.js` in that folder):
+
+- **Ask a server.** `Http.Get`, `Post`, `Send` and `Ask` work as on the desktop: the call waits for the answer. The
+  browser's own rules apply, so a server other than the page's own must allow the page (CORS), and a status of 0
+  means the browser refused or the server was not reached.
+- **Read a setting.** `Environment.GetEnvironmentVariable("NAME")` gives what the page was opened with
+  (`?NAME=value`), or what a script put in `window.sangreSettings` before the program started.
+
+Files, folders, other programs, the console, the store and pictures are not there, and the build says so.
+`Http.Upload` and `Http.Download` answer status 0. Of the samples, Counter, Team, Fetch, Form, Gallery and Schema
+build. A text field is one line. Text is measured by an average letter width, so it is not placed exactly as on the Mac.
 
 ## A library for a web page
 

@@ -429,7 +429,14 @@ for w in Counter Team; do
 done
 grep -q "<title>Sangre team</title>" out/team/web/index.html
 if ./sangre.sh build sample/Browser.cs --target web 2> out/web-refused.txt; then echo "a window that reads folders was built for the browser"; exit 1; fi
-grep -q "not built for the browser yet because it reads files" out/web-refused.txt
+grep -q "files, folders, other programs and the console are not there" out/web-refused.txt
+if ./sangre.sh build sample/Studio.cs --target web 2> out/web-refused.txt; then echo "a window that writes files was built for the browser"; exit 1; fi
+grep -q "not built for the browser yet because it uses files or folders" out/web-refused.txt
+echo "== browser: a window that asks a server and reads a setting does both through the page (sample/Fetch.cs, a stand-in server)"
+./sangre.sh build sample/Fetch.cs --target web
+node tools/page-check.cjs out/fetch/web
+grep -q "sangrePage" out/fetch/web/window.js
+./sangre.sh build sample/Form.cs --target web
 if ./sangre.sh build sample/Hello.cs --target web 2> out/web-refused.txt; then echo "a console program was built for the browser"; exit 1; fi
 grep -q "builds a window program" out/web-refused.txt
 

@@ -13,7 +13,9 @@
   canvas, #access, #access-overlay, :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
   :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; pointer-events: auto; user-select: text; touch-action: auto;
     background: transparent; border: 0; padding: 0 10px; font: 13px system-ui; color: #efeff1; caret-color: #b9d5ff; border-radius: 6px;
-    min-width: 0; outline: none }
+    min-width: 0; outline: none; box-shadow: inset 0 0 0 1px #ffffff1c }
+  :is(#access, #access-overlay) input:focus { box-shadow: inset 0 0 0 1.5px #8fb8f0 }
+  :is(#access, #access-overlay) input::placeholder { color: #8b8b93 }
   :is(#access, #access-overlay) button { background: none; padding: 0; border: none; border-radius: 6px; color: white }
   :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: -5px; border-radius: 12px }
   @media (forced-colors: none) { :is(#access, #access-overlay).blood-focus button:focus-visible { outline: none } }
@@ -26,5 +28,6 @@
   <div id="access"></div>
 </div>
 <p id="error" role="alert" hidden></p>
+<script src="page.js"></script>
 <script type="module" src="host.js"></script>
 </html>

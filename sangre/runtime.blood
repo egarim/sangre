@@ -1747,3 +1747,43 @@ priv fn sangre_serve(port: i32, token: str, network: bool, checks: bool, mode: i
     }
     http.WorkerPool.release(move pool)
 }
+// ---- page
+// In a browser (--target web) the program asks the page, and only the page: a request to a server, and a setting.
+// The page's side is sangre/page.js. An answer stays with the page until it is taken.
+extern service SangrePage {
+    fn ask(method: [u8], url: [u8], headers: [u8], body: [u8]) -> i32 = "sangre_page_ask";
+    fn setting(name: [u8]) -> i32 = "sangre_page_setting";
+    fn take(mut out: [u8]) -> u32 = "sangre_page_take";
+}
+
+// What the page holds from the last call, as text; `size` is what the call said it is long.
+priv fn sangre_page_text(size: u64) -> str needs { SangrePage } {
+    let held: Vec<u8> = std.Vec.filled<u8>(size, 0u8)
+    let got = SangrePage.take(mut held[0u64..size])
+    return std.text.from_utf8_lossy(held[0u64..got.to_u64()])
+}
+
+// The same face as the native one. Status 0 when the server could not be reached (or the browser refused).
+priv fn sangre_http_ask(method: str, url: str, headers: [str], body: str) -> (i32, str) needs { SangrePage } {
+    let lines: str = ""
+    for h in headers { lines = "${lines}${h}\n" }
+    let status = SangrePage.ask(std.bytes.of_str(method).view_of(), std.bytes.of_str(url).view_of(), std.bytes.of_str(lines).view_of(), std.bytes.of_str(body).view_of())
+    let size = SangrePage.setting(std.bytes.of_str("").view_of())
+    return (status, sangre_page_text(if size > 0 { size.to_u64() } else { 0u64 }))
+}
+
+priv fn sangre_http(method: str, url: str, headers: [str], body: str) -> str needs { SangrePage } {
+    return sangre_http_ask(method, url, headers, body).1
+}
+
+// ponytail: no files in a browser, so a file is neither sent nor fetched; a picked file needs the page's own chooser.
+priv fn sangre_http_file(method: str, url: str, headers: [str], path: str, upload: bool) -> (i32, str) needs { SangrePage } {
+    return (0, "")
+}
+
+// A setting: what the page was opened with (?NAME=value), or what its script put in window.sangreSettings.
+priv fn sangre_page_env(name: str) -> Option<str> needs { SangrePage } {
+    let size = SangrePage.setting(std.bytes.of_str(name).view_of())
+    if size < 0 { return .None }
+    return .Some(sangre_page_text(size.to_u64()))
+}
