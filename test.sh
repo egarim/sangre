@@ -455,6 +455,12 @@ if command -v python3 > /dev/null; then
     python3 tools/terminal-frame.py out/greet/terminal/greet 'Ana\x7f\x7fda\tpw1\t \t\r' 50 19 > out/terminal-greet.txt
     grep -q "HELLO, ADA!" out/terminal-greet.txt && grep -q "│\*\*\* " out/terminal-greet.txt && grep -q "3 letters in the password" out/terminal-greet.txt && grep -q "\[x\] Loud" out/terminal-greet.txt \
         && ! grep -q "pw1" out/terminal-greet.txt || { echo "terminal greet: FAILED"; cat out/terminal-greet.txt; exit 1; }
+    # The caret moves: a letter goes in two letters back; Home, Delete and a letter change the first; a paste with a
+    # line break and a bell goes in as plain letters; in the password, a letter put in the middle is one more star.
+    python3 tools/terminal-frame.py out/greet/terminal/greet 'Ada\x1b[D\x1b[DX' 50 19 | grep -q "│AXda " || { echo "terminal caret: FAILED"; exit 1; }
+    python3 tools/terminal-frame.py out/greet/terminal/greet 'José\x1b[D\x7f\x1b[H\x1b[3~Z\x1b[F!' 50 19 | grep -q "│Zoé! " || { echo "terminal caret keys: FAILED"; exit 1; }
+    python3 tools/terminal-frame.py out/greet/terminal/greet 'Ada\x1b[D\x1b[200~1\n2\x07\x1b[201~' 50 19 | grep -q "│Ad1 2a " || { echo "terminal paste: FAILED"; exit 1; }
+    python3 tools/terminal-frame.py out/greet/terminal/greet '\tabc\x1b[DX' 50 19 | grep -q "│\*\*\*\* " || { echo "terminal secret caret: FAILED"; exit 1; }
     # Text that tries to clear the screen arrives as plain letters: what was drawn before it is still there.
     ./sangre.sh build tools/terminal-hazard.cs out/hazard --target terminal
     python3 tools/terminal-frame.py out/hazard/terminal/terminal_hazard '' 50 20 > out/terminal-hazard.txt

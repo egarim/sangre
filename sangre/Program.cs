@@ -2216,10 +2216,10 @@ class Translator(Models model, string pkg)
             // In a terminal Blood's tui.run is the loop. Around the program's state sits the text field that has the
             // keyboard: tui sends a key that no control took to one place, and that place has to know whose it is.
             var needs = onNeeds != "" ? $" needs {{ {onNeeds} }}" : "";
-            Line($"pub struct SangreTerm {{\n    app: {windowState}\n    field: {msg} = {msg} {{}}\n    typing: bool = false\n    scroll: u32 = 0\n    scrolled: u32 = 0\n}}");
+            Line($"pub struct SangreTerm {{\n    app: {windowState}\n    field: {msg} = {msg} {{}}\n    typing: bool = false\n    caret: u64 = 0\n    scroll: u32 = 0\n    scrolled: u32 = 0\n}}");
             Blood.AppendLine();
             // ponytail: a field puts its message on itself only while it has the keyboard, marked with `poll`; the
-            // last one drawn is the one typed into. The caret stays at the end: no arrows, no paste yet. Keys are per
+            // last one drawn is the one typed into. Keys are per
             // call site (as on the desktop), so a drawing method called twice must not hold a field: both would type.
             Line($"priv fn sangre_term_draw(mut t: SangreTerm, mut v: tui.View<{msg}>) {{");
             Line("    sangre_draw(t.app, mut v)");
@@ -2237,8 +2237,24 @@ class Translator(Models model, string pkg)
             Line("    t.typing = false");
             Line("    let at: u64 = 0");
             Line("    while at < v.msgs.len() {");
-            Line("        if v.msgs[at].poll { t.field = v.msgs[at].clone(); t.typing = true }");
+            Line("        if v.msgs[at].poll {");
+            Line("            if v.msgs[at].kind != t.field.kind || v.msgs[at].number != t.field.number { t.caret = 0 }   // another field: its caret starts at the end");
+            Line("            t.field = v.msgs[at].clone(); t.typing = true");
+            Line("        }");
             Line("        at += 1");
+            Line("    }");
+            // The field with the keyboard was drawn with its caret at the end; it goes back by the letters after it. A
+            // Secret shows one star a letter, so its end is not the text's own width.
+            Line("    if t.typing && t.caret > 0 {");
+            Line("        let slot: u64 = 0");
+            Line("        while slot < v.decl.inputs.len() {");
+            Line("            if v.decl.inputs[slot].id == v.focused && !v.decl.inputs[slot].is_placeholder {");
+            Line("                let cut: u64 = sangre_term_caret(t.field.text, t.caret)");
+            Line("                let plain: bool = v.decl.inputs[slot].cursor_col == t.field.text.str_width().to_u32()");
+            Line("                v.decl.inputs[slot].cursor_col = if plain { t.field.text[0..cut].str_width().to_u32() } else { sangre_term_letters(t.field.text[0..cut]).to_u32() }");
+            Line("            }");
+            Line("            slot += 1");
+            Line("        }");
             Line("    }");
             Line("}");
             Blood.AppendLine();
@@ -2248,14 +2264,17 @@ class Translator(Models model, string pkg)
             Line("    return .Redraw");
             Line("}");
             Blood.AppendLine();
-            Line($"priv fn sangre_term_key(mut t: SangreTerm, ev: terminal.Event) -> tui.Action{needs} {{");
+            Line($"priv fn sangre_term_key(mut t: SangreTerm, ev: terminal.Event, bytes: [u8]) -> tui.Action{needs} {{");
             Line("    let moved: i32 = sangre_term_scrolled(ev)");
             Line("    if moved != 0 {");
             Line("        t.scroll = if moved < 0 { if t.scroll < (0 - moved).to_u32() { 0u32 } else { t.scroll - (0 - moved).to_u32() } } else { t.scroll + moved.to_u32() }");
             Line("        return .Redraw");
             Line("    }");
             Line("    if !t.typing { return .None }");
-            Line("    let .Some(text) = sangre_term_typed(t.field.text, ev) else { return .None }");
+            Line("    let (typed, caret) = sangre_term_typed(t.field.text, t.caret, ev, bytes)");
+            Line("    let stayed: bool = caret == t.caret");
+            Line("    t.caret = caret");
+            Line("    let .Some(text) = typed else { return if stayed { .None } else { .Redraw } }");
             Line($"    sangre_on(mut t.app, {msg} {{ kind: t.field.kind, number: t.field.number, text: move text }})");
             Line("    return .Redraw");
             Line("}");
@@ -2272,7 +2291,7 @@ class Translator(Models model, string pkg)
             Line("        mut rt, mut t, config, wake, inbox,");
             Line("        { mut t, mut v => sangre_term_draw(mut t, mut v) },");
             Line("        { mut t, move msg => sangre_term_on(mut t, move msg) },");
-            Line("        { mut t, ev, _ => sangre_term_key(mut t, ev) },");
+            Line("        { mut t, ev, bytes => sangre_term_key(mut t, ev, bytes) },");
             Line("    )");
             Line("    return if status == 0 { 0u8 } else { 1u8 }");
             Line("}");

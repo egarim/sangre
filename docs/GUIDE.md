@@ -185,7 +185,8 @@ whole letters; your `Draw` and `On` are the ones the desktop window uses.
 
 - **Scrolling:** Page Down and Page Up move a `Scroll` ten rows, the mouse wheel three; it stops at the end.
 - **Keys:** Tab and Shift-Tab move between controls, Enter or Space presses one, letters go to the text field that
-  has the keyboard, Backspace takes the last one off, Ctrl-C ends the program. A click works where the terminal
+  has the keyboard, at its caret; Left, Right, Home and End move the caret, Backspace and Delete take a letter
+  off, a paste goes in as one line of plain letters, Ctrl-C ends the program. A click works where the terminal
   reports the mouse.
 - **What is drawn today:** `Label`, `Title`, `Hero`, `Muted`, `Code`, `Badge`, `Divider`, `Space`, `Button`, `Item`,
   `Switch`, `Checkbox`, `Field`, `Secret`, `Callout`, `Card`, `Row`, `Column`, `Tabs`, `Page`, `Split`, `Panel`,
@@ -193,7 +194,7 @@ whole letters; your `Draw` and `On` are the ones the desktop window uses.
   `Category`, `Property` (the kind that is only read) and `Cells`; `Select`, whose list opens in place below it and
   pushes the rest down; and `Dialog`, a box over everything that keeps the keyboard until it is answered. Any other
   control stops the build with its name and line.
-- **Limits today:** the caret of a field stays at the end (no arrows, no paste); a `Scroll` does not follow Tab
+- **Limits today:** a field is one line and does not select text; a `Scroll` does not follow Tab
   to a control that is out of view, and two of them side by side move together; no pictures; no message every so often; sizes in points become whole cells.
 - **Text is cleaned:** every text goes through the terminal package's cleaning before it is drawn, so text from a
   server or a file cannot send commands to the terminal.
