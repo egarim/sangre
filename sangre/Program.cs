@@ -35,10 +35,10 @@ if (wasm) args = args.Where(a => a != "--wasm").ToArray();
 // `sangre build <program> --target linux-x64`: a console program for Linux, built on this machine.
 string? target = null;
 if (Array.IndexOf(args, "--target") is var targetAt and >= 0 && targetAt + 1 < args.Length) { target = args[targetAt + 1]; args = [.. args[..targetAt], .. args[(targetAt + 2)..]]; }
-if (target is not (null or "linux-x64" or "windows-x64")) { Console.Error.WriteLine($"sangre: --target {target} is not built yet; today it is linux-x64 or windows-x64"); return 2; }
+if (target is not (null or "linux-x64" or "windows-x64" or "web")) { Console.Error.WriteLine($"sangre: --target {target} is not built yet; today it is linux-x64, windows-x64 or web"); return 2; }
 if (args.Length < 2 || args[0] is not ("build" or "check" or "test" or "debug" or "app"))
 {
-    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre build <file.cs | folder> --target linux-x64   a console program for Linux: <outdir>/<name>.linux-x64\n       sangre build <file.cs | folder> --wasm     a library as WebAssembly: <outdir>/<name>.wasm\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
+    Console.Error.WriteLine("usage: sangre build <file.cs | folder> [outdir]   translate and build; a folder means every .cs file in it\n       sangre build <file.cs | folder> --target linux-x64   a console program for Linux: <outdir>/<name>.linux-x64\n       sangre build <file.cs> --target web   a window program for a browser: <outdir>/web\n       sangre build <file.cs | folder> --wasm     a library as WebAssembly: <outdir>/<name>.wasm\n       sangre debug <file.cs | folder> --break File.cs:12   run it and show the variables each time that line is reached\n       sangre app <file.cs | folder> [outdir] [--name Name] [--folder Name]   a window program as a macOS .app\n       sangre test <file.cs | folder>             build and run the [Test] methods\n       sangre check <file.cs | folder>            translate only: is this inside what Sangre supports?\n       sangre new console|library|window <Name>   write a starter project (the same as dotnet new sangre-<kind>)\n       sangre doctor                     is everything installed?");
     return 2;
 }
 // One file, or a folder: every .cs file in it and below, except build output and the project's copy of the UI face.
@@ -214,6 +214,82 @@ int Windows()
 }
 if (target == "windows-x64" && Ask("x86_64-w64-mingw32-gcc", "--version") == null) { Console.Error.WriteLine("sangre: a program for Windows needs MinGW-w64 and LLVM's clang. Run: brew install mingw-w64 llvm"); return 1; }
 if (target == "windows-x64") program = pkg + ".exe";
+// `--target web`: the same window in a browser. Blood's ui.web package draws it there; its host scripts and the
+// shader are copied beside the program, with a page that shows it. Everything goes to <outdir>/web.
+int Web()
+{
+    if (!t.IsUi) { Console.Error.WriteLine("sangre: --target web builds a window program (one that calls App.Run)"); return 1; }
+    // ponytail: only a window that keeps everything in its own state. Blood's browser host lets the program ask
+    // nothing of the page, so files, Http, the store and pictures wait for a bridge through the page.
+    var whyNot = t.WebWhyNot != "" ? t.WebWhyNot : t.UsesHttp || t.UsesSql || t.UsesSigning || t.UsesPictures ? "it uses the network or pictures" : "";
+    if (whyNot != "") { Console.Error.WriteLine($"sangre: --target web builds a window that keeps everything in its own state; this one is not built for the browser yet because {whyNot}"); return 1; }
+    var stage = Path.Combine(outDir, "web-parts");
+    var site = Path.Combine(outDir, "web");
+    Directory.CreateDirectory(stage); Directory.CreateDirectory(site);
+    var source = File.ReadAllText(Path.Combine(outDir, "lib.blood"));
+    // The window's own loop and Main stay out; sangre_first, written after them, stays in.
+    int cut = source.IndexOf("priv fn sangre_window("), first = source.IndexOf("priv fn sangre_first(");
+    File.WriteAllText(Path.Combine(stage, "lib.blood"), source[..cut] + source[first..]);
+    File.Copy(Path.Combine(outDir, "sangre_rt.blood"), Path.Combine(stage, "sangre_rt.blood"), true);
+    // What the page calls: open, close, one step for each event or frame, an edit of a text field, and a read of
+    // each part of the frame. The shape is Blood's own (tools/ui-preview/frame.blood).
+    var frame = new StringBuilder($"namespace {pkg}\n\nstruct SangreWeb {{\n    model: {t.WebState}\n    surface: ui.web.Surface<SangreMsg>\n}}\n\n"
+        + $"priv fn sangre_web_on(mut s: {t.WebState}, move msg: SangreMsg, move cmds: ui.Cmds<SangreMsg>) -> ui.Cmds<SangreMsg> {{\n    let sink = move cmds\n    sangre_on(mut s, move msg, mut sink)\n    return move sink\n}}\n\n"
+        + $"@export(\"open_surface\")\npub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {{\n    std.hot.box_new<SangreWeb>(SangreWeb {{\n        model: sangre_first()\n        surface: ui.web.Surface.open<SangreMsg>(width, height, reduced)\n    }})\n}}\n\n"
+        + "@export(\"close_surface\")\npub fn close_surface(handle: u64) -> bool {\n    std.hot.try_box_drop<SangreWeb>(handle)\n}\n\n"
+        + "@export(\"step_surface\")\npub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else { return 0u32 }\n    defer { std.hot.box_put<SangreWeb>(handle, move s) }\n    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, sangre_draw, sangre_web_on)\n    ui.web.write_header(h, mut header)\n}\n\n"
+        + "@export(\"edit_surface\")\npub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else { return false }\n    defer { std.hot.box_put<SangreWeb>(handle, move s) }\n    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, sangre_draw, sangre_web_on)\n}\n");
+    foreach (var (part, of) in new[] { ("text", "u8"), ("quads", "ui.engine.QuadInst"), ("tris", "ui.engine.TriInst"), ("icons", "ui.engine.IconRun"), ("runs", "ui.engine.TextRun"), ("glyphs", "ui.engine.GlyphInst"), ("strokes", "ui.engine.StrokeInst"), ("images", "ui.engine.ImageInst"), ("clips", "ui.engine.ClipRect"), ("controls", "ui.engine.A11yNode"), ("names", "u8"), ("surfaces", "ui.web.SurfaceWire") })
+        frame.Append($"\n@export(\"read_surface_{part}\")\npub fn read_surface_{part}(handle: u64, mut out: [{of}]) -> u32 {{\n    let .Some(s) = std.hot.try_box_take<SangreWeb>(handle) else {{ return 0u32 }}\n    defer {{ std.hot.box_put<SangreWeb>(handle, move s) }}\n    let len = out.len()\n    s.surface.copy_{part}(mut out[0u64..len])\n}}\n");
+    File.WriteAllText(Path.Combine(stage, "frame.blood"), frame.ToString());
+    File.WriteAllText(Path.Combine(stage, "package.blood"), $"Package {{\n    name: \"{pkg}\"\n    deps: [\n        Dep {{ name: \"ui\", source: .Blood, allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }}\n        Dep {{ name: \"ui.web\", source: .Blood, allow_ffi: true }}\n    ]\n    ffi: Ffi {{ symbols: [\"open_surface\", \"close_surface\", \"step_surface\", \"edit_surface\", \"read_surface_*\"] }}\n}}\n");
+    int In(params string[] bloodArgs)
+    {
+        var info = new ProcessStartInfo(blood) { WorkingDirectory = stage };
+        foreach (var a in bloodArgs) info.ArgumentList.Add(a);
+        using var proc = Process.Start(info)!;
+        proc.WaitForExit();
+        return proc.ExitCode;
+    }
+    if (In("pkg", "lock") is var lockedWeb and not 0) return lockedWeb;
+    if (In("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "surface.wasm") is var built and not 0) return built;
+    // Blood's packages are kept by their hash; the lock file says which.
+    string Kept(string name)
+    {
+        var lockText = File.ReadAllText(Path.Combine(stage, "package.lock"));
+        var at = lockText.IndexOf($"name: \"{name}\"");
+        var hash = at < 0 ? "" : lockText[lockText.IndexOf("blake3:", at)..].Split('"')[0]["blake3:".Length..];
+        var cache = Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { Length: > 0 } x ? x : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
+        return Path.Combine(cache, "blood", "v1", "pkgs", hash);
+    }
+    var scripts = Path.Combine(Kept("ui.web"), "js");
+    var shader = Path.Combine(Kept("ui"), "linux", "shaders.wgsl.inc");
+    if (!File.Exists(Path.Combine(scripts, "host.js")) || !File.Exists(shader)) { Console.Error.WriteLine($"sangre: Blood's browser scripts were not found in {scripts}"); return 1; }
+    // Blood keeps its packages read-only; the copies are ordinary files, so the next build can replace them.
+    void Take(string from, string name)
+    {
+        var to = Path.Combine(site, name);
+        File.Delete(to);
+        File.Copy(from, to);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(to, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+    }
+    foreach (var script in new[] { "abi.js", "trap.js", "host.js", "window.js", "render.js", "editor.js" }) Take(Path.Combine(scripts, script), script);
+    // Blood measures text in the browser by an average letter width, then cuts each label to that width: a bold
+    // word with wide letters loses its end. Until Blood measures with the page's font, a label that starts at the
+    // left is given the room the browser says it needs.
+    // ponytail: one line of Blood's render.js changed on the way; what is placed after such a label can overlap it.
+    var paint = Path.Combine(site, "render.js");
+    var painted = File.ReadAllText(paint);
+    const string cutTo = "ink.rect(x, y, w, h)";
+    if (painted.Split(cutTo).Length == 2) File.WriteAllText(paint, painted.Replace(cutTo, "ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size)); ink.rect(x, y, align === 0 ? Math.max(w, ink.measureText(text).width + 1) : w, h)"));
+    else Console.Error.WriteLine("sangre: Blood's render.js is not the one this was written for; labels may be cut at their right end");
+    Take(shader, "ui.wgsl");
+    File.Copy(Path.Combine(stage, "surface.wasm"), Path.Combine(site, "surface.wasm"), true);
+    File.WriteAllText(Path.Combine(site, "index.html"), File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "web.html")).Replace("SANGRE_TITLE", System.Net.WebUtility.HtmlEncode(t.WebTitle)));
+    Console.WriteLine($"sangre: {args[1]} -> {site}/ (serve that folder and open it in a browser)");
+    return 0;
+}
+if (target == "web") return Web();
 var code = target == "windows-x64" ? Windows() : t.IsExe && target != null ? Blood("build", $"{pkg}.main", "--target", target, "-o", program) : t.IsExe ? Blood("build", $"{pkg}.main", "-o", pkg) : wasm ? Blood("build", pkg, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "-o", lib) : Blood("build", pkg, "--emit", "cdylib", "-o", lib);
 if (testing && code == 0)
 {
@@ -760,6 +836,9 @@ class Translator(Models model, string pkg)
     public readonly StringBuilder Blood = new(), Bindings = new();
     public readonly List<string> Exports = [];
     public bool IsExe, IsUi;
+    // For a window program: what its window is opened with, and whether it is only a window (no files, no server,
+    // no store, no pictures, no shared objects), which is what the browser target builds today.
+    public string WebTitle = "", WebState = "", WebWhyNot = "";
     string StoreNeed => UsesStore ? ", SangreDb" : "";
     // Http.Serve: the method that answers (LocalHttp named it SangreServed), as the server's layer calls it.
     public (string Needs, string Call)? Served
@@ -2163,6 +2242,20 @@ class Translator(Models model, string pkg)
         if (UsesStore) Line("    }");
         Line("    }");
         Line("}");
+        (WebTitle, WebState) = (model.GetConstantValue(a[0]) is { HasValue: true, Value: string named } ? named : "Sangre", windowState);
+        // The browser target (--target web) builds a window that asks nothing of the machine it runs on.
+        WebWhyNot = io.Count > 0 ? "it reads files, folders, the environment or asks a server" : throws.Count > 0 ? "it throws" : UsesStore ? "it keeps a store" : UsesImages ? "it shows pictures" : "";
+        if (WebWhyNot == "")
+        {
+            // The state the window starts with, for a host other than sangre_window.
+            Blood.AppendLine();
+            Line($"priv fn sangre_first() -> {windowState} {{");
+            depth += 1;
+            if (heaped) { NewHeap(); Line($"let sangre_state: {Ty(stateType, m)} = {Expr(a[3])}"); Line("return SangreApp { heap: sangre_heap, state: sangre_state }"); }
+            else Line($"return {Expr(a[3])}");
+            depth -= 1;
+            Line("}");
+        }
     }
 
     // A call on a Sangre.View: one Blood ui call. ponytail: keys are per call site, so a widget

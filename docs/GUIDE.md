@@ -154,6 +154,19 @@ there. A window program builds too (`sangre build sample/Counter.cs --target win
 Direct3D 12 and Windows' own fonts, so its text is not placed exactly as on the Mac; `tools/pixels.sh` counts the
 difference between two pictures. `sample/sync/demo.cmd` is the sync demo for Windows.
 
+## A window in a browser
+
+`sangre build sample/Counter.cs --target web` builds the same window for a browser: the folder `out/counter/web`
+holds `surface.wasm` (the program), Blood's host scripts, the shader and `index.html`. Serve that folder from
+`localhost` or over HTTPS and open it (`python3 -m http.server --directory out/counter/web`); the browser needs
+WebGPU. The window fills the page. Blood draws it, and keeps a real button or text field behind each control for
+the keyboard and for screen readers.
+
+Today this builds a window that keeps everything in its own state: `sample/Counter.cs` and `sample/Team.cs`
+(classes and lists in the state) build. A window that reads files or the environment, asks a server (`Http`),
+keeps a store, shows pictures or throws is refused with the reason, because the program in the page can ask
+nothing of the page yet. Text is measured by an average letter width, so it is not placed exactly as on the Mac.
+
 ## A library for a web page
 
 `sangre build sample/maze --wasm` builds the same kind of library as WebAssembly: `out/maze/maze.wasm`. It needs

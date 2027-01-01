@@ -418,6 +418,21 @@ echo "== window: sample/Gallery.cs builds (every control; the pictures in docs/C
 
 echo "== window: sample/Studio.cs builds (run out/studio/studio from this folder to see it)"
 ./sangre.sh build sample/Studio.cs
+echo "== browser: sample/Counter.cs and sample/Team.cs built with --target web; the program asks nothing of the page"
+for w in Counter Team; do
+    ./sangre.sh build sample/$w.cs --target web
+    d=out/$(echo $w | tr A-Z a-z)/web
+    for f in index.html host.js abi.js trap.js window.js render.js editor.js ui.wgsl surface.wasm; do test -s $d/$f || { echo "$d/$f is missing"; exit 1; }; done
+    # Blood's page loader refuses a program with imports; it calls these exported functions.
+    node -e 'const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1])); const e = WebAssembly.Module.exports(m).map(x => x.name); const i = WebAssembly.Module.imports(m); for (const n of ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_quads", "read_surface_runs", "read_surface_controls"]) if (!e.includes(n)) { console.error("no export " + n); process.exit(1) } if (i.length) { console.error("imports: " + JSON.stringify(i)); process.exit(1) } console.log(process.argv[1] + ": " + e.length + " exports, no imports")' $d/surface.wasm
+    grep -q "measureText(text)" $d/render.js || { echo "$d/render.js: labels are still cut to Blood's own measure"; exit 1; }
+done
+grep -q "<title>Sangre team</title>" out/team/web/index.html
+if ./sangre.sh build sample/Browser.cs --target web 2> out/web-refused.txt; then echo "a window that reads folders was built for the browser"; exit 1; fi
+grep -q "not built for the browser yet because it reads files" out/web-refused.txt
+if ./sangre.sh build sample/Hello.cs --target web 2> out/web-refused.txt; then echo "a console program was built for the browser"; exit 1; fi
+grep -q "builds a window program" out/web-refused.txt
+
 echo "== tools: doctor, and check accepts a sample and refuses a list with two owners"
 ./sangre.sh doctor
 ./sangre.sh check sample/Hello.cs
