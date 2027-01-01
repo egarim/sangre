@@ -273,6 +273,14 @@ grep -q 'a.png: PNG image data, 128 x 80' out/shrink/native.txt && grep -q 'a.jp
     && grep -q 'g.png: PNG image data, 64 x 40' out/shrink/native.txt && grep -q 'smaller again: 16x10' out/shrink/native.txt && grep -q 'never made larger:  *128x80' out/shrink/native.txt && [ "$(grep -c '""' out/shrink/native.txt)" = 2 ] \
     && echo "png, jpeg and webp written and read back at the sizes asked for" || { echo "shrink: FAILED"; cat out/shrink/native.txt; exit 1; }
 
+echo "== carry: sample/carry, a request signed as S3 asks (HMAC-SHA256, Amazon's published example) and a file sent and fetched, native vs .NET"
+./sangre.sh build sample/carry
+dotnet build sample/carry -v q > /dev/null
+sample/carry/check.sh 18836 dotnet sample/bytes/bin/Debug/net10.0/bytes.dll -- dotnet sample/carry/bin/Debug/net10.0/carry.dll > out/carry/dotnet.txt
+sample/carry/check.sh 18837 ./out/bytes/bytes -- ./out/carry/carry > out/carry/native.txt
+diff out/carry/dotnet.txt out/carry/native.txt && grep -q 'signature: f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41' out/carry/native.txt && grep -q 'the same 1024000 bytes came back' out/carry/native.txt \
+    && echo "same output: the signature Amazon publishes, and 1 MB sent and fetched byte for byte" || { echo "carry: FAILED"; exit 1; }
+
 echo "== reply: sample/reply, a server that reads headers and answers with a status and headers (Http.Reply), native vs .NET"
 ./sangre.sh build sample/reply
 dotnet build sample/reply -v q > /dev/null

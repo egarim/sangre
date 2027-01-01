@@ -256,6 +256,29 @@ namespace Sangre
             }
             catch (Exception) { return (0, ""); }
         }
+        // A file sent as the body of a request: `Http.Upload("PUT", url, headers, "photo.png")`. Gives the status and
+        // the answer as text. A Content-Type among the headers is the file's.
+        public static (int Status, string Body) Upload(string method, string url, string[] headers, string path) => File(method, url, headers, path, true);
+        // An answer written to a file: `Http.Download(url, headers, "photo.png")`. The file is written when the status
+        // is 2xx; otherwise the answer comes back as text, which is how a storage service says what went wrong.
+        public static (int Status, string Body) Download(string url, string[] headers, string path) => File("GET", url, headers, path, false);
+        static (int, string) File(string method, string url, string[] headers, string path, bool upload)
+        {
+            try
+            {
+                var request = new System.Net.Http.HttpRequestMessage(new System.Net.Http.HttpMethod(method), url);
+                if (upload) request.Content = new System.Net.Http.ByteArrayContent(System.IO.File.ReadAllBytes(path));
+                for (var i = 0; i + 1 < headers.Length; i += 2)
+                    if (upload && headers[i].ToLowerInvariant() == "content-type") request.Content.Headers.TryAddWithoutValidation(headers[i], headers[i + 1]);
+                    else request.Headers.TryAddWithoutValidation(headers[i], headers[i + 1]);
+                var reply = client.Send(request);
+                var status = (int)reply.StatusCode;
+                if (upload || status < 200 || status > 299) return (status, reply.Content.ReadAsStringAsync().Result);
+                System.IO.File.WriteAllBytes(path, reply.Content.ReadAsByteArrayAsync().Result);
+                return (status, "");
+            }
+            catch (Exception) { return (0, ""); }
+        }
     }
 
     /// <summary>Distances on the Earth, as PostGIS measures them for geography.</summary>
@@ -616,6 +639,12 @@ namespace Sangre
         static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
         static byte[] FromBase64Url(string text) => Convert.FromBase64String(text.Replace('-', '+').Replace('_', '/') + new string('=', (4 - text.Length % 4) % 4));
         // SHA-256 of a text, as 64 letters: keep this of a token, and a stolen database signs nobody in.
+        // HMAC-SHA256 with a key given as hex, as hex: what S3 and Azure sign requests with. Hex turns a text into the
+        // hex of its bytes, for the first key of a chain; the other two carry a key or a signature to and from base64.
+        public static string Hmac(string keyHex, string text) => Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(Convert.FromHexString(keyHex), System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+        public static string Hex(string text) => Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(text)).ToLowerInvariant();
+        public static string HexToBase64(string hex) => Convert.ToBase64String(Convert.FromHexString(hex));
+        public static string Base64ToHex(string text) { try { return Convert.ToHexString(Convert.FromBase64String(text)).ToLowerInvariant(); } catch (Exception) { return ""; } }
         public static string Digest(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     }
 

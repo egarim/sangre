@@ -330,6 +330,11 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
 - Pictures made smaller: `Pictures.Fit("in.jpg", "out.webp", 320, 320, "webp")` reads a PNG, JPEG, GIF, WebP or BMP
   and writes it as `png`, `jpeg` or `webp`, fitted inside that size, keeping its shape, never made larger. It gives
   `"WxH"`, or `""` when it cannot be done. Native only: on .NET it gives `""`. See `sample/shrink`.
+- Files to and from another server: `Http.Upload("PUT", url, headers, "photo.png")` sends a file as the body and
+  gives the status and the answer; `Http.Download(url, headers, "photo.png")` writes the answer to a file when the
+  status is 2xx, and gives the answer as text otherwise. `Secret.Hmac(keyHex, text)` is HMAC-SHA256, which S3 and
+  Azure sign requests with; `Secret.Hex`, `Secret.HexToBase64` and `Secret.Base64ToHex` carry keys between forms.
+  See `sample/carry`.
 - Several requests at once, safely: `Http.ServeTogether(port, Answer, headers)` (and `ServeTogetherAll`), for a
   method of five parameters. GET requests are answered together, on up to eight threads; any other request is
   answered alone, so a method may read a document and write it back. A GET must not make a change that a second

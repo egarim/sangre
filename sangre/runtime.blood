@@ -448,6 +448,19 @@ priv fn sangre_random_hex(n: u64) -> str needs { std.sys.Random, std.sys.Stdio, 
     }
 }
 
+// HMAC-SHA256 with a key given as hex, as hex: what S3 and Azure sign their requests with.
+priv fn sangre_hmac(key: str, text: str) -> str {
+    let out: [u8; 32] = [0u8; 32]
+    std.crypto.hmac_sha256_into(sangre_unhex(key), std.bytes.of_str(text), mut out)
+    return std.enc.hex_str(out)
+}
+
+priv fn sangre_text_hex(text: str) -> str { return std.enc.hex_str(std.bytes.of_str(text)) }
+priv fn sangre_hex_base64(hex: str) -> str { return std.enc.base64_str(sangre_unhex(hex), .Standard) }
+priv fn sangre_base64_hex(text: str) -> str {
+    return try { std.enc.hex_str(std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?) } catch { _ => "" }
+}
+
 priv fn sangre_unhex(text: str) -> Vec<u8> {
     let out: Vec<u8> = []
     let i: u64 = 0
@@ -760,6 +773,27 @@ priv fn sangre_http_ask(method: str, url: str, headers: [str], body: str) -> (i3
         provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             let answer = http.Client.execute(req)?
             return (answer.status.to_i32(), answer.text()?)
+        }
+    } catch { _ => { return (0, "") } }
+}
+
+// The same with a file: `upload` sends the file's bytes as the body; `fetch` writes the answer's bytes to the file
+// when the status is 2xx, and gives the answer as text otherwise (an error from a storage service is text).
+priv fn sangre_http_file(method: str, url: str, headers: [str], path: str, upload: bool) -> (i32, str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    try {
+        let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else if method == "DELETE" { .Delete } else { .Get }
+        let req = http.ClientRequest.new(m, url)
+        let i: u64 = 0
+        while i + 1 < headers.len() {
+            req = req.with_header(headers[i], headers[i + 1])?
+            i += 2
+        }
+        if upload { req = req.with_bytes_body(std.sys.Fs.read(path)?) }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            let answer = http.Client.execute(req)?
+            if upload || answer.status < 200u16 || answer.status > 299u16 { return (answer.status.to_i32(), answer.text() ?? "") }
+            std.sys.Fs.write_atomic(path, answer.bytes())?
+            return (answer.status.to_i32(), "")
         }
     } catch { _ => { return (0, "") } }
 }
