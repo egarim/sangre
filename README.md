@@ -194,6 +194,9 @@ sangre app MyApp --name "My App"      # a window program as a macOS .app
 - The debugger is small: `sangre debug Hello.cs --break Hello.cs:24` stops at that C# line every time and prints the
   variables (Debug > Run to the Marked Line in the Studio). No stepping, and a string shows as an address, not its text.
 - A window app runs only as a native build. On .NET the window calls do nothing.
+- A window also builds for a browser (`sangre build sample/Counter.cs --target web`, see the
+  [guide](docs/GUIDE.md#a-window-in-a-browser)), but only one that keeps everything in its own state: no files,
+  no `Http`, no store and no pictures there yet.
 - Tried on macOS with Apple silicon only. Blood also runs on Linux; Sangre has not been tried there.
 - **It is not faster than .NET so far.** In the one test we ran, counting primes up to 3 million, both took about 0.3
   seconds. What you gain is size, start-up and nothing to install.

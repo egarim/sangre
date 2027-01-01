@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SANGRE_TITLE</title>
+<!-- The page of a Sangre window built with --target web. Blood's host (host.js) draws into the two canvases and
+     keeps real buttons and text fields in #access, for the keyboard and for screen readers. -->
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #edeef0; background: #161618 }
+  html, body { height: 100%; margin: 0 }
+  #surface { position: relative; width: 100vw; height: 100svh; overflow: hidden; background: #161618; user-select: none; touch-action: pan-y }
+  canvas, #access, #access-overlay, :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; pointer-events: auto; user-select: text; touch-action: auto;
+    background: transparent; border: 0; padding: 0 10px; font: 13px system-ui; color: #efeff1; caret-color: #b9d5ff; border-radius: 6px;
+    min-width: 0; outline: none }
+  :is(#access, #access-overlay) button { background: none; padding: 0; border: none; border-radius: 6px; color: white }
+  :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: -5px; border-radius: 12px }
+  @media (forced-colors: none) { :is(#access, #access-overlay).blood-focus button:focus-visible { outline: none } }
+  :is(#access, #access-overlay).pointer-focus :is(input, button):focus { outline: none }
+  #error { position: fixed; left: 12px; bottom: 12px; margin: 0; color: #ffb6b5; overflow-wrap: anywhere }
+</style>
+<div id="surface" role="group" aria-label="SANGRE_TITLE">
+  <canvas id="back" aria-hidden="true"></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="access"></div>
+</div>
+<p id="error" role="alert" hidden></p>
+<script type="module" src="host.js"></script>
+</html>

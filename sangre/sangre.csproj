@@ -20,6 +20,7 @@
     <Compile Remove="Sangre.UI.cs" />
     <None Include="Sangre.UI.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="runtime.blood" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="web.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../templates/*/SangreApp.*" LinkBase="templates" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <None Include="../README.md" Pack="true" PackagePath="/" />
