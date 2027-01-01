@@ -787,7 +787,8 @@ namespace Sangre
                 foreach (var seg in path.Split('.'))
                 {
                     if (seg == "") continue;
-                    if (char.IsDigit(seg[0])) { if (at.ValueKind != System.Text.Json.JsonValueKind.Array || int.Parse(seg) >= at.GetArrayLength()) return null; at = at[int.Parse(seg)]; }
+                    // A step that starts with a digit is a place in a list; in an object it is a name like any other ("42", "9f3a").
+                    if (char.IsDigit(seg[0]) && at.ValueKind != System.Text.Json.JsonValueKind.Object) { if (at.ValueKind != System.Text.Json.JsonValueKind.Array || int.Parse(seg) >= at.GetArrayLength()) return null; at = at[int.Parse(seg)]; }
                     else if (at.ValueKind != System.Text.Json.JsonValueKind.Object || !at.TryGetProperty(seg, out at)) return null;
                 }
                 return at;

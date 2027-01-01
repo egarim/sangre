@@ -104,7 +104,7 @@ each of them in a picture. A container's body is `x => { ... }`, or one control 
 | `v.Property(name, value)`, `v.Category(text)` | One row of a property grid; a group title inside it |
 | `v.Tool(label, msg)`, `v.Tool(label, msg, Tone.Ok)` | A flat toolbar button; in a colour |
 | `v.Item(Tone.Ok, icon, label, selected, msg, number, indent)` | A tree row whose icon has its own colour |
-| `v.Cells(texts, widths)` | One row of a table. Add `true` for the header row, or `msg, number` for a row you can click |
+| `v.Cells(texts, widths)` | One row of a table. Add `true` for the header row, or `msg, number` for a row you can click. The two arrays are written in place, or worked out beforehand when the columns come from data |
 | `v.Dock(width, d => { ... })`, `v.Pane(p => { ... })` | A docked tool column; the column that takes the rest |
 | `v.Split(Layout.Edge, r => { ... })` | Panels side by side with no gap between them |
 | `v.Menu(titles, open, msg)` | The row of menu titles. A click sends the title's place, or -1 when it was open |
@@ -415,6 +415,8 @@ bytes to 895 and maze3d from 3,431 to 1,530. Without Binaryen the file is the sa
   of an object), `Json.Keys`, `Json.Raw` (that part, still JSON) and `Json.Quote(text)` to write a string into JSON.
   `Json.Bytes(text)` gives a text as the list of its UTF-8 bytes (`"hi"` is `[104,105]`) and `Json.FromBytes(list)`
   reads one back: some servers carry bytes that way.
+  A step of digits is a place in a list; in an object it is a name like any other (`"42"`). A name with a dot in
+  it cannot be reached by a path.
   What is not there is `""`, `0` or empty: nothing throws. `System.Text.Json` and its attributes are not supported.
   To run the same file on .NET, add `sangre/Sangre.UI.cs` to the project, as [sample/web](../sample/web) does;
   [Fetch.cs](../sample/Fetch.cs) is a window that loads a list.
